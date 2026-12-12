@@ -1,0 +1,6 @@
+{
+  "name": "Ordo Litúrgico Semanal",
+  "description": "Programador semanal de calendario litúrgico y acólitos para comunidad religiosa católica en Connecticut (USCCB).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,313 @@
+import { Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { Brother, BrotherGroup, ChapelSlot, FormationYear, LiturgicalRule, RuleCategory } from '../types/liturgy';
+
+interface RulesViewProps {
+  rules: LiturgicalRule[];
+  brothers: Brother[];
+  chapels: ChapelSlot[];
+  onToggleRule: (ruleId: string) => void;
+  onAddRule: (rule: LiturgicalRule) => void;
+  onDeleteRule: (ruleId: string) => void;
+  onResetRules: () => void;
+}
+
+export function RulesView({
+  rules,
+  brothers,
+  chapels,
+  onToggleRule,
+  onAddRule,
+  onDeleteRule,
+  onResetRules,
+}: RulesViewProps) {
+  const [category, setCategory] = useState<RuleCategory>('default_chapel_group');
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [targetPlace, setTargetPlace] = useState('RCMC Chapel');
+  const [targetPriest, setTargetPriest] = useState('');
+  const [targetBrotherName, setTargetBrotherName] = useState(brothers[0]?.name ?? '');
+  const [targetGroup, setTargetGroup] = useState<BrotherGroup>('humanist');
+  const [targetYear, setTargetYear] = useState<FormationYear | ''>('');
+  const [targetSize, setTargetSize] = useState<string>('');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = `custom-${Date.now()}`;
+    const builtTitle =
+      title.trim() ||
+      (category === 'chapel_blank'
+        ? `Dejar en blanco: ${targetPlace}`
+        : category === 'chapel_pin_brother'
+        ? `Fijar ${targetBrotherName} en ${targetPlace}`
+        : category === 'acolyte_exclusion'
+        ? `Excluir de Acolyte: ${targetBrotherName}`
+        : category === 'default_chapel_group'
+        ? `${targetPlace} → ${targetGroup === 'novice' ? 'Novicios' : 'Humanistas'}`
+        : 'Nueva instrucción litúrgica');
+
+    const builtDescription =
+      description.trim() ||
+      (category === 'default_chapel_group'
+        ? `Asignar ${targetGroup === 'novice' ? 'novicios' : 'humanistas'}${
+            targetYear ? ` (${targetYear})` : ''
+          }${targetSize ? ` · Size ${targetSize}` : ''} en ${targetPlace}${
+            targetPriest ? ` (${targetPriest})` : ''
+          }.`
+        : builtTitle);
+
+    const newRule: LiturgicalRule = {
+      id,
+      title: builtTitle,
+      description: builtDescription,
+      category,
+      enabled: true,
+      builtIn: false,
+      targetPlace: ['chapel_blank', 'chapel_pin_brother', 'default_chapel_group'].includes(category)
+        ? targetPlace
+        : undefined,
+      targetPriest: targetPriest.trim() || undefined,
+      targetBrotherName: ['chapel_pin_brother', 'acolyte_exclusion'].includes(category)
+        ? targetBrotherName
+        : undefined,
+      targetGroup: ['default_chapel_group', 'oratory_priest_group'].includes(category)
+        ? targetGroup
+        : undefined,
+      targetYear: targetYear || undefined,
+      targetSize: targetSize ? Number(targetSize) : undefined,
+      createdAtIso: new Date().toISOString(),
+    };
+
+    onAddRule(newRule);
+    setTitle('');
+    setDescription('');
+    setTargetPriest('');
+    setTargetYear('');
+    setTargetSize('');
+  };
+
+  const uniquePlaces = Array.from(
+    new Set(chapels.map((c) => c.place.trim()).filter(Boolean)),
+  );
+
+  return (
+    <div className="max-w-6xl mx-auto space-y-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
+        <div className="space-y-1">
+          <h1 className="font-serif text-3xl font-bold text-slate-900">
+            Reglas y Excepciones Litúrgicas
+          </h1>
+          <p className="text-sm text-slate-600 max-w-2xl">
+            Reglas activas aplicadas automáticamente al generar y validar cada calendario semanal. Puedes activar, desactivar o incorporar nuevas instrucciones en cualquier momento.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onResetRules}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+        >
+          <RotateCcw className="w-3.5 h-3.5" />
+          Restaurar reglas oficiales
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Left: Active Rulebook */}
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
+          <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Reglas configuradas ({rules.filter((r) => r.enabled).length} activas de {rules.length})
+            </h2>
+            <span className="text-xs text-slate-500">Se aplican en orden de prioridad</span>
+          </div>
+
+          {rules.map((rule) => (
+            <div
+              key={rule.id}
+              className={`px-5 py-4 flex items-start justify-between gap-4 transition-colors ${
+                rule.enabled ? 'bg-white' : 'bg-slate-50/70 opacity-70'
+              }`}
+            >
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <span>{rule.title}</span>
+                  <span className="text-xs font-normal text-slate-500">
+                    · {rule.builtIn ? 'Regla base' : 'Personalizada'}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">{rule.description}</p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onToggleRule(rule.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                    rule.enabled
+                      ? 'bg-indigo-700 text-white border-indigo-700 hover:bg-indigo-800'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {rule.enabled ? 'Activa' : 'Pausada'}
+                </button>
+                {!rule.builtIn && (
+                  <button
+                    type="button"
+                    aria-label={`Eliminar regla ${rule.title}`}
+                    onClick={() => onDeleteRule(rule.id)}
+                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Right: Add New Rule */}
+        <form
+          onSubmit={handleSubmit}
+          className="lg:col-span-5 bg-white border border-slate-200 rounded-lg p-5 space-y-4"
+        >
+          <div className="border-b border-slate-100 pb-3 space-y-1">
+            <h2 className="text-base font-semibold text-slate-900">
+              Incorporar nueva regla o excepción
+            </h2>
+            <p className="text-xs text-slate-500">
+              Ejemplo: definir la regla pendiente de RCMC Chapel, fijar un acólito o añadir una exclusión temporal.
+            </p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">Tipo de regla</label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value as RuleCategory)}
+              className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-600"
+            >
+              <option value="default_chapel_group">Asignar grupo / año / size a capilla</option>
+              <option value="chapel_pin_brother">Fijar hermano específico en capilla</option>
+              <option value="chapel_blank">Dejar capilla u oratorio en blanco</option>
+              <option value="acolyte_exclusion">Excluir hermano de columna Acolyte</option>
+              <option value="custom_rule">Nota o instrucción general</option>
+            </select>
+          </div>
+
+          {['default_chapel_group', 'chapel_pin_brother', 'chapel_blank'].includes(category) && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700">Capilla u Oratorio</label>
+              <select
+                value={targetPlace}
+                onChange={(e) => setTargetPlace(e.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-600"
+              >
+                {uniquePlaces.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {category === 'default_chapel_group' && (
+            <div className="grid grid-cols-3 gap-2">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700">Grupo</label>
+                <select
+                  value={targetGroup}
+                  onChange={(e) => setTargetGroup(e.target.value as BrotherGroup)}
+                  className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-600"
+                >
+                  <option value="humanist">Humanistas</option>
+                  <option value="novice">Novicios</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700">Año</label>
+                <select
+                  value={targetYear}
+                  onChange={(e) => setTargetYear(e.target.value as FormationYear | '')}
+                  className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-600"
+                >
+                  <option value="">Cualquiera</option>
+                  <option value="H1">H1</option>
+                  <option value="H2">H2</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="block text-xs font-medium text-slate-700">Size</label>
+                <select
+                  value={targetSize}
+                  onChange={(e) => setTargetSize(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-600"
+                >
+                  <option value="">Cualquiera</option>
+                  <option value="3">3</option>
+                  <option value="2.5">2.5</option>
+                  <option value="2">2</option>
+                  <option value="1.5">1.5</option>
+                  <option value="1">1</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          {['chapel_pin_brother', 'acolyte_exclusion'].includes(category) && (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700">Hermano</label>
+              <select
+                value={targetBrotherName}
+                onChange={(e) => setTargetBrotherName(e.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
+              >
+                {brothers.map((b) => (
+                  <option key={b.id} value={b.name}>
+                    {b.name} ({b.group === 'novice' ? 'Novicio' : 'Humanista'} · {b.year})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              Título breve (opcional)
+            </label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Ej. RCMC Chapel con novicios H2"
+              maxLength={100}
+              className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              Detalle de la regla (opcional)
+            </label>
+            <textarea
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Describe la condición o excepción..."
+              maxLength={240}
+              className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            Guardar y activar regla
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}

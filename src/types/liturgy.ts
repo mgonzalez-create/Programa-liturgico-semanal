@@ -1,0 +1,136 @@
+export type BrotherGroup = 'novice' | 'humanist';
+export type FormationYear = 'H1' | 'H2';
+export type WeekType = 'novices' | 'humanists';
+
+export interface Brother {
+  id: string;
+  name: string;
+  group: BrotherGroup;
+  year: FormationYear;
+  size: number | null;
+  excludeFromAcolyte: boolean;
+  canRead?: boolean;
+  canReadEs?: boolean;
+  canReadEn?: boolean;
+  canSing?: boolean;
+  preachedEucharisticHour?: boolean;
+  active: boolean;
+  notes?: string;
+}
+
+export interface Priest {
+  id: string;
+  name: string;
+  active: boolean;
+  needsAcolyte: boolean;
+  homilyEligible?: boolean;
+  defaultChapel?: string;
+  notes?: string;
+}
+
+export interface ChapelSlot {
+  id: string;
+  place: string;
+  time: string;
+  priest: string;
+  isOratory: boolean;
+  isMainChapel?: boolean;
+  isRcmcChapel?: boolean;
+  isNovicesChapel?: boolean;
+  isFixedPriest?: boolean;
+  needsAcolyte: boolean;
+}
+
+export type RuleCategory =
+  | 'acolyte_exclusion'
+  | 'chapel_blank'
+  | 'oratory_priest_group'
+  | 'default_chapel_group'
+  | 'altar_size_match'
+  | 'altar_year_mix'
+  | 'chapel_pin_brother'
+  | 'blank_sections'
+  | 'custom_rule';
+
+export interface LiturgicalRule {
+  id: string;
+  title: string;
+  description: string;
+  category: RuleCategory;
+  enabled: boolean;
+  builtIn: boolean;
+  targetPlace?: string;
+  targetPriest?: string;
+  targetBrotherName?: string;
+  targetGroup?: BrotherGroup;
+  targetYear?: FormationYear;
+  targetSize?: number;
+  createdAtIso: string;
+}
+
+export interface MassAssignmentRow {
+  slotId: string;
+  place: string;
+  time: string;
+  priest: string;
+  acolyte: string;
+}
+
+export interface AltarServersAssignment {
+  server1: string;
+  server2: string;
+  thurifer: string;
+}
+
+export type LiturgicalColor = 'violet' | 'rose' | 'white' | 'green' | 'red';
+
+export interface LiturgicalDayInfo {
+  dayNameEn: string;
+  dayNameEs: string;
+  dayNumber: number;
+  isoDate: string;
+}
+
+export interface HomilyAssignment {
+  id: string;
+  date: string; // YYYY-MM-DD
+  priest: string;
+}
+
+export type AssignmentTarget =
+  | { section: 'acolyte'; slotId: string }
+  | { section: 'altarServer'; field: 'server1' | 'server2' | 'thurifer' }
+  | { section: 'gifts'; index: 0 | 1 }
+  | { section: 'reader'; dayIndex: number }
+  | { section: 'crossBearer'; index: 0 | 1 }
+  | { section: 'prayersOfTheFaithful'; dayIndex: number }
+  | { section: 'eucharisticHour'; index: 0 | 1 };
+
+export interface WeeklySchedule {
+  id: string;
+  startDate: string; // YYYY-MM-DD (Monday)
+  endDate: string;   // YYYY-MM-DD (Sunday)
+  weekType: WeekType;
+  liturgicalWeekEn: string;
+  liturgicalWeekEs: string;
+  liturgicalSeasonEs: string;
+  liturgicalColor: LiturgicalColor;
+  dateRangeLabel: string;
+  massSchedule: MassAssignmentRow[];
+  altarServers: AltarServersAssignment;
+  gifts: [string, string];
+  homilies?: HomilyAssignment[];
+  readers?: string[]; // 0..6 Mon..Sun 1st reader, 7 = Sunday 2nd reader (*)
+  crossBearer?: [string, string]; // 2 upcoming Sundays
+  prayersOfTheFaithful?: string[]; // 7 days Mon..Sun next week
+  eucharisticHour?: [string, string];
+  notes: string;
+  updatedAtIso: string;
+}
+
+export interface RuleViolation {
+  id: string;
+  severity: 'error' | 'warning';
+  section: string;
+  message: string;
+}

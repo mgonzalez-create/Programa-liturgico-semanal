@@ -1,0 +1,172 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Root workspace document for an authenticated liturgy coordinator.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "createdAt", "updatedAt"]
+    },
+    "SchedulerConfig": {
+      "title": "SchedulerConfig",
+      "description": "Stored community roster, chapel configuration, or active rulebook snapshot.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "configType": {
+          "type": "string",
+          "enum": ["roster", "rules", "chapels", "priests"]
+        },
+        "version": {
+          "type": "integer"
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of brothers, rules, or chapel slots."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "configType", "version", "items", "createdAt", "updatedAt"]
+    },
+    "WeeklySchedule": {
+      "title": "WeeklySchedule",
+      "description": "A generated and optionally edited weekly liturgical schedule following the Calendario semanal template.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "startDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "endDate": {
+          "type": "string",
+          "maxLength": 20,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "weekType": {
+          "type": "string",
+          "enum": ["novices", "humanists"]
+        },
+        "liturgicalWeekEn": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "liturgicalWeekEs": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "dateRangeLabel": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "massSchedule": {
+          "type": "array",
+          "description": "Bounded list of Mass Schedule rows matching the spreadsheet template."
+        },
+        "altarServers": {
+          "type": "object",
+          "description": "Community Mass Altar Server 1, Altar Server 2, and Thurifer."
+        },
+        "gifts": {
+          "type": "array",
+          "description": "Two brothers assigned to Gifts."
+        },
+        "homilies": {
+          "type": "array",
+          "description": "List of dated homily assignments for eligible priests."
+        },
+        "readers": {
+          "type": "array",
+          "description": "Seven daily Readers for the current week (Mon-Sun)."
+        },
+        "crossBearer": {
+          "type": "array",
+          "description": "Two Sunday Cross-Bearer assignments."
+        },
+        "prayersOfTheFaithful": {
+          "type": "array",
+          "description": "Seven daily Prayers of the Faithful assignments for next week (Mon-Sun)."
+        },
+        "eucharisticHour": {
+          "type": "array",
+          "description": "Two humanist brothers designated for Thursday Eucharistic Hour."
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "startDate",
+        "endDate",
+        "weekType",
+        "liturgicalWeekEn",
+        "liturgicalWeekEs",
+        "dateRangeLabel",
+        "massSchedule",
+        "altarServers",
+        "gifts",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Authenticated user's root workspace document."
+    },
+    "/users/{userId}/configs/{configId}": {
+      "schema": { "$ref": "#/entities/SchedulerConfig" },
+      "description": "Community roster, chapel template configuration, and liturgical rules."
+    },
+    "/users/{userId}/schedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/WeeklySchedule" },
+      "description": "Saved weekly liturgical schedules."
+    }
+  }
+}
