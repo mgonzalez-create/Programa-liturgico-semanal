@@ -6,6 +6,8 @@ interface RulesViewProps {
   rules: LiturgicalRule[];
   brothers: Brother[];
   chapels: ChapelSlot[];
+  freeEntryEnabled?: boolean;
+  onToggleFreeEntry?: () => void;
   onToggleRule: (ruleId: string) => void;
   onAddRule: (rule: LiturgicalRule) => void;
   onDeleteRule: (ruleId: string) => void;
@@ -16,6 +18,8 @@ export function RulesView({
   rules,
   brothers,
   chapels,
+  freeEntryEnabled = false,
+  onToggleFreeEntry,
   onToggleRule,
   onAddRule,
   onDeleteRule,
@@ -307,6 +311,34 @@ export function RulesView({
             Guardar y activar regla
           </button>
         </form>
+
+        {onToggleFreeEntry && (
+          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Acceso a la aplicación (Entrada libre)
+                </h3>
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  {freeEntryEnabled
+                    ? 'La entrada libre está activa en este navegador: no se solicita contraseña al abrir ni se muestra el botón Salir.'
+                    : 'Actualmente se solicita la contraseña de sacristía al abrir y se muestra el botón Salir en la esquina superior.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleFreeEntry}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                  freeEntryEnabled
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {freeEntryEnabled ? 'Entrada libre activa' : 'Activar entrada libre'}
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

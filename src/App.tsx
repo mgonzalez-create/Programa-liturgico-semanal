@@ -1,8 +1,9 @@
 import { User } from 'firebase/auth';
-import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, RefreshCw, Save, Trash2, AlertTriangle } from 'lucide-react';
+import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, LogOut, RefreshCw, Save, Trash2, AlertTriangle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
 import { CongregationCalendarView } from './components/CongregationCalendarView';
+import { LoginScreen } from './components/LoginScreen';
 import { PriestsView } from './components/PriestsView';
 import { ReadersView } from './components/ReadersView';
 import { RosterView } from './components/RosterView';
@@ -49,7 +50,12 @@ const LS_KEYS = {
   chapels: 'ordo_chapels_v1',
   priests: 'ordo_priests_v1',
   schedules: 'ordo_schedules_v1',
+  freeEntry: 'ordo_free_entry_v1',
+  rememberedDevice: 'ordo_remembered_device_v1',
 };
+
+const SESSION_AUTH_KEY = 'ordo_sacristy_session_v1';
+const SACRISTY_PASSWORD = 'LCsacristy';
 
 function migrateChapels(list: ChapelSlot[]): ChapelSlot[] {
   const novicesSlot =
@@ -336,6 +342,24 @@ function loadLocal<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
+  const [freeEntry, setFreeEntry] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(LS_KEYS.freeEntry) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
+    try {
+      return (
+        localStorage.getItem(LS_KEYS.freeEntry) === 'true' ||
+        localStorage.getItem(LS_KEYS.rememberedDevice) === 'true' ||
+        sessionStorage.getItem(SESSION_AUTH_KEY) === 'authenticated'
+      );
+    } catch {
+      return false;
+    }
+  });
   const [activeTab, setActiveTab] = useState<NavTab>('calendar');
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -963,6 +987,60 @@ export default function App() {
     void persistConfig('priests', next);
   };
 
+  const handleVerifyPassword = (input: string, rememberDevice: boolean): boolean => {
+    if (input === SACRISTY_PASSWORD) {
+      try {
+        sessionStorage.setItem(SESSION_AUTH_KEY, 'authenticated');
+        if (rememberDevice) {
+          localStorage.setItem(LS_KEYS.rememberedDevice, 'true');
+        } else {
+          localStorage.removeItem(LS_KEYS.rememberedDevice);
+        }
+      } catch {
+        // Ignore storage errors in restricted environments
+      }
+      setIsUnlocked(true);
+      return true;
+    }
+    return false;
+  };
+
+  const handleSacristyLogout = () => {
+    try {
+      sessionStorage.removeItem(SESSION_AUTH_KEY);
+      localStorage.removeItem(LS_KEYS.rememberedDevice);
+    } catch {
+      // Ignore storage errors
+    }
+    setIsUnlocked(false);
+  };
+
+  const handleToggleFreeEntry = () => {
+    const next = !freeEntry;
+    setFreeEntry(next);
+    try {
+      if (next) {
+        localStorage.setItem(LS_KEYS.freeEntry, 'true');
+        sessionStorage.setItem(SESSION_AUTH_KEY, 'authenticated');
+      } else {
+        localStorage.removeItem(LS_KEYS.freeEntry);
+        sessionStorage.setItem(SESSION_AUTH_KEY, 'authenticated');
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    setIsUnlocked(true);
+    showToast(
+      next
+        ? 'Entrada libre activada en este navegador'
+        : 'Contraseña de sacristía reactivada',
+    );
+  };
+
+  if (!isUnlocked && !freeEntry) {
+    return <LoginScreen onVerifyPassword={handleVerifyPassword} />;
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Bar Contract: 3 zones separated by gap-8 */}
@@ -1006,16 +1084,18 @@ export default function App() {
           </nav>
 
           {/* Zone 3: 1 primary action */}
-          <div className="shrink-0">
-            <button
-              type="button"
-              disabled={authLoading}
-              onClick={handleAuthAction}
-              className="px-4 py-2 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-            >
-              {user ? `Salir (${user.displayName?.split(' ')[0] || 'Cuenta'})` : 'Sincronizar con Google'}
-            </button>
-          </div>
+          {!freeEntry && (
+            <div className="shrink-0">
+              <button
+                type="button"
+                onClick={handleSacristyLogout}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Salir
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -1813,6 +1893,19 @@ export default function App() {
                     })}
                   </div>
                 )}
+                <div className="px-5 py-2.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-slate-500">
+                    {user ? `Nube: ${user.displayName?.split(' ')[0] || 'Google'}` : 'Guardado local'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={authLoading}
+                    onClick={handleAuthAction}
+                    className="text-[11px] font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
+                  >
+                    {user ? 'Desconectar Google' : 'Sincronizar con Google'}
+                  </button>
+                </div>
               </div>
             </aside>
 
@@ -2049,6 +2142,8 @@ export default function App() {
             rules={rules}
             brothers={brothers}
             chapels={chapels}
+            freeEntryEnabled={freeEntry}
+            onToggleFreeEntry={handleToggleFreeEntry}
             onToggleRule={(id) => {
               const next = rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r));
               updateRules(next);

@@ -50,7 +50,13 @@ export interface LcCalendarMonth {
   days: LcCalendarDay[];
 }
 
-export const LC_CALENDAR_PDF_PATH = '/assets/aistudio/litcal_2027_NA_60df137d.pdf';
+const baseUrl =
+  typeof import.meta !== 'undefined' &&
+  (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL
+    ? (import.meta as { env?: { BASE_URL?: string } }).env!.BASE_URL!
+    : '/';
+
+export const LC_CALENDAR_PDF_PATH = `${baseUrl}assets/aistudio/litcal_2027_NA_60df137d.pdf`;
 
 export const LC_CALENDAR_MONTHS: LcCalendarMonth[] = [
   {
