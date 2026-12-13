@@ -115,7 +115,7 @@ export function ScheduleSheet({
             false,
           );
           if (strictConflict) {
-            return { brother: b, label: `${displayName} (en otro servicio)` };
+            return { brother: b, label: `${displayName} (in another role)` };
           }
         }
         return { brother: b, label: displayName };
@@ -147,9 +147,9 @@ export function ScheduleSheet({
       {/* Toolbar above the sheet */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-600">
-          <span className="font-medium text-slate-900">Calendario semanal</span>
+          <span className="font-medium text-slate-900">Weekly Schedule</span>
           <span aria-hidden="true">·</span>
-          <span>Formato idéntico al archivo original (Sorts Mill Goudy)</span>
+          <span>Original sheet format (Sorts Mill Goudy)</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -157,14 +157,14 @@ export function ScheduleSheet({
             type="button"
             aria-pressed={allowManualOverride}
             onClick={onToggleManualOverride}
-            title="Por defecto oculta de las listas a quienes ya realizan otro servicio. Actívalo solo si quieres insistir."
+            title="By default hides brothers already serving in another role. Enable only if you wish to insist."
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
               allowManualOverride
                 ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
             }`}
           >
-            {allowManualOverride ? 'Excepción activa (insistir)' : 'Insistir en excepción'}
+            {allowManualOverride ? 'Override Active' : 'Override Rules'}
           </button>
           <a
             href={SHEET_URL}
@@ -173,7 +173,7 @@ export function ScheduleSheet({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            Hoja original
+            Original Sheet
           </a>
           <button
             type="button"
@@ -181,7 +181,7 @@ export function ScheduleSheet({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? 'Copiado para Sheets' : 'Copiar para Sheets'}
+            {copied ? 'Copied for Sheets' : 'Copy for Sheets'}
           </button>
           <button
             type="button"
@@ -189,7 +189,7 @@ export function ScheduleSheet({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            Descargar Excel (.xlsx)
+            Download Excel (.xlsx)
           </button>
           <button
             type="button"
@@ -205,7 +205,7 @@ export function ScheduleSheet({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" />
-            Imprimir
+            Print
           </button>
         </div>
       </div>
@@ -213,14 +213,14 @@ export function ScheduleSheet({
       {allowManualOverride && (
         <div className="no-print px-3.5 py-2 rounded-md border border-amber-200 bg-amber-50 text-xs text-amber-900 flex items-center justify-between gap-2">
           <span>
-            Modo excepción activo: las listas ahora muestran también hermanos que ya tienen otro servicio o distinto size por si deseas insistir.
+            Override mode active: dropdowns now include brothers already assigned to another role or size if you wish to insist.
           </span>
           <button
             type="button"
             onClick={onToggleManualOverride}
             className="font-medium underline shrink-0"
           >
-            Volver a modo estricto
+            Return to strict mode
           </button>
         </div>
       )}
@@ -300,7 +300,7 @@ export function ScheduleSheet({
                           <div
                             title={
                               isRcmc
-                                ? 'Celda en blanco según regla pendiente para RCMC Chapel'
+                                ? 'Blank cell per pending rule for RCMC Chapel'
                                 : undefined
                             }
                             className="h-7 w-full"
@@ -507,7 +507,7 @@ export function ScheduleSheet({
                             {val2 && <span className="font-bold text-[16px] shrink-0">*</span>}
                             <select
                               aria-label="Reader Sunday 2nd *"
-                              title="Segundo lector del domingo (*) — Lee Prayers of the Faithful"
+                              title="Sunday 2nd reader (*) — Reads Prayers of the Faithful"
                               value={val2}
                               onChange={(e) => onChangeReader(7, e.target.value)}
                               className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-0.5 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
@@ -625,7 +625,7 @@ export function ScheduleSheet({
                   <span className="font-bold text-left shrink-0">Prayers of the Faithful</span>
                   <span
                     className="font-normal text-left whitespace-nowrap"
-                    title="Segundo lector del domingo (*)"
+                    title="Sunday 2nd reader (*)"
                   >
                     {schedule.readers?.[7]?.trim()
                       ? formatSheetName(schedule.readers[7])

@@ -302,7 +302,7 @@ export function checkBrotherReaderEligibility(
           : canBrotherRead(x) && Boolean(x.canSing)),
     );
     if (hasAnySingersInGroup && !b.canSing) {
-      return `No permitido: el segundo lector del domingo (*) debe saber cantar bien (márcalo en Readers).`;
+      return `No permitido: el segundo lector del domingo (*) debe tener marcado "Aleluya on Sundays" (en Readers).`;
     }
   }
 
@@ -760,32 +760,63 @@ export function findAssignmentConflict(
       return `No permitido: ${clean} ya realiza otro servicio (${acolyteMatches.join(', ')}) y no puede ser lector.`;
     }
     if (readerMatches.length > 0) {
-      // In novices week, if all non-acolyte novices are already reading once, allow swapping among 1-day non-acolyte novices without forcing acolyte contradictions.
-      let allowNoviceSecondDay = false;
-      if (schedule.weekType === 'novices' && readerMatches.length === 1) {
-        const assignedReadersNorm = new Set(
-          (schedule.readers ?? []).map((r) => normalizeText(r)).filter(Boolean),
-        );
-        const busyAcolytesNorm = new Set<string>();
-        schedule.massSchedule.forEach((m) => m.acolyte.trim() && busyAcolytesNorm.add(normalizeText(m.acolyte)));
-        if (schedule.altarServers.server1.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.server1));
-        if (schedule.altarServers.server2.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.server2));
-        if (schedule.altarServers.thurifer.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.thurifer));
-        schedule.gifts.forEach((g) => g.trim() && busyAcolytesNorm.add(normalizeText(g)));
-        const hasUnusedNonAcolyteNovice = brothers.some(
-          (b) =>
-            !assignedReadersNorm.has(normalizeText(b.name)) &&
-            !busyAcolytesNorm.has(normalizeText(b.name)) &&
-            checkBrotherReaderEligibility(b, target.dayIndex, schedule.weekType, rules, brothers, {
-              allowNoviceFallback: target.dayIndex !== 1,
-            }) === null,
-        );
-        if (!hasUnusedNonAcolyteNovice) {
-          allowNoviceSecondDay = true;
-        }
-      }
-      if (!allowNoviceSecondDay) {
+      // Only permit repeating a reader in the same week when unavoidable (no unused eligible non-acolyte readers left),
+      // and avoid consecutive days (gap === 1) whenever a separated-day option exists.
+      const assignedReadersNorm = new Set(
+        (schedule.readers ?? [])
+          .map((r, dIdx) => (dIdx === target.dayIndex ? '' : normalizeText(r)))
+          .filter(Boolean),
+      );
+      const busyAcolytesNorm = new Set<string>();
+      schedule.massSchedule.forEach((m) => m.acolyte.trim() && busyAcolytesNorm.add(normalizeText(m.acolyte)));
+      if (schedule.altarServers.server1.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.server1));
+      if (schedule.altarServers.server2.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.server2));
+      if (schedule.altarServers.thurifer.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.thurifer));
+      schedule.gifts.forEach((g) => g.trim() && busyAcolytesNorm.add(normalizeText(g)));
+
+      const eligibleNonAcolytes = brothers.filter(
+        (b) =>
+          !busyAcolytesNorm.has(normalizeText(b.name)) &&
+          checkBrotherReaderEligibility(b, target.dayIndex, schedule.weekType, rules, brothers, {
+            allowNoviceFallback: schedule.weekType === 'novices' && target.dayIndex !== 1,
+          }) === null,
+      );
+
+      const hasUnusedEligible = eligibleNonAcolytes.some(
+        (b) => !assignedReadersNorm.has(normalizeText(b.name)),
+      );
+      if (hasUnusedEligible) {
         return `No permitido: ${clean} ya está asignado en ${readerMatches.join(', ')}.`;
+      }
+
+      const dayNum = (d: number) => (d === 7 ? 6 : d);
+      const getMinGapForBrother = (bNorm: string) => {
+        const existingDays: number[] = [];
+        (schedule.readers ?? []).forEach((r, dIdx) => {
+          if (dIdx !== target.dayIndex && r.trim() && normalizeText(r) === bNorm) {
+            existingDays.push(dayNum(dIdx));
+          }
+        });
+        if (existingDays.length === 0) return 99;
+        return Math.min(...existingDays.map((ed) => Math.abs(dayNum(target.dayIndex) - ed)));
+      };
+
+      const targetGap = getMinGapForBrother(norm);
+      if (targetGap <= 1) {
+        const hasSeparatedOption = eligibleNonAcolytes.some((b) => {
+          const bNorm = normalizeText(b.name);
+          const sundayConflict =
+            (target.dayIndex === 7 &&
+              schedule.readers?.[6]?.trim() &&
+              normalizeText(schedule.readers[6]) === bNorm) ||
+            (target.dayIndex === 6 &&
+              schedule.readers?.[7]?.trim() &&
+              normalizeText(schedule.readers[7]) === bNorm);
+          return !sundayConflict && getMinGapForBrother(bNorm) >= 2;
+        });
+        if (hasSeparatedOption) {
+          return `No permitido: ${clean} ya lee en un día consecutivo (${readerMatches.join(', ')}); elige un lector de un día apartado.`;
+        }
       }
     }
     return null;
@@ -800,6 +831,310 @@ export function findAssignmentConflict(
   }
 
   return null;
+}
+
+const READER_DAY_NUM = [0, 1, 2, 3, 4, 5, 6, 6] as const;
+
+function readerScheduleSpacingCost(readers: string[]): number {
+  const daysByBrother = new Map<string, number[]>();
+  const indicesByBrother = new Map<string, number[]>();
+  for (let i = 0; i < readers.length; i++) {
+    const clean = readers[i]?.trim();
+    if (!clean) continue;
+    const norm = normalizeText(clean);
+    const dArr = daysByBrother.get(norm) ?? [];
+    dArr.push(READER_DAY_NUM[i] ?? i);
+    daysByBrother.set(norm, dArr);
+    const iArr = indicesByBrother.get(norm) ?? [];
+    iArr.push(i);
+    indicesByBrother.set(norm, iArr);
+  }
+
+  let cost = 0;
+  for (const [norm, days] of daysByBrother.entries()) {
+    const idxs = indicesByBrother.get(norm) ?? [];
+    if (idxs.includes(6) && idxs.includes(7)) {
+      cost += 1_000_000;
+    }
+    if (days.length <= 1) continue;
+
+    cost += (days.length - 1) * (days.length - 1) * 50_000;
+    const sortedDays = [...days].sort((a, b) => a - b);
+    for (let k = 1; k < sortedDays.length; k++) {
+      const gap = sortedDays[k] - sortedDays[k - 1];
+      if (gap <= 1) {
+        cost += 100_000;
+      } else if (gap === 2) {
+        cost += 2_000;
+      } else if (gap === 3) {
+        cost += 150;
+      } else {
+        cost += (7 - gap) * 10;
+      }
+    }
+  }
+  return cost;
+}
+
+interface AssignReadersParams {
+  readers: string[];
+  slotsToFill: number[];
+  lockedSlots?: Set<number>;
+  weekType: WeekType;
+  brothers: Brother[];
+  rules: LiturgicalRule[];
+  usedServiceNorm: Set<string>;
+  noContradictions: boolean;
+  stats: RotationHistoryStats;
+  diverseEnabled: boolean;
+  seedOffset: number;
+  monIso: string;
+  pairCost: (a: string, b: string) => number;
+  jitter?: (key: string) => number;
+}
+
+function assignReadersWithSeparation(params: AssignReadersParams): boolean {
+  const {
+    readers,
+    slotsToFill,
+    lockedSlots,
+    weekType,
+    brothers,
+    rules,
+    usedServiceNorm,
+    noContradictions,
+    stats,
+    diverseEnabled,
+    seedOffset,
+    monIso,
+    pairCost,
+    jitter,
+  } = params;
+
+  const activeBrothers = brothers.filter((b) => b.active);
+  const brothersByNorm = new Map(activeBrothers.map((b) => [normalizeText(b.name), b]));
+
+  const defaultJitter = (key: string) =>
+    ((hashStr(`${key}-${monIso}-${seedOffset}`) % 1000) / 1000) * (diverseEnabled ? 2.0 : 0.05);
+  const calcJitter = jitter ?? defaultJitter;
+
+  const isEligible = (b: Brother, dayIdx: number, allowFallback: boolean): boolean => {
+    const bNorm = normalizeText(b.name);
+    if (noContradictions && usedServiceNorm.has(bNorm)) return false;
+    return (
+      checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
+        allowNoviceFallback: allowFallback,
+      }) === null
+    );
+  };
+
+  const hasSameSundayConflict = (bNorm: string, dayIdx: number, current: string[]): boolean => {
+    if (dayIdx === 7 && current[6]?.trim() && normalizeText(current[6]) === bNorm) return true;
+    if (dayIdx === 6 && current[7]?.trim() && normalizeText(current[7]) === bNorm) return true;
+    return false;
+  };
+
+  const rotationScore = (b: Brother, dayIdx: number, current: string[]): number => {
+    const rUsage = (stats.readerUsage.get(b.name) ?? 0) * 1.1;
+    const totalUsage = (stats.usageScores.get(b.name) ?? 0) * 0.7;
+    const lastRead = stats.lastWeekRead.has(b.name) ? 3.5 : 0;
+    const sameDayRep = diverseEnabled
+      ? (stats.readerDayHistory.get(`${b.name}::${dayIdx}`) ?? 0) * 0.9
+      : 0;
+    const coOccur = current.reduce(
+      (acc, rName) => (rName.trim() ? acc + pairCost(b.name, rName) * 0.4 : acc),
+      0,
+    );
+    const h2TueBonus = dayIdx === 1 && b.group === 'novice' && b.year === 'H2' ? -3.0 : 0;
+    return (
+      rUsage +
+      totalUsage +
+      lastRead +
+      sameDayRep +
+      coOccur +
+      h2TueBonus +
+      calcJitter(`reader-${dayIdx}-${b.id}`)
+    );
+  };
+
+  const getAssignedNorm = () =>
+    new Set(readers.map((r) => normalizeText(r)).filter(Boolean));
+
+  let changed = false;
+
+  // Phase 1: Assign only unique brothers who have not read yet this week (strict first, then novice fallback)
+  for (const dayIdx of slotsToFill) {
+    if (readers[dayIdx]?.trim() || lockedSlots?.has(dayIdx)) continue;
+    const assignedNorm = getAssignedNorm();
+    const strictUnused = activeBrothers.filter(
+      (b) => !assignedNorm.has(normalizeText(b.name)) && isEligible(b, dayIdx, false),
+    );
+    const pool =
+      strictUnused.length > 0
+        ? strictUnused
+        : weekType === 'novices' && dayIdx !== 1
+          ? activeBrothers.filter(
+              (b) => !assignedNorm.has(normalizeText(b.name)) && isEligible(b, dayIdx, true),
+            )
+          : [];
+
+    if (pool.length > 0) {
+      pool.sort((a, b) => rotationScore(a, dayIdx, readers) - rotationScore(b, dayIdx, readers));
+      readers[dayIdx] = pool[0].name;
+      changed = true;
+    }
+  }
+
+  // Phase 2: Only if unique eligible non-acolyte readers are exhausted, fill remaining slots with maximum day separation.
+  // Never violates noContradictions: if no eligible non-acolyte reader exists, leave empty ''.
+  for (const dayIdx of slotsToFill) {
+    if (readers[dayIdx]?.trim() || lockedSlots?.has(dayIdx)) continue;
+    const assignedNorm = getAssignedNorm();
+
+    // Re-check unused first so a previously skipped slot can still take an unused reader if one applies
+    const strictUnused = activeBrothers.filter(
+      (b) =>
+        !assignedNorm.has(normalizeText(b.name)) &&
+        !hasSameSundayConflict(normalizeText(b.name), dayIdx, readers) &&
+        isEligible(b, dayIdx, false),
+    );
+    const fallbackUnused =
+      strictUnused.length > 0
+        ? strictUnused
+        : weekType === 'novices' && dayIdx !== 1
+          ? activeBrothers.filter(
+              (b) =>
+                !assignedNorm.has(normalizeText(b.name)) &&
+                !hasSameSundayConflict(normalizeText(b.name), dayIdx, readers) &&
+                isEligible(b, dayIdx, true),
+            )
+          : [];
+
+    if (fallbackUnused.length > 0) {
+      fallbackUnused.sort(
+        (a, b) => rotationScore(a, dayIdx, readers) - rotationScore(b, dayIdx, readers),
+      );
+      readers[dayIdx] = fallbackUnused[0].name;
+      changed = true;
+      continue;
+    }
+
+    const strictRepeat = activeBrothers.filter(
+      (b) =>
+        !hasSameSundayConflict(normalizeText(b.name), dayIdx, readers) &&
+        isEligible(b, dayIdx, false),
+    );
+    const repeatPool =
+      strictRepeat.length > 0
+        ? strictRepeat
+        : weekType === 'novices' && dayIdx !== 1
+          ? activeBrothers.filter(
+              (b) =>
+                !hasSameSundayConflict(normalizeText(b.name), dayIdx, readers) &&
+                isEligible(b, dayIdx, true),
+            )
+          : [];
+
+    if (repeatPool.length > 0) {
+      repeatPool.sort((a, b) => {
+        const testA = [...readers];
+        testA[dayIdx] = a.name;
+        const testB = [...readers];
+        testB[dayIdx] = b.name;
+        const costA = readerScheduleSpacingCost(testA) + rotationScore(a, dayIdx, readers);
+        const costB = readerScheduleSpacingCost(testB) + rotationScore(b, dayIdx, readers);
+        return costA - costB;
+      });
+      readers[dayIdx] = repeatPool[0].name;
+      changed = true;
+    }
+  }
+
+  // Phase 3: Local search (2-opt swaps & unique-preserving 1-opt separation) across unlocked slots
+  // Eliminates consecutive days (gap <= 1) and maximizes distance between repeated readers
+  const unlockedIndices = [0, 1, 2, 3, 4, 5, 6, 7].filter(
+    (idx) => !lockedSlots?.has(idx) && Boolean(readers[idx]?.trim()),
+  );
+
+  if (unlockedIndices.length >= 2 && readerScheduleSpacingCost(readers) > 0) {
+    for (let pass = 0; pass < 24; pass++) {
+      let improved = false;
+      let curCost = readerScheduleSpacingCost(readers);
+      if (curCost === 0) break;
+
+      // 2-opt swap between any two unlocked filled slots
+      let bestSwap: { a: number; b: number; cost: number } | null = null;
+      for (let i = 0; i < unlockedIndices.length; i++) {
+        for (let j = i + 1; j < unlockedIndices.length; j++) {
+          const slotA = unlockedIndices[i];
+          const slotB = unlockedIndices[j];
+          const normA = normalizeText(readers[slotA]);
+          const normB = normalizeText(readers[slotB]);
+          if (normA === normB) continue;
+          const broA = brothersByNorm.get(normA);
+          const broB = brothersByNorm.get(normB);
+          if (!broA || !broB) continue;
+          const allowFbA = weekType === 'novices' && slotB !== 1;
+          const allowFbB = weekType === 'novices' && slotA !== 1;
+          if (!isEligible(broA, slotB, allowFbA) || !isEligible(broB, slotA, allowFbB)) continue;
+
+          const candidate = [...readers];
+          candidate[slotA] = broB.name;
+          candidate[slotB] = broA.name;
+          const nextCost = readerScheduleSpacingCost(candidate);
+          if (nextCost < curCost && (!bestSwap || nextCost < bestSwap.cost)) {
+            bestSwap = { a: slotA, b: slotB, cost: nextCost };
+          }
+        }
+      }
+
+      if (bestSwap) {
+        const tmp = readers[bestSwap.a];
+        readers[bestSwap.a] = readers[bestSwap.b];
+        readers[bestSwap.b] = tmp;
+        changed = true;
+        improved = true;
+        curCost = bestSwap.cost;
+      }
+
+      // Unique-preserving 1-opt move if consecutive days or severe imbalance remains
+      if (!improved && curCost >= 50_000) {
+        const countByNorm = new Map<string, number>();
+        for (const r of readers) {
+          const n = normalizeText(r);
+          if (n) countByNorm.set(n, (countByNorm.get(n) ?? 0) + 1);
+        }
+
+        let bestMove: { slot: number; bro: Brother; cost: number } | null = null;
+        for (const slotA of unlockedIndices) {
+          const curNorm = normalizeText(readers[slotA]);
+          if ((countByNorm.get(curNorm) ?? 0) < 2) continue; // preserve uniqueness!
+          const allowFb = weekType === 'novices' && slotA !== 1;
+          for (const cand of activeBrothers) {
+            const cNorm = normalizeText(cand.name);
+            if (cNorm === curNorm) continue;
+            if (!isEligible(cand, slotA, allowFb)) continue;
+            const candidate = [...readers];
+            candidate[slotA] = cand.name;
+            const nextCost = readerScheduleSpacingCost(candidate);
+            if (nextCost < curCost && (!bestMove || nextCost < bestMove.cost)) {
+              bestMove = { slot: slotA, bro: cand, cost: nextCost };
+            }
+          }
+        }
+
+        if (bestMove) {
+          readers[bestMove.slot] = bestMove.bro.name;
+          changed = true;
+          improved = true;
+        }
+      }
+
+      if (!improved) break;
+    }
+  }
+
+  return changed;
 }
 
 export interface GenerateScheduleParams {
@@ -950,7 +1285,7 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
       const effectivePriest = isPriestInactive || isOpenOrEmpty ? defaultMainPriest : slot.priest;
       const effectiveSlot: ChapelSlot = { ...slot, priest: effectivePriest, needsAcolyte: true };
       const policy = resolveSlotPolicy(effectiveSlot, rules);
-      if (policy.pinnedBrother) {
+      if (policy.pinnedBrother && !isBlockedService(policy.pinnedBrother)) {
         return { kind: 'pinned' as const, effectivePriest, policy };
       }
       return { kind: 'assign' as const, effectivePriest, policy };
@@ -979,9 +1314,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     return { kind: 'assign' as const, effectivePriest: slot.priest, policy };
   });
 
-  // Mark pinned brothers as used right away
+  // Mark pinned brothers as used right away (never duplicate same pinned brother if noContradictions is enabled)
   slotPolicies.forEach((sp) => {
     if (sp.kind === 'pinned' && sp.policy.pinnedBrother && !isBlockedService(sp.policy.pinnedBrother)) {
+      if (noContradictions && usedThisWeek.has(sp.policy.pinnedBrother)) {
+        sp.kind = 'assign' as never;
+        return;
+      }
       usedThisWeek.add(sp.policy.pinnedBrother);
     }
   });
@@ -1318,12 +1657,10 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     usedThisWeek.add(b.name);
   }
 
-  // 4. Assign Readers (0..6 Mon..Sun 1st, 7 = Sun 2nd*) — ALWAYS fill all 8 boxes matching weekType (Humanists week -> Humanists; Novices week -> Novices)
+  // 4. Assign Readers (0..6 Mon..Sun 1st, 7 = Sun 2nd*) — matching weekType, unique first, separated repeats only if unavoidable, zero automatic contradictions
   const finalReaders: string[] = Array(8).fill('');
   const usedThisWeekNorm = new Set(Array.from(usedThisWeek).map(normalizeText));
   const usedReadersNorm = new Set<string>();
-  const readerWeekCount = new Map<string, number>();
-  const pickedReaderNames: string[] = [];
   const readerOrder = [1, 7, 2, 3, 5, 6, 0, 4];
 
   if (existingReaders && existingReaders.length > 0) {
@@ -1340,126 +1677,31 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
         !usedReadersNorm.has(normalizeText(br.name))
       ) {
         finalReaders[i] = br.name;
-        const bNorm = normalizeText(br.name);
-        usedReadersNorm.add(bNorm);
-        readerWeekCount.set(bNorm, (readerWeekCount.get(bNorm) ?? 0) + 1);
-        pickedReaderNames.push(br.name);
+        usedReadersNorm.add(normalizeText(br.name));
       }
     }
   }
 
-  for (const dayIdx of readerOrder) {
-    if (finalReaders[dayIdx].trim()) continue;
-    const isSundayBlocked = (bNorm: string) =>
-      (dayIdx === 7 && finalReaders[6].trim() && normalizeText(finalReaders[6]) === bNorm) ||
-      (dayIdx === 6 && finalReaders[7].trim() && normalizeText(finalReaders[7]) === bNorm);
-
-    // Tier 1: strict eligibility, no duplicate reader days, no acolyte contradiction
-    let pool = activeBrothers.filter((b) => {
-      const bNorm = normalizeText(b.name);
-      if (usedReadersNorm.has(bNorm)) return false;
-      if (noContradictions && usedThisWeekNorm.has(bNorm)) return false;
-      return (
-        checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
-          allowNoviceFallback: false,
-        }) === null
-      );
-    });
-
-    // Tier 2 (Novices week non-Tuesday): include non-excluded H1/non-En novices without duplicating days or acolytes
-    if (pool.length === 0 && weekType === 'novices' && dayIdx !== 1) {
-      pool = activeBrothers.filter((b) => {
-        const bNorm = normalizeText(b.name);
-        if (usedReadersNorm.has(bNorm)) return false;
-        if (noContradictions && usedThisWeekNorm.has(bNorm)) return false;
-        return (
-          checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
-            allowNoviceFallback: true,
-          }) === null
-        );
-      });
-    }
-
-    // Tier 3 (when < 8 non-acolyte novices exist): reuse a non-acolyte novice on another weekday (never same Sunday, never acolyte contradiction)
-    if (pool.length === 0) {
-      pool = activeBrothers.filter((b) => {
-        const bNorm = normalizeText(b.name);
-        if (isSundayBlocked(bNorm)) return false;
-        if (noContradictions && usedThisWeekNorm.has(bNorm)) return false;
-        return (
-          checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
-            allowNoviceFallback: weekType === 'novices' && dayIdx !== 1,
-          }) === null
-        );
-      });
-    }
-
-    // Tier 4 (emergency only if almost everyone is Absent): any eligible brother in weekType's group
-    if (pool.length === 0) {
-      pool = activeBrothers.filter((b) => {
-        const bNorm = normalizeText(b.name);
-        if (isSundayBlocked(bNorm)) return false;
-        return (
-          checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
-            allowNoviceFallback: weekType === 'novices' && dayIdx !== 1,
-          }) === null
-        );
-      });
-    }
-
-    const minReaderUsage = pool.reduce(
-      (min, br) => Math.min(min, stats.readerUsage.get(br.name) ?? 0),
-      Infinity,
-    );
-    const safeMinReader = Number.isFinite(minReaderUsage) ? minReaderUsage : 0;
-
-    const sortedReaders = [...pool].sort((a, b) => {
-      const scoreReader = (br: Brother): number => {
-        const bNorm = normalizeText(br.name);
-        const alreadyReadThisWeekPenalty = (readerWeekCount.get(bNorm) ?? 0) * 50;
-        const totalUsage = (stats.usageScores.get(br.name) ?? 0) * 0.85;
-        const rUsage = ((stats.readerUsage.get(br.name) ?? 0) - safeMinReader) * 1.45;
-        const readLastWeek = stats.lastWeekRead.has(br.name) ? (seedOffset > 0 ? 4.5 : 7.5) : 0;
-        const servedLastWeek = stats.lastWeekServed.has(br.name) ? 2.5 : 0;
-        const sameDayRep = diverseEnabled
-          ? (stats.readerDayHistory.get(`${br.name}::${dayIdx}`) ?? 0) * 1.1
-          : 0;
-        const coPenalty = pickedReaderNames.reduce((acc, p) => acc + pairCost(br.name, p) * 0.8, 0);
-        // Prefer H2 on Tuesday & prefer H1 on Latin Mon/Fri in novices week so H2 novices stay balanced
-        const h2Priority =
-          weekType === 'novices' && br.group === 'novice' && br.year === 'H2' && dayIdx !== 0 && dayIdx !== 4
-            ? -2.5
-            : 0;
-        // On Latin days (Mon/Fri), gently prioritize brothers excluded from ES or EN so everyone reads
-        const latinInclusionBoost =
-          (dayIdx === 0 || dayIdx === 4) && (br.canReadEs === false || br.canReadEn === false)
-            ? -1.6
-            : 0;
-        return (
-          alreadyReadThisWeekPenalty +
-          totalUsage +
-          rUsage +
-          readLastWeek +
-          servedLastWeek +
-          sameDayRep +
-          coPenalty +
-          h2Priority +
-          latinInclusionBoost +
-          jitter(`reader-${dayIdx}-${br.id}`)
-        );
-      };
-      return scoreReader(a) - scoreReader(b);
-    });
-
-    const chosen = sortedReaders[0];
-    if (chosen) {
-      finalReaders[dayIdx] = chosen.name;
-      const bNorm = normalizeText(chosen.name);
-      usedReadersNorm.add(bNorm);
-      readerWeekCount.set(bNorm, (readerWeekCount.get(bNorm) ?? 0) + 1);
-      pickedReaderNames.push(chosen.name);
-    }
-  }
+  assignReadersWithSeparation({
+    readers: finalReaders,
+    slotsToFill: readerOrder,
+    weekType,
+    brothers,
+    rules,
+    usedServiceNorm: usedThisWeekNorm,
+    noContradictions,
+    stats,
+    diverseEnabled,
+    seedOffset,
+    monIso,
+    pairCost,
+    jitter,
+  });
+  usedReadersNorm.clear();
+  finalReaders.forEach((r) => {
+    const n = normalizeText(r);
+    if (n) usedReadersNorm.add(n);
+  });
 
   // 5. Assign Next Week Readers ("segunda parte", prayersOfTheFaithful[0..6])
   // Novices week -> Humanists; Humanists week -> Novices
@@ -1722,17 +1964,6 @@ export function reconcileScheduleWithRoster(
     changed = true;
   }
   const nextReaders = [...origReaders];
-  const seenReadersNorm = new Set<string>();
-  const minReaderGroupCount =
-    schedule.weekType === 'novices'
-      ? brothers.filter(
-          (b) => b.active && b.group === 'novice' && !excludedNorm.has(normalizeText(b.name)),
-        ).length
-      : brothers.filter(
-          (b) => b.active && b.group === 'humanist' && canBrotherRead(b),
-        ).length;
-  const allowRepeatWeekdaysForNovices =
-    schedule.weekType === 'novices' && minReaderGroupCount < 16; // 8 acolytes + 8 reader slots = 16; with 14 novices, 2 must read twice
 
   for (const idx of readerReplaceOrder) {
     const clean = nextReaders[idx].trim();
@@ -1743,23 +1974,15 @@ export function reconcileScheduleWithRoster(
     const norm = normalizeText(clean);
     const br = brothersByNorm.get(norm);
     const conflictWithService = resolveContradictions && noContradictions && seenServiceNorm.has(norm);
-    const duplicateReader =
-      !allowRepeatWeekdaysForNovices &&
-      resolveContradictions &&
-      noContradictions &&
-      seenReadersNorm.has(norm);
     if (
       !br ||
       checkBrotherReaderEligibility(br, idx, schedule.weekType, rules, brothers, {
         allowNoviceFallback: schedule.weekType === 'novices' && idx !== 1,
       }) !== null ||
-      conflictWithService ||
-      duplicateReader
+      conflictWithService
     ) {
       nextReaders[idx] = '';
       changed = true;
-    } else {
-      seenReadersNorm.add(norm);
     }
   }
   if (
@@ -1769,6 +1992,44 @@ export function reconcileScheduleWithRoster(
   ) {
     nextReaders[7] = '';
     changed = true;
+  }
+
+  // When resolving contradictions/duplicates automatically:
+  // never allow a repeat if any eligible non-acolyte reader is still unused, and never keep consecutive-day (gap <= 1) repeats
+  if (resolveContradictions && noContradictions) {
+    const seenReaderDays = new Map<string, number[]>();
+    for (const idx of readerReplaceOrder) {
+      const clean = nextReaders[idx].trim();
+      if (!clean) continue;
+      const norm = normalizeText(clean);
+      const prevIndices = seenReaderDays.get(norm);
+      if (!prevIndices || prevIndices.length === 0) {
+        seenReaderDays.set(norm, [idx]);
+        continue;
+      }
+
+      const curDay = READER_DAY_NUM[idx] ?? idx;
+      const isConsecutive = prevIndices.some(
+        (pIdx) => Math.abs((READER_DAY_NUM[pIdx] ?? pIdx) - curDay) <= 1,
+      );
+      const assignedNormNow = new Set(nextReaders.map((r) => normalizeText(r)).filter(Boolean));
+      const hasUnusedForSlot = brothers.some(
+        (b) =>
+          b.active &&
+          !seenServiceNorm.has(normalizeText(b.name)) &&
+          !assignedNormNow.has(normalizeText(b.name)) &&
+          checkBrotherReaderEligibility(b, idx, schedule.weekType, rules, brothers, {
+            allowNoviceFallback: schedule.weekType === 'novices' && idx !== 1,
+          }) === null,
+      );
+
+      if (isConsecutive || hasUnusedForSlot) {
+        nextReaders[idx] = '';
+        changed = true;
+      } else {
+        prevIndices.push(idx);
+      }
+    }
   }
 
   const origPrayers = Array.from({ length: 7 }, (_, i) => schedule.prayersOfTheFaithful?.[i] ?? '');
@@ -2042,97 +2303,43 @@ export function reconcileScheduleWithRoster(
     }
   });
 
-  // Fill any cleared OR empty Readers slots so all 8 Readers boxes are always populated matching weekType
-  const usedReadersReconcileNorm = new Set<string>(
-    nextReaders.map((r) => normalizeText(r)).filter(Boolean),
-  );
-  const reconcileReaderCount = new Map<string, number>();
-  nextReaders.forEach((r) => {
-    const n = normalizeText(r);
-    if (n) reconcileReaderCount.set(n, (reconcileReaderCount.get(n) ?? 0) + 1);
-  });
+  // Fill any cleared OR empty Readers slots matching weekType, unique first, separated repeats only if unavoidable, zero automatic contradictions
+  const readerLockedSlots = new Set<number>();
+  const slotsNeedingFill: number[] = [];
   for (const rIdx of readerReplaceOrder) {
     const wasCleared = origReaders[rIdx].trim() && !nextReaders[rIdx].trim();
     const needsFill = wasCleared || (fillEmptyReaders && !nextReaders[rIdx].trim());
-    if (!needsFill) continue;
-    const isSundayBlocked = (bNorm: string) =>
-      (rIdx === 7 && nextReaders[6].trim() && normalizeText(nextReaders[6]) === bNorm) ||
-      (rIdx === 6 && nextReaders[7].trim() && normalizeText(nextReaders[7]) === bNorm);
+    if (needsFill) {
+      slotsNeedingFill.push(rIdx);
+    } else if (nextReaders[rIdx].trim()) {
+      readerLockedSlots.add(rIdx);
+    }
+  }
+  if (slotsNeedingFill.length > 0) {
+    const usedServiceForReaders = new Set<string>();
+    nextMass.forEach((r) => r.acolyte.trim() && usedServiceForReaders.add(normalizeText(r.acolyte)));
+    if (nextAltar.server1.trim()) usedServiceForReaders.add(normalizeText(nextAltar.server1));
+    if (nextAltar.server2.trim()) usedServiceForReaders.add(normalizeText(nextAltar.server2));
+    if (nextAltar.thurifer.trim()) usedServiceForReaders.add(normalizeText(nextAltar.thurifer));
+    nextGifts.forEach((g) => g.trim() && usedServiceForReaders.add(normalizeText(g)));
 
-    let candidates = brothers.filter((b) => {
-      const bNorm = normalizeText(b.name);
-      if (usedReadersReconcileNorm.has(bNorm)) return false;
-      if (noContradictions && usedNorm.has(bNorm)) return false;
-      return (
-        checkBrotherReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
-          allowNoviceFallback: false,
-        }) === null
-      );
+    const readersChanged = assignReadersWithSeparation({
+      readers: nextReaders,
+      slotsToFill: slotsNeedingFill,
+      lockedSlots: readerLockedSlots,
+      weekType: schedule.weekType,
+      brothers,
+      rules,
+      usedServiceNorm: usedServiceForReaders,
+      noContradictions,
+      stats,
+      diverseEnabled: true,
+      seedOffset: 0,
+      monIso: schedule.startDate,
+      pairCost: () => 0,
     });
-    if (candidates.length === 0 && schedule.weekType === 'novices' && rIdx !== 1) {
-      candidates = brothers.filter((b) => {
-        const bNorm = normalizeText(b.name);
-        if (usedReadersReconcileNorm.has(bNorm)) return false;
-        if (noContradictions && usedNorm.has(bNorm)) return false;
-        return (
-          checkBrotherReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
-            allowNoviceFallback: true,
-          }) === null
-        );
-      });
-    }
-    if (candidates.length === 0) {
-      candidates = brothers.filter((b) => {
-        const bNorm = normalizeText(b.name);
-        if (isSundayBlocked(bNorm)) return false;
-        if (noContradictions && usedNorm.has(bNorm)) return false;
-        return (
-          checkBrotherReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
-            allowNoviceFallback: schedule.weekType === 'novices' && rIdx !== 1,
-          }) === null
-        );
-      });
-    }
-    if (candidates.length === 0) {
-      candidates = brothers.filter((b) => {
-        const bNorm = normalizeText(b.name);
-        if (isSundayBlocked(bNorm)) return false;
-        return (
-          checkBrotherReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
-            allowNoviceFallback: schedule.weekType === 'novices' && rIdx !== 1,
-          }) === null
-        );
-      });
-    }
-    candidates = [...candidates].sort((a, b) => {
-      const scoreR = (br: Brother) => {
-        const bNorm = normalizeText(br.name);
-        return (
-          (reconcileReaderCount.get(bNorm) ?? 0) * 50 +
-          (stats.usageScores.get(br.name) ?? 0) * 0.85 +
-          (stats.readerUsage.get(br.name) ?? 0) * 1.45 +
-          (stats.lastWeekRead.has(br.name) ? 7.5 : 0) +
-          (stats.readerDayHistory.get(`${br.name}::${rIdx}`) ?? 0) * 1.1 +
-          (schedule.weekType === 'novices' &&
-          br.group === 'novice' &&
-          br.year === 'H2' &&
-          rIdx !== 0 &&
-          rIdx !== 4
-            ? -2.5
-            : 0) +
-          ((rIdx === 0 || rIdx === 4) && (br.canReadEs === false || br.canReadEn === false)
-            ? -1.6
-            : 0)
-        );
-      };
-      return scoreR(a) - scoreR(b);
-    });
-    if (candidates[0]) {
-      nextReaders[rIdx] = candidates[0].name;
-      const bNorm = normalizeText(candidates[0].name);
-      usedReadersReconcileNorm.add(bNorm);
-      reconcileReaderCount.set(bNorm, (reconcileReaderCount.get(bNorm) ?? 0) + 1);
-      if (noContradictions) markUsed(candidates[0].name);
+    if (readersChanged) {
+      if (noContradictions) nextReaders.forEach(markUsed);
       changed = true;
     }
   }
@@ -2255,7 +2462,7 @@ export function validateSchedule(
       violations.push({
         id: `v-priest-inactive-${row.slotId}`,
         severity: 'warning',
-        section: 'Padres',
+        section: 'Priests',
         message: `${row.priest} está marcado como Ausente en Padres (${slot.place.trim() || 'Oratory'} ${row.time}).`,
       });
     }
@@ -2269,7 +2476,7 @@ export function validateSchedule(
         violations.push({
           id: `v-priest-no-acolyte-${row.slotId}`,
           severity: 'warning',
-          section: 'Padres',
+          section: 'Priests',
           message: `${row.priest} está activo sin necesidad de acólito (${slot.place.trim() || 'Oratory'} ${row.time}): debe quedar en blanco.`,
         });
         track(ac, label);
@@ -2526,7 +2733,7 @@ export function validateSchedule(
         violations.push({
           id: `v-next-reader-empty-${idx}`,
           severity: 'warning',
-          section: 'Readers (Segunda parte)',
+          section: 'Readers (2nd Section)',
           message: `Falta asignar lector de la segunda parte para ${label}.`,
         });
         return;
@@ -2545,7 +2752,7 @@ export function validateSchedule(
           violations.push({
             id: `v-next-reader-elig-${idx}`,
             severity: 'error',
-            section: 'Readers (Segunda parte)',
+            section: 'Readers (2nd Section)',
             message: `${label}: ${err}`,
           });
         }
@@ -2561,7 +2768,7 @@ export function validateSchedule(
         violations.push({
           id: `v-next-reader-dup-${name}`,
           severity: 'error',
-          section: 'Readers (Segunda parte)',
+          section: 'Readers (2nd Section)',
           message: `${name} aparece repetido en la segunda parte de lectores (${days.join(', ')}).`,
         });
       }
@@ -2616,7 +2823,7 @@ export function validateSchedule(
     violations.push({
       id: 'v-reader-sunday-same',
       severity: 'error',
-      section: 'Readers (Domingo)',
+      section: 'Readers (Sunday)',
       message: `${readersList[6]} aparece como primer y segundo lector (*) el mismo domingo.`,
     });
   }
@@ -2628,7 +2835,7 @@ export function validateSchedule(
         violations.push({
           id: `v-contradiction-reader-${readerName}`,
           severity: 'error',
-          section: 'Contradicción Lector / Acólito',
+          section: 'Contradiction: Reader / Acolyte',
           message: `${readerName} no puede ser lector (${days.join(', ')}) y acólito (${acolyteRoles.join(', ')}) al mismo tiempo.`,
         });
       }
@@ -2641,7 +2848,7 @@ export function validateSchedule(
       violations.push({
         id: `v-dup-${name}`,
         severity: noContradictions ? 'error' : 'warning',
-        section: 'Rotación semanal',
+        section: 'Weekly Rotation',
         message: `${name} aparece asignado ${roles.length} veces en roles de acólito incompatibles (${roles.join(' y ')}).`,
       });
     }

@@ -322,12 +322,14 @@ function migrateRules(list: LiturgicalRule[]): LiturgicalRule[] {
   insertMissingBeforeBlank('rule-no-contradictory-roles');
   insertMissingBeforeBlank('rule-diverse-rotation');
   insertMissingBeforeBlank('rule-novices-tuesday-only');
-  const officialBlank = OFFICIAL_RULES.find((r) => r.id === 'rule-blank-sections');
-  if (officialBlank) {
-    copy = copy.map((r) =>
-      r.id === 'rule-blank-sections' ? { ...r, description: officialBlank.description } : r,
-    );
-  }
+  const officialById = new Map(OFFICIAL_RULES.map((r) => [r.id, r]));
+  copy = copy.map((r) => {
+    const off = officialById.get(r.id);
+    if (off && r.builtIn) {
+      return { ...r, title: off.title, description: off.description };
+    }
+    return r;
+  });
   return copy;
 }
 
@@ -561,7 +563,7 @@ export default function App() {
             );
           }
         } catch (err) {
-          setSyncError(err instanceof Error ? err.message : 'Error al cargar datos de la nube.');
+          setSyncError(err instanceof Error ? err.message : 'Error loading cloud data.');
         }
       }
     });
@@ -577,14 +579,14 @@ export default function App() {
     setSyncError(null);
     if (user) {
       await logoutUser();
-      showToast('Sesión cerrada');
+      showToast('Signed out');
       return;
     }
     try {
       const signedUser = await googleSignIn();
-      showToast(`Conectado como ${signedUser.displayName || signedUser.email}`);
+      showToast(`Signed in as ${signedUser.displayName || signedUser.email}`);
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google.');
+      setSyncError(err instanceof Error ? err.message : 'Could not sign in with Google.');
     }
   };
 
@@ -657,7 +659,7 @@ export default function App() {
         false,
       );
       if (strictConflict) {
-        showToast('Asignación permitida por excepción manual.');
+        showToast('Assignment allowed via manual override.');
       }
     }
     setSyncError(null);
@@ -717,7 +719,7 @@ export default function App() {
         false,
       );
       if (strictConflict) {
-        showToast('Asignación permitida por excepción manual.');
+        showToast('Assignment allowed via manual override.');
       }
     }
     setSyncError(null);
@@ -752,7 +754,7 @@ export default function App() {
       ...prev,
       homilies: [...(prev.homilies ?? []), newEntry].sort((a, b) => a.date.localeCompare(b.date)),
     }));
-    showToast(`${cleanPriest} asignado para homilía (${formatHomilyDateLabel(cleanDate)})`);
+    showToast(`${cleanPriest} assigned for homily (${formatHomilyDateLabel(cleanDate)})`);
   };
 
   const handleRemoveHomily = (homilyId: string) => {
@@ -790,7 +792,7 @@ export default function App() {
           rules,
           priests,
           savedSchedules,
-          { fillEmptyReaders: true, resolveContradictions: true },
+          { fillEmptyReaders: true, resolveContradictions: !allowManualOverride },
         ),
       );
       return;
@@ -862,18 +864,18 @@ export default function App() {
         await saveCloudSchedule(user.uid, toSave);
         showToast(
           wasAlreadySaved
-            ? 'Semana actualizada en el historial y la nube'
-            : 'Semana guardada en el historial y la nube',
+            ? 'Week updated in history and cloud'
+            : 'Week saved to history and cloud',
         );
       } else {
         showToast(
           wasAlreadySaved
-            ? 'Cambios guardados en el historial'
-            : 'Semana guardada en el historial',
+            ? 'Changes saved to history'
+            : 'Week saved to history',
         );
       }
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Error al guardar en Firestore.');
+      setSyncError(err instanceof Error ? err.message : 'Error saving to Firestore.');
     } finally {
       setIsSavingSchedule(false);
     }
@@ -883,12 +885,12 @@ export default function App() {
     const nextSaved = savedSchedules.filter((s) => s.id !== id);
     setSavedSchedules(nextSaved);
     localStorage.setItem(LS_KEYS.schedules, JSON.stringify(nextSaved));
-    showToast('Semana eliminada del historial');
+    showToast('Week removed from history');
     if (user) {
       try {
         await deleteCloudSchedule(user.uid, id);
       } catch (err) {
-        setSyncError(err instanceof Error ? err.message : 'Error al eliminar en Firestore.');
+        setSyncError(err instanceof Error ? err.message : 'Error deleting from Firestore.');
       }
     }
   };
@@ -902,7 +904,7 @@ export default function App() {
     try {
       await saveCloudConfig(user.uid, type, items);
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Error de sincronización.');
+      setSyncError(err instanceof Error ? err.message : 'Sync error.');
     }
   };
 
@@ -911,7 +913,10 @@ export default function App() {
     void persistConfig('roster', next);
     const effectiveRules = nextRulesOverride ?? rules;
     setActiveSchedule((prev) =>
-      reconcileScheduleWithRoster(prev, next, chapels, effectiveRules, priests, savedSchedules),
+      reconcileScheduleWithRoster(prev, next, chapels, effectiveRules, priests, savedSchedules, {
+        fillEmptyReaders: true,
+        resolveContradictions: !allowManualOverride,
+      }),
     );
   };
 
@@ -973,7 +978,10 @@ export default function App() {
     setRules(next);
     void persistConfig('rules', next);
     setActiveSchedule((prev) =>
-      reconcileScheduleWithRoster(prev, brothers, chapels, next, priests, savedSchedules),
+      reconcileScheduleWithRoster(prev, brothers, chapels, next, priests, savedSchedules, {
+        fillEmptyReaders: true,
+        resolveContradictions: !allowManualOverride,
+      }),
     );
   };
 
@@ -1032,8 +1040,8 @@ export default function App() {
     setIsUnlocked(true);
     showToast(
       next
-        ? 'Entrada libre activada en este navegador'
-        : 'Contraseña de sacristía reactivada',
+        ? 'Free entry enabled on this browser'
+        : 'Sacristy password re-enabled',
     );
   };
 
@@ -1052,20 +1060,20 @@ export default function App() {
             onClick={() => setActiveTab('calendar')}
             className="font-serif text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left"
           >
-            Ordo Litúrgico
+            Weekly Liturgical Ordo
           </button>
 
-          {/* Zone 2: 4 single-line nav links */}
+          {/* Zone 2: single-line nav links */}
           <nav className="flex items-center gap-6 text-sm font-medium overflow-x-auto">
             {(
               [
-                { id: 'calendar', label: 'Calendario' },
-                { id: 'lc_calendar', label: 'Calendario LC' },
+                { id: 'calendar', label: 'Schedule' },
+                { id: 'lc_calendar', label: 'LC Calendar' },
                 { id: 'readers', label: 'Readers' },
-                { id: 'rules', label: 'Reglas' },
-                { id: 'roster', label: 'Hermanos' },
-                { id: 'priests', label: 'Padres' },
-                { id: 'chapels', label: 'Capillas' },
+                { id: 'rules', label: 'Rules' },
+                { id: 'roster', label: 'Brothers' },
+                { id: 'priests', label: 'Priests' },
+                { id: 'chapels', label: 'Chapels' },
               ] as const
             ).map((tab) => (
               <button
@@ -1092,7 +1100,7 @@ export default function App() {
                 className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                Salir
+                Sign Out
               </button>
             </div>
           )}
@@ -1116,7 +1124,7 @@ export default function App() {
               }}
               className="text-slate-400 hover:text-slate-600"
             >
-              Cerrar
+              Close
             </button>
           </div>
         </div>
@@ -1131,22 +1139,22 @@ export default function App() {
               <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-5">
                 <div className="space-y-1">
                   <h1 className="font-serif text-2xl font-bold text-slate-900">
-                    Programación Semanal
+                    Weekly Schedule
                   </h1>
                   <p className="text-xs text-slate-500">
-                    Connecticut (USCCB) · Lunes a domingo por la noche
+                    Connecticut (USCCB) · Monday through Sunday night
                   </p>
                 </div>
 
                 {/* Week Picker */}
                 <div className="space-y-2">
                   <label className="block text-xs font-medium text-slate-700">
-                    Semana (lunes de inicio)
+                    Week (starting Monday)
                   </label>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      aria-label="Semana anterior"
+                      aria-label="Previous week"
                       onClick={() => handleStepWeek(-1)}
                       className="p-2 border border-slate-200 rounded-md hover:bg-slate-50 text-slate-600"
                     >
@@ -1163,7 +1171,7 @@ export default function App() {
                     </div>
                     <button
                       type="button"
-                      aria-label="Semana siguiente"
+                      aria-label="Next week"
                       onClick={() => handleStepWeek(1)}
                       className="p-2 border border-slate-200 rounded-md hover:bg-slate-50 text-slate-600"
                     >
@@ -1175,7 +1183,7 @@ export default function App() {
                 {/* Week Type Segmented Control */}
                 <div className="space-y-2">
                   <label className="block text-xs font-medium text-slate-700">
-                    Modalidad de la semana (Altar Servers, Gifts y Readers)
+                    Week Mode (Altar Servers, Gifts & Readers)
                   </label>
                   <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
                     <button
@@ -1187,7 +1195,7 @@ export default function App() {
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Semana de novicios
+                      Novices Week
                     </button>
                     <button
                       type="button"
@@ -1198,7 +1206,7 @@ export default function App() {
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Semana de humanistas
+                      Humanists Week
                     </button>
                   </div>
                 </div>
@@ -1206,12 +1214,12 @@ export default function App() {
                 {/* Liturgical Season Info + Title Override */}
                 <div className="space-y-2 pt-1 border-t border-slate-100">
                   <div className="flex items-center justify-between text-xs text-slate-600">
-                    <span>Tiempo litúrgico</span>
-                    <span className="font-medium text-slate-900">{litInfo.liturgicalWeekEs}</span>
+                    <span>Liturgical Season</span>
+                    <span className="font-medium text-slate-900">{litInfo.liturgicalWeekEn}</span>
                   </div>
                   <div className="space-y-1">
                     <label className="block text-xs font-medium text-slate-700">
-                      Encabezado litúrgico de la hoja
+                      Sheet Liturgical Heading
                     </label>
                     <input
                       type="text"
@@ -1236,7 +1244,7 @@ export default function App() {
                       className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors whitespace-nowrap"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      Generar nueva rotación
+                      Generate New Rotation
                     </button>
                     <button
                       type="button"
@@ -1250,20 +1258,20 @@ export default function App() {
                     >
                       <Save className="w-3.5 h-3.5" />
                       {isSavingSchedule
-                        ? 'Guardando...'
+                        ? 'Saving...'
                         : !savedCopyForActive
-                          ? 'Guardar semana'
+                          ? 'Save Week'
                           : hasUnsavedChanges
-                            ? 'Guardar cambios'
-                            : 'Guardada en historial'}
+                            ? 'Save Changes'
+                            : 'Saved in History'}
                     </button>
                   </div>
                   <p className="text-[11px] text-slate-500">
                     {!savedCopyForActive
-                      ? 'Guarda esta semana para incluirla en el historial de rotación surtida.'
+                      ? 'Save this week to include it in the varied rotation history.'
                       : hasUnsavedChanges
-                        ? 'Hay cambios sin guardar respecto a la copia del historial.'
-                        : `En historial (${savedSchedules.length} ${savedSchedules.length === 1 ? 'semana' : 'semanas'}) · La rotación se basa en estas semanas guardadas.`}
+                        ? 'You have unsaved changes compared to the history copy.'
+                        : `In history (${savedSchedules.length} ${savedSchedules.length === 1 ? 'week' : 'weeks'}) · Rotation builds from these saved weeks.`}
                   </p>
                 </div>
               </div>
@@ -1274,12 +1282,12 @@ export default function App() {
                   <div className="space-y-0.5 min-w-0">
                     <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                       <BookOpen className="w-4 h-4 text-indigo-700 shrink-0" />
-                      <span>Guía Calendario LC (2026–2027)</span>
+                      <span>LC Calendar Guide (2026–2027)</span>
                     </div>
                     <p className="text-[11px] text-slate-500">
                       {litInfo.lcWeek.coveredInCalendar
-                        ? litInfo.lcWeek.monthData?.liturgicalCycleNote || 'Calendario de congregación activo'
-                        : 'Esta semana queda fuera del rango Dic 2026 – Nov 2027 del PDF.'}
+                        ? litInfo.lcWeek.monthData?.liturgicalCycleNote || 'Active congregation calendar'
+                        : 'This week falls outside the Dec 2026 – Nov 2027 PDF range.'}
                     </p>
                   </div>
                   <button
@@ -1287,7 +1295,7 @@ export default function App() {
                     onClick={() => setActiveTab('lc_calendar')}
                     className="text-xs font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap shrink-0"
                   >
-                    Ver mes
+                    View month
                   </button>
                 </div>
 
@@ -1295,7 +1303,7 @@ export default function App() {
                   <>
                     {litInfo.lcWeek.notableDays.length === 0 ? (
                       <p className="text-xs text-slate-600">
-                        Semana ferial ordinaria sin solemnidades, feastdays ni rúbricas especiales LC registradas.
+                        Ordinary ferial week with no solemnities, feastdays, or special LC rubrics recorded.
                       </p>
                     ) : (
                       <ul className="space-y-2 divide-y divide-slate-100">
@@ -1316,52 +1324,52 @@ export default function App() {
                                 )}
                                 {d.cmLatin && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-amber-50 text-amber-800 border-amber-200">
-                                    CM: Latín
+                                    CM: Latin
                                   </span>
                                 )}
                                 {d.cmLatinOptional && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-amber-50 text-amber-800 border-amber-200">
-                                    CM: Opcional Latín
+                                    CM: Optional Latin
                                   </span>
                                 )}
                                 {d.cmSolemnMass && !d.cmLatin && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-amber-50 text-amber-800 border-amber-200">
-                                    CM: Solemne
+                                    CM: Solemn
                                   </span>
                                 )}
                                 {d.threeReadingsOrSequence && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-rose-50 text-rose-800 border-rose-200">
-                                    3 Lecturas / Secuencia
+                                    3 Readings / Sequence
                                   </span>
                                 )}
                                 {d.devotionalRenewalOfVows && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-emerald-50 text-emerald-800 border-emerald-200">
-                                    Renovación votos
+                                    Renewal of Vows
                                   </span>
                                 )}
                                 {d.consecrationAndAnthem && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-slate-100 text-slate-700 border-slate-200">
-                                    Consagración e Himno
+                                    Consecration & Anthem
                                   </span>
                                 )}
                                 {d.litanyOfSacredHeart && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-slate-100 text-slate-700 border-slate-200">
-                                    Letanías SC
+                                    Sacred Heart Litany
                                   </span>
                                 )}
                                 {d.sacredHeartFirstFriday && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-slate-100 text-slate-700 border-slate-200">
-                                    1er Viernes SC
+                                    1st Friday SH
                                   </span>
                                 )}
                                 {d.fastAndAbstinence && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-purple-50 text-purple-800 border-purple-200">
-                                    Ayuno/Abstinencia
+                                    Fast/Abstinence
                                   </span>
                                 )}
                                 {d.noAbstinence && (
                                   <span className="px-1.5 py-0.5 text-[10px] font-medium rounded border bg-slate-50 text-slate-600 border-slate-200">
-                                    Sin abstinencia
+                                    No Abstinence
                                   </span>
                                 )}
                               </div>
@@ -1388,7 +1396,7 @@ export default function App() {
                           onClick={() => setLcDirectivesOpen((v) => !v)}
                           className="w-full flex items-center justify-between text-xs font-medium text-slate-700 hover:text-slate-900"
                         >
-                          <span>Directivas del tiempo litúrgico</span>
+                          <span>Liturgical Season Directives</span>
                           <ChevronDown
                             className={`w-3.5 h-3.5 transition-transform ${
                               lcDirectivesOpen ? 'rotate-180' : ''
@@ -1422,7 +1430,7 @@ export default function App() {
                         className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
                       >
                         <ExternalLink className="w-3 h-3" />
-                        Abrir PDF
+                        Open PDF
                       </a>
                       {litInfo.lcWeek.suggestedSheetNotes.length > 0 && (
                         <button
@@ -1437,11 +1445,11 @@ export default function App() {
                                 notes: current ? `${current}\n${summaryLine}` : summaryLine,
                               };
                             });
-                            showToast('Recordatorio del calendario LC añadido a Notes');
+                            showToast('LC Calendar reminder added to Notes');
                           }}
                           className="px-2.5 py-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded hover:bg-indigo-100 transition-colors"
                         >
-                          Añadir aviso a Notes
+                          Add note to Notes
                         </button>
                       )}
                     </div>
@@ -1453,24 +1461,24 @@ export default function App() {
               <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Verificación de reglas
+                    Rule Verification
                   </h2>
                   {violations.length === 0 ? (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Todo conforme
+                      All clear
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
                       <AlertTriangle className="w-3.5 h-3.5" />
-                      {violations.length} aviso(s)
+                      {violations.length} {violations.length === 1 ? 'notice' : 'notices'}
                     </span>
                   )}
                 </div>
 
                 {violations.length === 0 ? (
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Todas las asignaciones cumplen las reglas activas: RCMC Chapel en blanco, VanDorpe y O'Connor con novicios, capillas restantes con humanistas elegibles, criterio de grupo/año/size y sin contradicciones entre Lector y Acólito (excepto Cross-Bearer y Prayers of the Faithful).
+                    All assignments comply with active rules: RCMC Chapel blank, VanDorpe & O'Connor with novices, remaining chapels with eligible humanists, group/year/size matching, and no contradictions between Reader and Acolyte (except Cross-Bearer and Prayers of the Faithful).
                   </p>
                 ) : (
                   <ul className="space-y-2 divide-y divide-slate-100">
@@ -1490,7 +1498,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* Eucharistic hour expandable selector box */}
+              {/* Eucharistic Hour expandable selector box */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <button
                   type="button"
@@ -1499,13 +1507,13 @@ export default function App() {
                   className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors"
                 >
                   <div className="space-y-0.5 min-w-0">
-                    <div className="text-sm font-semibold text-slate-900">Eucharistic hour</div>
+                    <div className="text-sm font-semibold text-slate-900">Eucharistic Hour</div>
                     <p className="text-xs text-slate-500">
-                      Solo humanistas (H2 → H1 alfabético).
+                      Humanists only (H2 → H1 alphabetically).
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-md shrink-0 whitespace-nowrap">
-                    Elegir
+                    Select
                     <ChevronDown
                       className={`w-3.5 h-3.5 transition-transform ${
                         eucharisticBoxOpen ? 'rotate-180' : ''
@@ -1536,7 +1544,7 @@ export default function App() {
                               {thuLabel}
                             </div>
                             <div className="text-xs font-medium text-slate-900 truncate">
-                              {assigned || 'Sin asignar'}
+                              {assigned || 'Unassigned'}
                             </div>
                           </button>
                         );
@@ -1549,7 +1557,7 @@ export default function App() {
                         onClick={() => handleChangeEucharisticHour(eucharisticSlotIdx, '')}
                         className="w-full px-3 py-1.5 text-left text-xs text-slate-500 hover:bg-slate-50"
                       >
-                        — Dejar en blanco —
+                        — Leave blank —
                       </button>
                       {(['H2', 'H1'] as const).map((yr) => {
                         const groupList = eucharisticCandidates.filter((b) => b.year === yr);
@@ -1557,7 +1565,7 @@ export default function App() {
                         return (
                           <div key={yr}>
                             <div className="px-3 py-1 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                              {yr === 'H2' ? 'Segundo año (H2)' : 'Primer año (H1)'}
+                              {yr === 'H2' ? 'Second Year (H2)' : 'First Year (H1)'}
                             </div>
                             {groupList.map((b) => {
                               const currentAssigned =
@@ -1584,7 +1592,7 @@ export default function App() {
                       })}
                       {eucharisticCandidates.length === 0 && (
                         <div className="px-3 py-3 text-xs text-slate-500 text-center">
-                          No hay humanistas pendientes en la lista.
+                          No pending humanists left on the list.
                         </div>
                       )}
                     </div>
@@ -1592,7 +1600,7 @@ export default function App() {
                 )}
               </div>
 
-              {/* Homilies expandable Elegir box */}
+              {/* Homilies expandable Select box */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <button
                   type="button"
@@ -1603,11 +1611,11 @@ export default function App() {
                   <div className="space-y-0.5 min-w-0">
                     <div className="text-sm font-semibold text-slate-900">Homilies</div>
                     <p className="text-xs text-slate-500">
-                      Solo padres (elegibles cuantas veces se quiera, con fecha).
+                      Priests only (repeatable as needed, with date).
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-md shrink-0 whitespace-nowrap">
-                    Elegir
+                    Select
                     <ChevronDown
                       className={`w-3.5 h-3.5 transition-transform ${
                         homiliesBoxOpen ? 'rotate-180' : ''
@@ -1620,7 +1628,7 @@ export default function App() {
                   <div className="px-5 pb-4 pt-2 border-t border-slate-100 space-y-3">
                     <div className="space-y-1">
                       <label className="block text-[11px] font-semibold text-slate-600">
-                        Fecha de la homilía
+                        Homily Date
                       </label>
                       <input
                         type="date"
@@ -1644,13 +1652,13 @@ export default function App() {
                         >
                           <span className="font-medium truncate">{p.name}</span>
                           <span className="text-[11px] text-indigo-700 font-medium shrink-0">
-                            + Elegir
+                            + Select
                           </span>
                         </button>
                       ))}
                       {eligibleHomilyPriests.length === 0 && (
                         <div className="px-3 py-3 text-xs text-slate-500 text-center">
-                          No hay padres elegibles en Padres → Homily.
+                          No eligible priests in Priests → Homily.
                         </div>
                       )}
                     </div>
@@ -1658,7 +1666,7 @@ export default function App() {
                     {(activeSchedule.homilies ?? []).length > 0 && (
                       <div className="space-y-1 pt-1">
                         <div className="text-[11px] font-semibold text-slate-500">
-                          Asignadas esta semana
+                          Assigned This Week
                         </div>
                         <div className="divide-y divide-slate-100 border border-slate-100 rounded-md">
                           {[...(activeSchedule.homilies ?? [])]
@@ -1676,7 +1684,7 @@ export default function App() {
                                 </div>
                                 <button
                                   type="button"
-                                  aria-label={`Quitar homilía de ${h.priest}`}
+                                  aria-label={`Remove homily for ${h.priest}`}
                                   onClick={() => handleRemoveHomily(h.id)}
                                   className="text-slate-400 hover:text-rose-600 p-0.5 shrink-0"
                                 >
@@ -1696,7 +1704,7 @@ export default function App() {
                 <div className="space-y-0.5">
                   <h2 className="text-sm font-semibold text-slate-900">Sacristans</h2>
                   <p className="text-xs text-slate-500">
-                    Si están excluidos no hacen ningún acto litúrgico, salvo habilitar «Leer».
+                    If excluded, they serve in no liturgical role unless "Read" is enabled.
                   </p>
                 </div>
                 <div className="divide-y divide-slate-100">
@@ -1724,7 +1732,7 @@ export default function App() {
                                   : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
                               }`}
                             >
-                              {readable ? 'Leer' : 'No leer'}
+                              {readable ? 'Read' : 'No Read'}
                             </button>
                             <button
                               type="button"
@@ -1735,7 +1743,7 @@ export default function App() {
                                   : 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
                               }`}
                             >
-                              {b.excludeFromAcolyte ? 'Excluido' : 'Permitido'}
+                              {b.excludeFromAcolyte ? 'Excluded' : 'Allowed'}
                             </button>
                           </div>
                         </div>
@@ -1749,7 +1757,7 @@ export default function App() {
                 <div className="space-y-0.5">
                   <h2 className="text-sm font-semibold text-slate-900">Organists</h2>
                   <p className="text-xs text-slate-500">
-                    Si están excluidos no hacen ningún acto litúrgico, salvo habilitar «Leer».
+                    If excluded, they serve in no liturgical role unless "Read" is enabled.
                   </p>
                 </div>
                 <div className="divide-y divide-slate-100">
@@ -1772,7 +1780,7 @@ export default function App() {
                           <div className="min-w-0">
                             <div className="font-medium text-slate-800 truncate">{b.name}</div>
                             <div className="text-[11px] text-slate-400">
-                              {b.group === 'novice' ? 'Novicio' : 'Humanista'} · {b.year}
+                              {b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year}
                             </div>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
@@ -1785,7 +1793,7 @@ export default function App() {
                                   : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
                               }`}
                             >
-                              {readable ? 'Leer' : 'No leer'}
+                              {readable ? 'Read' : 'No Read'}
                             </button>
                             <button
                               type="button"
@@ -1796,7 +1804,7 @@ export default function App() {
                                   : 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
                               }`}
                             >
-                              {b.excludeFromAcolyte ? 'Excluido' : 'Permitido'}
+                              {b.excludeFromAcolyte ? 'Excluded' : 'Allowed'}
                             </button>
                           </div>
                         </div>
@@ -1809,13 +1817,13 @@ export default function App() {
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Historial de semanas ({savedSchedules.length})
+                    Saved Weeks History ({savedSchedules.length})
                   </h2>
-                  <span className="text-xs text-slate-500">Base para rotar</span>
+                  <span className="text-xs text-slate-500">Rotation basis</span>
                 </div>
                 {savedSchedules.length === 0 ? (
                   <div className="px-5 py-4 text-xs text-slate-500">
-                    No hay semanas guardadas. Usa «Guardar semana» para empezar el historial de rotación.
+                    No saved weeks yet. Use "Save Week" to start the rotation history.
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
@@ -1853,7 +1861,7 @@ export default function App() {
                                   rules,
                                   priests,
                                   savedSchedules,
-                                  { fillEmptyReaders: true, resolveContradictions: true },
+                                  { fillEmptyReaders: true, resolveContradictions: !allowManualOverride },
                                 ),
                               );
                             }}
@@ -1861,16 +1869,16 @@ export default function App() {
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="font-medium text-slate-900 truncate">
-                                {s.liturgicalWeekEs || s.liturgicalWeekEn}
+                                {s.liturgicalWeekEn || s.liturgicalWeekEs}
                               </span>
                               {isCurrent && (
                                 <span className="text-[10px] font-semibold text-indigo-700 shrink-0">
-                                  · En pantalla
+                                  · Active
                                 </span>
                               )}
                             </div>
                             <div className="text-slate-500 tabular-nums">
-                              {s.startDate} · {s.weekType === 'novices' ? 'Novicios' : 'Humanistas'}
+                              {s.startDate} · {s.weekType === 'novices' ? 'Novices' : 'Humanists'}
                             </div>
                             {(altarSummary || giftsSummary) && (
                               <div className="text-[11px] text-slate-500 truncate">
@@ -1882,7 +1890,7 @@ export default function App() {
                           </button>
                           <button
                             type="button"
-                            aria-label={`Eliminar semana ${s.startDate}`}
+                            aria-label={`Delete week ${s.startDate}`}
                             onClick={() => handleDeleteSavedSchedule(s.id)}
                             className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
                           >
@@ -1895,7 +1903,7 @@ export default function App() {
                 )}
                 <div className="px-5 py-2.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-500">
-                    {user ? `Nube: ${user.displayName?.split(' ')[0] || 'Google'}` : 'Guardado local'}
+                    {user ? `Cloud: ${user.displayName?.split(' ')[0] || 'Google'}` : 'Saved locally'}
                   </span>
                   <button
                     type="button"
@@ -1903,7 +1911,7 @@ export default function App() {
                     onClick={handleAuthAction}
                     className="text-[11px] font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
                   >
-                    {user ? 'Desconectar Google' : 'Sincronizar con Google'}
+                    {user ? 'Disconnect Google' : 'Sync with Google'}
                   </button>
                 </div>
               </div>
@@ -1944,7 +1952,7 @@ export default function App() {
                       false,
                     );
                     if (strictConflict) {
-                      showToast('Asignación permitida por excepción manual.');
+                      showToast('Assignment allowed via manual override.');
                     }
                   }
                   setSyncError(null);
@@ -1960,7 +1968,7 @@ export default function App() {
                   const cleanPriest = priestName.trim();
                   const isOpen = !cleanPriest || cleanPriest.toLowerCase() === 'open';
                   if (slot?.isMainChapel && isOpen) {
-                    setSyncError('Main Chapel siempre debe tener un padre celebrante asignado.');
+                    setSyncError('Main Chapel must always have an assigned celebrant priest.');
                     return;
                   }
                   setSyncError(null);
@@ -2070,7 +2078,7 @@ export default function App() {
                       false,
                     );
                     if (strictConflict) {
-                      showToast('Asignación permitida por excepción manual.');
+                      showToast('Assignment allowed via manual override.');
                     }
                   }
                   setSyncError(null);
@@ -2104,7 +2112,7 @@ export default function App() {
                       false,
                     );
                     if (strictConflict) {
-                      showToast('Asignación permitida por excepción manual.');
+                      showToast('Assignment allowed via manual override.');
                     }
                   }
                   setSyncError(null);
@@ -2151,7 +2159,7 @@ export default function App() {
             onAddRule={(rule) => {
               const next = [...rules, rule];
               updateRules(next);
-              showToast('Nueva regla incorporada');
+              showToast('New rule added');
             }}
             onDeleteRule={(id) => {
               const next = rules.filter((r) => r.id !== id);
@@ -2159,7 +2167,7 @@ export default function App() {
             }}
             onResetRules={() => {
               updateRules(OFFICIAL_RULES);
-              showToast('Reglas oficiales restauradas');
+              showToast('Official rules restored');
             }}
           />
         )}
@@ -2172,7 +2180,7 @@ export default function App() {
             onSelectEucharisticHour={(idx, brotherName) => {
               handleChangeEucharisticHour(idx, brotherName);
               if (brotherName) {
-                showToast(`${brotherName} elegido para ${litInfo.upcomingThursdays[idx]}`);
+                showToast(`${brotherName} selected for ${litInfo.upcomingThursdays[idx]}`);
               }
             }}
             onToggleActive={(id) => {
@@ -2200,7 +2208,7 @@ export default function App() {
               };
               const next = [...brothers, enriched];
               updateBrothers(next);
-              showToast(`${b.name} añadido a la lista`);
+              showToast(`${b.name} added to the roster`);
             }}
             onDeleteBrother={(id) => {
               const next = brothers.filter((b) => b.id !== id);
@@ -2208,7 +2216,7 @@ export default function App() {
             }}
             onResetRoster={() => {
               updateBrothers(OFFICIAL_BROTHERS);
-              showToast('Listas oficiales restauradas');
+              showToast('Official rosters restored');
             }}
           />
         )}
@@ -2250,7 +2258,7 @@ export default function App() {
             onAddPriest={(p) => {
               const next = [...priests, p];
               updatePriests(next);
-              showToast(`${p.name} añadido a la lista`);
+              showToast(`${p.name} added to the list`);
             }}
             onDeletePriest={(id) => {
               const next = priests.filter((p) => p.id !== id);
@@ -2258,7 +2266,7 @@ export default function App() {
             }}
             onResetPriests={() => {
               updatePriests(OFFICIAL_PRIESTS);
-              showToast('Lista oficial de padres restaurada');
+              showToast('Official priests list restored');
             }}
           />
         )}
@@ -2283,7 +2291,7 @@ export default function App() {
             }}
             onResetChapels={() => {
               updateChapels(OFFICIAL_CHAPEL_SLOTS);
-              showToast('Capillas restauradas a plantilla base');
+              showToast('Chapels restored to base template');
             }}
           />
         )}

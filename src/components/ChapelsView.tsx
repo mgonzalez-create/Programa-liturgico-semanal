@@ -14,10 +14,10 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <h1 className="font-serif text-3xl font-bold text-slate-900">
-            Capillas, Oratorios y Sacerdotes Fijos
+            Chapels, Oratories & Assigned Priests
           </h1>
           <p className="text-sm text-slate-600 max-w-2xl">
-            Estructura base de Mass Schedule. Ningún padre tiene acólito fijo: solo se mantiene el grupo (novicio o humanista según la regla) y los acólitos rotan entre semanas y al regenerar.
+            Base structure of the Mass Schedule. No priest has a fixed acolyte: only the group rule (Novices or Humanists) is kept, and acolytes rotate weekly and on regenerate.
           </p>
         </div>
         <button
@@ -26,7 +26,7 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Restaurar plantilla base
+          Restore Base Template
         </button>
       </div>
 
@@ -34,10 +34,10 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
         <table className="w-full text-left border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700">
-              <th className="py-2.5 px-4 w-44">Lugar</th>
-              <th className="py-2.5 px-3 w-24">Hora</th>
-              <th className="py-2.5 px-3">Sacerdote asignado</th>
-              <th className="py-2.5 px-4 text-right">Asignar Acolyte</th>
+              <th className="py-2.5 px-4 w-44">Place</th>
+              <th className="py-2.5 px-3 w-24">Time</th>
+              <th className="py-2.5 px-3">Assigned Priest</th>
+              <th className="py-2.5 px-4 text-right">Assign Acolyte</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -52,7 +52,7 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
               return (
                 <tr key={slot.id} className="hover:bg-slate-50/70 transition-colors">
                   <td className="py-2 px-4 font-medium text-slate-900 whitespace-nowrap">
-                    {slot.place.trim() || '— (continuación)'}
+                    {slot.place.trim() || '— (continuation)'}
                   </td>
                   <td className="py-2 px-3">
                     <input
@@ -64,7 +64,7 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
                   </td>
                   <td className="py-2 px-3">
                     <select
-                      aria-label={`Celebrante por defecto para ${slot.place.trim() || 'Oratory'} ${slot.time}`}
+                      aria-label={`Default celebrant for ${slot.place.trim() || 'Oratory'} ${slot.time}`}
                       value={slot.priest}
                       onChange={(e) => {
                         const nextPriest = e.target.value;
@@ -92,10 +92,10 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
                   </td>
                   <td className="py-2 px-4 text-right">
                     {slot.isRcmcChapel ? (
-                      <span className="text-xs text-slate-400 italic">En blanco por regla</span>
+                      <span className="text-xs text-slate-400 italic">Blank by rule</span>
                     ) : slot.isMainChapel ? (
                       <span className="inline-block px-3 py-1 text-xs font-medium rounded border bg-indigo-50 text-indigo-800 border-indigo-200">
-                        Siempre asigna
+                        Always assigns
                       </span>
                     ) : (
                       <button
@@ -107,7 +107,7 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
                             : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                         }`}
                       >
-                        {slot.needsAcolyte ? 'Sí asigna' : 'Sin acólito'}
+                        {slot.needsAcolyte ? 'Assigns' : 'No acolyte'}
                       </button>
                     )}
                   </td>

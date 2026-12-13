@@ -81,10 +81,10 @@ export function PriestsView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <h1 className="font-serif text-3xl font-bold text-slate-900">
-            Lista Oficial de Padres
+            Official Priests Roster
           </h1>
           <p className="text-sm text-slate-600">
-            {activeCount} Activos · {inactiveCount} Ausentes · {homilyEligibleCount} elegibles en Homily. En <strong>Homily</strong> puedes elegir cuántas veces quieras a cualquier padre elegible e indicar la fecha.
+            {activeCount} Active · {inactiveCount} Absent · {homilyEligibleCount} eligible for Homily. Under <strong>Homily</strong>, you can assign any eligible priest as many times as needed with a date.
           </p>
         </div>
         <button
@@ -93,7 +93,7 @@ export function PriestsView({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Restaurar lista oficial
+          Restore Official Roster
         </button>
       </div>
 
@@ -104,9 +104,9 @@ export function PriestsView({
             <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {(
                 [
-                  { id: 'all', label: `Todos (${priests.length})` },
-                  { id: 'active', label: `Activos (${activeCount})` },
-                  { id: 'inactive', label: `Ausentes (${inactiveCount})` },
+                  { id: 'all', label: `All (${priests.length})` },
+                  { id: 'active', label: `Active (${activeCount})` },
+                  { id: 'inactive', label: `Absent (${inactiveCount})` },
                   { id: 'homily', label: `Homily (${homilyEligibleCount})` },
                 ] as const
               ).map((tab) => (
@@ -131,7 +131,7 @@ export function PriestsView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar padre..."
+                placeholder="Search priest..."
                 className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:border-indigo-600"
               />
             </div>
@@ -144,16 +144,16 @@ export function PriestsView({
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
                   <div>
                     <h2 className="text-sm font-semibold text-slate-900">
-                      Homilías asignadas esta semana ({sortedHomilies.length})
+                      Assigned Homilies This Week ({sortedHomilies.length})
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Aparecen en la sección <strong>Homilies</strong> debajo de Gifts. Un mismo padre puede elegirse cuantas veces se necesite.
+                      Shown under <strong>Homilies</strong> below Gifts. The same priest can be selected multiple times.
                     </p>
                   </div>
                 </div>
                 {sortedHomilies.length === 0 ? (
                   <div className="px-4 py-4 text-xs text-slate-500">
-                    Aún no hay homilías asignadas para esta semana. Marca al padre elegible, selecciona la fecha y pulsa <strong>Elegir</strong>.
+                    No homilies assigned for this week yet. Check an eligible priest, choose a date, and click <strong>Select</strong>.
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100">
@@ -170,7 +170,7 @@ export function PriestsView({
                         </div>
                         <button
                           type="button"
-                          aria-label={`Quitar homilía de ${h.priest}`}
+                          aria-label={`Remove homily by ${h.priest}`}
                           onClick={() => onRemoveHomily(h.id)}
                           className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
                         >
@@ -186,18 +186,18 @@ export function PriestsView({
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Homily · Padres elegibles y fecha
+                    Homily · Eligible Priests & Date
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Marca la casilla para hacerlo elegible (siempre disponible sin agotarse) y elige la fecha en que dará la homilía.
+                    Check the box to mark a priest as eligible (unlimited reuse) and pick the date of the homily.
                   </p>
                 </div>
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr className="bg-slate-50/60 border-b border-slate-200 text-xs font-semibold text-slate-700">
-                      <th className="py-2.5 px-4">Padre</th>
-                      <th className="py-2.5 px-3 text-center">Elegible</th>
-                      <th className="py-2.5 px-4 text-right">Fecha y asignación</th>
+                      <th className="py-2.5 px-4">Priest</th>
+                      <th className="py-2.5 px-3 text-center">Eligible</th>
+                      <th className="py-2.5 px-4 text-right">Date & Assignment</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -212,13 +212,13 @@ export function PriestsView({
                               {p.name}
                               {!p.active && (
                                 <span className="ml-2 text-xs font-normal text-slate-400">
-                                  (Ausente)
+                                  (Absent)
                                 </span>
                               )}
                             </div>
                             {priestHomilies.length > 0 && (
                               <div className="text-xs text-indigo-700 mt-0.5">
-                                Asignado: {priestHomilies.map((h) => formatHomilyDateLabel(h.date)).join(', ')}
+                                Assigned: {priestHomilies.map((h) => formatHomilyDateLabel(h.date)).join(', ')}
                               </div>
                             )}
                           </td>
@@ -226,7 +226,7 @@ export function PriestsView({
                             <label className="inline-flex items-center justify-center cursor-pointer">
                               <input
                                 type="checkbox"
-                                aria-label={`Elegible para homilía ${p.name}`}
+                                aria-label={`Eligible for homily ${p.name}`}
                                 checked={eligible}
                                 onChange={() => onToggleHomilyEligible(p.id)}
                                 className="h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600 cursor-pointer"
@@ -237,7 +237,7 @@ export function PriestsView({
                             <div className="inline-flex items-center gap-2">
                               <input
                                 type="date"
-                                aria-label={`Fecha de homilía para ${p.name}`}
+                                aria-label={`Homily date for ${p.name}`}
                                 value={dateVal}
                                 min={weekStartDate}
                                 max={weekEndDate}
@@ -254,7 +254,7 @@ export function PriestsView({
                                 className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
                               >
                                 <CalendarPlus className="w-3.5 h-3.5" />
-                                Elegir
+                                Select
                               </button>
                             </div>
                           </td>
@@ -264,7 +264,7 @@ export function PriestsView({
                     {filtered.length === 0 && (
                       <tr>
                         <td colSpan={3} className="py-8 text-center text-sm text-slate-500">
-                          No hay padres que coincidan con el filtro actual.
+                          No priests match the current filter.
                         </td>
                       </tr>
                     )}
@@ -278,9 +278,9 @@ export function PriestsView({
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700">
-                    <th className="py-2.5 px-4">Padre</th>
-                    <th className="py-2.5 px-3">Capilla / Oratorio habitual</th>
-                    <th className="py-2.5 px-4 text-right">Estado y Acólito</th>
+                    <th className="py-2.5 px-4">Priest</th>
+                    <th className="py-2.5 px-3">Usual Chapel / Oratory</th>
+                    <th className="py-2.5 px-4 text-right">Status & Acolyte</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -298,8 +298,8 @@ export function PriestsView({
                             aria-pressed={needsAcolyte}
                             title={
                               needsAcolyte
-                                ? 'Requiere acólito (clic para dejar sin acólito en blanco)'
-                                : 'Activo sin acólito (quedará en blanco)'
+                                ? 'Requires acolyte (click to leave acolyte blank)'
+                                : 'Active without acolyte (left blank)'
                             }
                             onClick={() => onToggleNeedsAcolyte(p.id)}
                             className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded border transition-colors ${
@@ -313,7 +313,7 @@ export function PriestsView({
                             ) : (
                               <Minus className="w-3 h-3" />
                             )}
-                            Acólito
+                            Acolyte
                           </button>
                           <button
                             type="button"
@@ -324,12 +324,12 @@ export function PriestsView({
                                 : 'bg-slate-100 border-slate-200 text-slate-400'
                             }`}
                           >
-                            {p.active ? 'Activo' : 'Ausente'}
+                            {p.active ? 'Active' : 'Absent'}
                           </button>
                           {p.id.startsWith('custom-pr-') && (
                             <button
                               type="button"
-                              aria-label={`Eliminar ${p.name}`}
+                              aria-label={`Delete ${p.name}`}
                               onClick={() => onDeletePriest(p.id)}
                               className="p-1 text-slate-400 hover:text-rose-600 align-middle"
                             >
@@ -343,7 +343,7 @@ export function PriestsView({
                   {filtered.length === 0 && (
                     <tr>
                       <td colSpan={3} className="py-8 text-center text-sm text-slate-500">
-                        No hay padres que coincidan con el filtro actual.
+                        No priests match the current filter.
                       </td>
                     </tr>
                   )}
@@ -359,20 +359,20 @@ export function PriestsView({
           className="lg:col-span-4 bg-white border border-slate-200 rounded-lg p-5 space-y-4"
         >
           <div className="border-b border-slate-100 pb-3 space-y-1">
-            <h2 className="text-base font-semibold text-slate-900">Agregar padre</h2>
+            <h2 className="text-base font-semibold text-slate-900">Add Priest</h2>
             <p className="text-xs text-slate-500">
-              Añade nuevos sacerdotes o visitantes y gestiona si están activos o ausentes esta semana.
+              Add new or visiting priests and manage whether they are active or absent this week.
             </p>
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-700">Nombre completo</label>
+            <label className="block text-xs font-medium text-slate-700">Full Name</label>
             <input
               type="text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ej. Fr. Carlos Méndez"
+              placeholder="e.g. Fr. Carlos Méndez"
               maxLength={90}
               className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
             />
@@ -380,13 +380,13 @@ export function PriestsView({
 
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-slate-700">
-              Capilla u oratorio habitual (opcional)
+              Usual Chapel or Oratory (optional)
             </label>
             <input
               type="text"
               value={defaultChapel}
               onChange={(e) => setDefaultChapel(e.target.value)}
-              placeholder="Ej. Oratory IV (6:35)"
+              placeholder="e.g. Oratory IV (6:35)"
               maxLength={90}
               className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
             />
@@ -397,7 +397,7 @@ export function PriestsView({
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors"
           >
             <Plus className="w-4 h-4" />
-            Añadir a la lista
+            Add to Roster
           </button>
         </form>
       </div>

@@ -15,7 +15,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
     e.preventDefault();
     const ok = onVerifyPassword(password, rememberDevice);
     if (!ok) {
-      setError('Contraseña incorrecta. Verifica e intenta de nuevo.');
+      setError('Incorrect password. Please check and try again.');
     } else {
       setError(null);
       setPassword('');
@@ -26,7 +26,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between px-6 py-8">
       <header className="max-w-5xl w-full mx-auto flex items-center justify-between">
         <span className="font-serif text-xl font-bold tracking-tight text-slate-900">
-          Ordo Litúrgico
+          Weekly Liturgical Ordo
         </span>
         <span className="text-xs text-slate-500">Connecticut · NA Apostolate Houses</span>
       </header>
@@ -36,13 +36,13 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-800">
               <Lock className="w-3.5 h-3.5" />
-              <span>Acceso de sacristía</span>
+              <span>Sacristy Access</span>
             </div>
             <h1 className="font-serif text-2xl font-bold text-slate-900 text-balance">
-              Iniciar sesión
+              Sign In
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Ingresa la contraseña para consultar y programar el horario litúrgico semanal.
+              Enter the password to view and manage the weekly liturgical schedule.
             </p>
           </div>
 
@@ -52,7 +52,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
                 htmlFor="sacristy-password"
                 className="block text-xs font-medium text-slate-700"
               >
-                Contraseña
+                Password
               </label>
               <div className="relative">
                 <input
@@ -65,7 +65,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
                   }}
                   autoFocus
                   autoComplete="current-password"
-                  placeholder="Escribe la contraseña"
+                  placeholder="Enter password"
                   className={`w-full pl-3.5 pr-11 py-2.5 text-sm bg-white border rounded-md focus:outline-none transition-colors ${
                     error
                       ? 'border-red-500 focus:border-red-600 text-slate-900'
@@ -75,7 +75,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded transition-colors"
                 >
                   {showPassword ? (
@@ -95,7 +95,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
               />
               <span className="leading-relaxed">
-                Recordar acceso en este navegador (entrar libremente sin volver a pedir contraseña mientras no uses «Salir»).
+                Remember access in this browser (sign in freely without re-entering the password until you click “Sign Out”).
               </span>
             </label>
 
@@ -113,7 +113,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
               type="submit"
               className="w-full py-2.5 px-4 text-sm font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2"
             >
-              Entrar
+              Sign In
             </button>
           </form>
         </div>

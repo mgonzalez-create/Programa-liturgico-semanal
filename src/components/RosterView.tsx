@@ -96,10 +96,10 @@ export function RosterView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <h1 className="font-serif text-3xl font-bold text-slate-900">
-            Listas Oficiales de Hermanos
+            Official Brothers Roster
           </h1>
           <p className="text-sm text-slate-600">
-            {noviceCount} Novicios (H1/H2) · {humanistCount} Humanistas · {preachedCount} ya predicaron Hora Eucarística.
+            {noviceCount} Novices (H1/H2) · {humanistCount} Humanists · {preachedCount} preached Eucharistic Hour.
           </p>
         </div>
         <button
@@ -108,7 +108,7 @@ export function RosterView({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Restaurar listas oficiales
+          Restore Official Roster
         </button>
       </div>
 
@@ -119,10 +119,10 @@ export function RosterView({
             <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-lg">
               {(
                 [
-                  { id: 'all', label: `Todos (${brothers.length})` },
-                  { id: 'novice', label: `Novicios (${noviceCount})` },
-                  { id: 'humanist', label: `Humanistas (${humanistCount})` },
-                  { id: 'eucharistic_hour', label: `Hora Eucarística (${humanistCount - preachedCount}/${humanistCount})` },
+                  { id: 'all', label: `All (${brothers.length})` },
+                  { id: 'novice', label: `Novices (${noviceCount})` },
+                  { id: 'humanist', label: `Humanists (${humanistCount})` },
+                  { id: 'eucharistic_hour', label: `Eucharistic Hour (${humanistCount - preachedCount}/${humanistCount})` },
                 ] as const
               ).map((tab) => (
                 <button
@@ -146,7 +146,7 @@ export function RosterView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Buscar hermano..."
+                placeholder="Search brother..."
                 className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:border-indigo-600"
               />
             </div>
@@ -154,16 +154,16 @@ export function RosterView({
 
           {filter === 'eucharistic_hour' ? (
             <div className="space-y-6">
-              {/* Top "Elegir" Box */}
+              {/* Top "Select" Box */}
               {onSelectEucharisticHour && upcomingThursdays.length > 0 && (
                 <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <h2 className="text-sm font-semibold text-slate-900">
-                        Elegir quién dará la Hora Eucarística
+                        Select Eucharistic Hour Preacher
                       </h2>
                       <p className="text-xs text-slate-500">
-                        Selecciona el jueves y haz clic en <strong>Elegir</strong> en la lista inferior o en el desplegable.
+                        Select a Thursday and click <strong>Select</strong> in the list below or choose from the dropdown.
                       </p>
                     </div>
                   </div>
@@ -186,12 +186,12 @@ export function RosterView({
                             <span className="font-semibold text-slate-800">{thuLabel}</span>
                             {isSelectedSlot && (
                               <span className="text-[11px] font-medium text-indigo-700">
-                                Activo para elegir
+                                Active slot
                               </span>
                             )}
                           </div>
                           <select
-                            aria-label={`Elegir Hora Eucarística ${thuLabel}`}
+                            aria-label={`Select Eucharistic Hour ${thuLabel}`}
                             value={currentName}
                             onClick={(e) => {
                               e.stopPropagation();
@@ -200,7 +200,7 @@ export function RosterView({
                             onChange={(e) => onSelectEucharisticHour(slotIdx, e.target.value)}
                             className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-600"
                           >
-                            <option value="">Elegir hermano...</option>
+                            <option value="">Select brother...</option>
                             {eucharisticPending
                               .filter((b) => b.active && !b.excludeFromAcolyte)
                               .map((b) => (
@@ -221,22 +221,22 @@ export function RosterView({
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-semibold text-slate-900">
-                      Disponibles en la lista de Hora Eucarística ({eucharisticPending.length})
+                      Available for Eucharistic Hour ({eucharisticPending.length})
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Ordenados de Segundo año (H2) a Primer año (H1) alfabéticamente. Usa <strong>Elegir</strong> para asignarlo o marca la casilla si ya la dio.
+                      Ordered alphabetically from Second Year (H2) to First Year (H1). Click <strong>Select</strong> to assign or check the box if already preached.
                     </p>
                   </div>
                 </div>
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr className="bg-slate-50/60 border-b border-slate-200 text-xs font-semibold text-slate-700">
-                      <th className="py-2 px-4">Hermano</th>
-                      <th className="py-2 px-3">Año</th>
+                      <th className="py-2 px-4">Brother</th>
+                      <th className="py-2 px-3">Year</th>
                       {onSelectEucharisticHour && (
-                        <th className="py-2 px-3 text-right">Designar</th>
+                        <th className="py-2 px-3 text-right">Assign</th>
                       )}
-                      <th className="py-2 px-4 text-right">¿Ya dio la hora?</th>
+                      <th className="py-2 px-4 text-right">Already preached?</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -246,12 +246,12 @@ export function RosterView({
                         <tr key={b.id} className="hover:bg-slate-50/70 transition-colors">
                           <td className="py-2 px-4 font-medium text-slate-900">{b.name}</td>
                           <td className="py-2 px-3 text-xs text-slate-600">
-                            {b.year === 'H2' ? 'Segundo año (H2)' : 'Primer año (H1)'}
+                            {b.year === 'H2' ? 'Second Year (H2)' : 'First Year (H1)'}
                           </td>
                           {onSelectEucharisticHour && (
                             <td className="py-2 px-3 text-right">
                               {b.excludeFromAcolyte ? (
-                                <span className="text-xs text-slate-400 italic">Excluido</span>
+                                <span className="text-xs text-slate-400 italic">Excluded</span>
                               ) : (
                                 <button
                                   type="button"
@@ -264,7 +264,7 @@ export function RosterView({
                                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                                   }`}
                                 >
-                                  {isChosen ? 'Elegido' : 'Elegir'}
+                                  {isChosen ? 'Selected' : 'Select'}
                                 </button>
                               )}
                             </td>
@@ -277,7 +277,7 @@ export function RosterView({
                                 onChange={() => onTogglePreachedEucharisticHour(b.id)}
                                 className="h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600 cursor-pointer"
                               />
-                              <span>En lista</span>
+                              <span>On list</span>
                             </label>
                           </td>
                         </tr>
@@ -289,7 +289,7 @@ export function RosterView({
                           colSpan={onSelectEucharisticHour ? 4 : 3}
                           className="py-6 text-center text-sm text-slate-500"
                         >
-                          Todos los humanistas ya dieron la Hora Eucarística o no hay coincidencias.
+                          All humanists have preached Eucharistic Hour or no matches found.
                         </td>
                       </tr>
                     )}
@@ -301,18 +301,18 @@ export function RosterView({
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-4 py-3 bg-slate-50 border-b border-slate-200">
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Ya dieron la Hora Eucarística ({eucharisticDone.length})
+                    Already Preached Eucharistic Hour ({eucharisticDone.length})
                   </h2>
                   <p className="text-xs text-slate-500">
-                    No aparecen en la lista desplegable de Hora Eucarística. Desmarca el recuadro para volver a incluirlos en la lista.
+                    Hidden from the Eucharistic Hour dropdown. Uncheck the box to include them again.
                   </p>
                 </div>
                 <table className="w-full text-left border-collapse text-sm">
                   <thead>
                     <tr className="bg-slate-50/60 border-b border-slate-200 text-xs font-semibold text-slate-700">
-                      <th className="py-2 px-4">Hermano</th>
-                      <th className="py-2 px-3">Año</th>
-                      <th className="py-2 px-4 text-right">Ya la dio</th>
+                      <th className="py-2 px-4">Brother</th>
+                      <th className="py-2 px-3">Year</th>
+                      <th className="py-2 px-4 text-right">Preached</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -320,7 +320,7 @@ export function RosterView({
                       <tr key={b.id} className="hover:bg-slate-50/70 transition-colors">
                         <td className="py-2 px-4 font-medium text-slate-600">{b.name}</td>
                         <td className="py-2 px-3 text-xs text-slate-500">
-                          {b.year === 'H2' ? 'Segundo año (H2)' : 'Primer año (H1)'}
+                          {b.year === 'H2' ? 'Second Year (H2)' : 'First Year (H1)'}
                         </td>
                         <td className="py-2 px-4 text-right">
                           <label className="inline-flex items-center gap-2 text-xs text-indigo-800 font-medium cursor-pointer select-none">
@@ -330,7 +330,7 @@ export function RosterView({
                               onChange={() => onTogglePreachedEucharisticHour(b.id)}
                               className="h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600 cursor-pointer"
                             />
-                            <span>Ya la dio</span>
+                            <span>Preached</span>
                           </label>
                         </td>
                       </tr>
@@ -338,7 +338,7 @@ export function RosterView({
                     {eucharisticDone.length === 0 && (
                       <tr>
                         <td colSpan={3} className="py-6 text-center text-sm text-slate-500">
-                          Ningún hermano marcado en esta sección todavía.
+                          No brothers marked in this section yet.
                         </td>
                       </tr>
                     )}
@@ -352,12 +352,12 @@ export function RosterView({
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700">
-                    <th className="py-2.5 px-4">Hermano</th>
-                    <th className="py-2.5 px-3">Grupo y año</th>
+                    <th className="py-2.5 px-4">Brother</th>
+                    <th className="py-2.5 px-3">Group & Year</th>
                     <th className="py-2.5 px-3 text-right">Size</th>
-                    <th className="py-2.5 px-3">Actos litúrgicos</th>
-                    <th className="py-2.5 px-3">Lectura</th>
-                    <th className="py-2.5 px-4 text-right">Estado</th>
+                    <th className="py-2.5 px-3">Liturgical Roles</th>
+                    <th className="py-2.5 px-3">Reading</th>
+                    <th className="py-2.5 px-4 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -372,7 +372,7 @@ export function RosterView({
                           )}
                         </td>
                         <td className="py-2 px-3 text-xs text-slate-600 whitespace-nowrap">
-                          {b.group === 'novice' ? 'Novicio' : 'Humanista'} · {b.year}
+                          {b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year}
                         </td>
                         <td className="py-2 px-3 text-right font-mono text-xs tabular-nums text-slate-700">
                           {b.size !== null ? b.size : '—'}
@@ -387,7 +387,7 @@ export function RosterView({
                                 : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                             }`}
                           >
-                            {b.excludeFromAcolyte ? 'Excluido' : 'Permitido'}
+                            {b.excludeFromAcolyte ? 'Excluded' : 'Allowed'}
                           </button>
                         </td>
                         <td className="py-2 px-3">
@@ -400,7 +400,7 @@ export function RosterView({
                                 : 'bg-slate-100 border-slate-200 text-slate-600 hover:bg-slate-200'
                             }`}
                           >
-                            {readable ? 'Leer' : 'No leer'}
+                            {readable ? 'Read' : 'No Read'}
                           </button>
                         </td>
                         <td className="py-2 px-4 text-right whitespace-nowrap space-x-2">
@@ -413,12 +413,12 @@ export function RosterView({
                                 : 'bg-slate-100 border-slate-200 text-slate-400'
                             }`}
                           >
-                            {b.active ? 'Activo' : 'Ausente'}
+                            {b.active ? 'Active' : 'Absent'}
                           </button>
                           {b.id.startsWith('custom-br-') && (
                             <button
                               type="button"
-                              aria-label={`Eliminar ${b.name}`}
+                              aria-label={`Delete ${b.name}`}
                               onClick={() => onDeleteBrother(b.id)}
                               className="p-1 text-slate-400 hover:text-rose-600 align-middle"
                             >
@@ -432,7 +432,7 @@ export function RosterView({
                   {filtered.length === 0 && (
                     <tr>
                       <td colSpan={6} className="py-8 text-center text-sm text-slate-500">
-                        No hay hermanos que coincidan con el filtro actual.
+                        No brothers match the current filter.
                       </td>
                     </tr>
                   )}
@@ -448,20 +448,20 @@ export function RosterView({
           className="lg:col-span-4 bg-white border border-slate-200 rounded-lg p-5 space-y-4"
         >
           <div className="border-b border-slate-100 pb-3 space-y-1">
-            <h2 className="text-base font-semibold text-slate-900">Agregar hermano</h2>
+            <h2 className="text-base font-semibold text-slate-900">Add Brother</h2>
             <p className="text-xs text-slate-500">
-              Añade nuevos ingresos o ajusta la disponibilidad semanal de cualquier hermano.
+              Add new members or update weekly availability for any brother.
             </p>
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-700">Nombre completo</label>
+            <label className="block text-xs font-medium text-slate-700">Full Name</label>
             <input
               type="text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ej. Br. Tomás Mendoza"
+              placeholder="e.g. Br. Tomás Mendoza"
               maxLength={90}
               className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
             />
@@ -469,25 +469,25 @@ export function RosterView({
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700">Grupo</label>
+              <label className="block text-xs font-medium text-slate-700">Group</label>
               <select
                 value={group}
                 onChange={(e) => setGroup(e.target.value as BrotherGroup)}
                 className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
               >
-                <option value="novice">Novicio</option>
-                <option value="humanist">Humanista</option>
+                <option value="novice">Novice</option>
+                <option value="humanist">Humanist</option>
               </select>
             </div>
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700">Año</label>
+              <label className="block text-xs font-medium text-slate-700">Year</label>
               <select
                 value={year}
                 onChange={(e) => setYear(e.target.value as FormationYear)}
                 className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
               >
-                <option value="H1">H1 (Primer año)</option>
-                <option value="H2">H2 (Segundo año)</option>
+                <option value="H1">H1 (First Year)</option>
+                <option value="H2">H2 (Second Year)</option>
               </select>
             </div>
           </div>
@@ -516,7 +516,7 @@ export function RosterView({
               onChange={(e) => setExcludeFromAcolyte(e.target.checked)}
               className="rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
             />
-            Excluir de columna Acolyte salvo petición expresa
+            Exclude from Acolyte column unless explicitly requested
           </label>
 
           <button
@@ -524,7 +524,7 @@ export function RosterView({
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors"
           >
             <Plus className="w-4 h-4" />
-            Añadir a la lista
+            Add to Roster
           </button>
         </form>
       </div>

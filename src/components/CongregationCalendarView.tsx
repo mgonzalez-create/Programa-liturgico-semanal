@@ -24,34 +24,24 @@ const COLOR_DOT: Record<LiturgicalColor, string> = {
   red: 'bg-red-600',
 };
 
-const COLOR_LABEL_ES: Record<LiturgicalColor, string> = {
-  violet: 'Morado',
-  rose: 'Rosa',
-  white: 'Blanco',
-  green: 'Verde',
-  red: 'Rojo',
-};
-
-const DAY_ES_SHORT: Record<string, string> = {
-  Mon: 'Lun',
-  Tue: 'Mar',
-  Wed: 'Mié',
-  Thu: 'Jue',
-  Fri: 'Vie',
-  Sat: 'Sáb',
-  Sun: 'Dom',
+const COLOR_LABEL_EN: Record<LiturgicalColor, string> = {
+  violet: 'Violet',
+  rose: 'Rose',
+  white: 'White',
+  green: 'Green',
+  red: 'Red',
 };
 
 const MONTH_SHORT_LABELS: Record<string, string> = {
-  '2026-12': 'Dic 2026',
-  '2027-01': 'Ene 2027',
+  '2026-12': 'Dec 2026',
+  '2027-01': 'Jan 2027',
   '2027-02': 'Feb 2027',
   '2027-03': 'Mar 2027',
-  '2027-04': 'Abr 2027',
+  '2027-04': 'Apr 2027',
   '2027-05': 'May 2027',
   '2027-06': 'Jun 2027',
   '2027-07': 'Jul 2027',
-  '2027-08': 'Ago 2027',
+  '2027-08': 'Aug 2027',
   '2027-09': 'Sep 2027',
   '2027-10': 'Oct 2027',
   '2027-11': 'Nov 2027',
@@ -132,40 +122,40 @@ export function CongregationCalendarView({
       });
     } else if (d.rank === 'lc_solemnity' || d.rank === 'solemnity') {
       badges.push({
-        label: d.rank === 'lc_solemnity' ? 'Solemnidad LC' : 'Solemnidad',
+        label: d.rank === 'lc_solemnity' ? 'LC Solemnity' : 'Solemnity',
         tone: 'bg-indigo-50 text-indigo-800 border-indigo-200',
       });
     }
     if (d.cmLatin) {
-      badges.push({ label: 'CM: En Latín', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
+      badges.push({ label: 'CM: In Latin', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
     } else if (d.cmLatinOptional) {
-      badges.push({ label: 'CM: Opcional Latín', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
+      badges.push({ label: 'CM: Optional Latin', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
     } else if (d.cmSolemnMass) {
-      badges.push({ label: 'CM: Misa Solemne', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
+      badges.push({ label: 'CM: Solemn Mass', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
     }
     if (d.threeReadingsOrSequence) {
-      badges.push({ label: '3 Lecturas / Secuencia', tone: 'bg-rose-50 text-rose-800 border-rose-200' });
+      badges.push({ label: '3 Readings / Sequence', tone: 'bg-rose-50 text-rose-800 border-rose-200' });
     }
     if (d.devotionalRenewalOfVows) {
-      badges.push({ label: 'Renovación de votos', tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' });
+      badges.push({ label: 'Vow Renewal', tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' });
     }
     if (d.consecrationAndAnthem) {
-      badges.push({ label: 'Consagración e Himno', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
+      badges.push({ label: 'Consecration & Anthem', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
     }
     if (d.litanyOfSacredHeart) {
-      badges.push({ label: 'Letanías Sag. Corazón', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
+      badges.push({ label: 'Litanies of Sacred Heart', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
     }
     if (d.sacredHeartFirstFriday) {
-      badges.push({ label: '1er Viernes (CM Sag. Corazón)', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
+      badges.push({ label: '1st Friday (CM Sacred Heart)', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
     }
     if (d.fastAndAbstinence) {
-      badges.push({ label: 'Ayuno y abstinencia', tone: 'bg-purple-50 text-purple-800 border-purple-200' });
+      badges.push({ label: 'Fast & Abstinence', tone: 'bg-purple-50 text-purple-800 border-purple-200' });
     }
     if (d.noAbstinence) {
-      badges.push({ label: 'Sin abstinencia obligatoria', tone: 'bg-slate-50 text-slate-600 border-slate-200' });
+      badges.push({ label: 'No Mandatory Abstinence', tone: 'bg-slate-50 text-slate-600 border-slate-200' });
     }
     if (d.plenaryIndulgence) {
-      badges.push({ label: 'Indulgencia Plenaria', tone: 'bg-slate-50 text-slate-700 border-slate-200' });
+      badges.push({ label: 'Plenary Indulgence', tone: 'bg-slate-50 text-slate-700 border-slate-200' });
     }
     return badges;
   };
@@ -178,10 +168,10 @@ export function CongregationCalendarView({
           <div className="space-y-1">
             <div className="flex items-center gap-2 text-xs font-medium text-indigo-700">
               <BookOpen className="w-3.5 h-3.5" />
-              <span>NA Apostolate Houses · Guía de Liturgia Congregacional</span>
+              <span>NA Apostolate Houses · Congregational Liturgy Guide</span>
             </div>
             <h1 className="font-serif text-2xl font-bold text-slate-900">
-              Calendario Mensual 2026–2027
+              Monthly Calendar 2026–2027
             </h1>
             <p className="text-xs text-slate-600">{monthObj.liturgicalCycleNote}</p>
           </div>
@@ -194,7 +184,7 @@ export function CongregationCalendarView({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              Ver PDF original
+              View Original PDF
             </a>
             <a
               href={LC_CALENDAR_PDF_PATH}
@@ -202,7 +192,7 @@ export function CongregationCalendarView({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              Descargar PDF
+              Download PDF
             </a>
           </div>
         </div>
@@ -227,7 +217,7 @@ export function CongregationCalendarView({
                       : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                {MONTH_SHORT_LABELS[m.yearMonth] ?? m.monthNameEs}
+                {MONTH_SHORT_LABELS[m.yearMonth] ?? m.monthNameEn}
               </button>
             );
           })}
@@ -260,10 +250,10 @@ export function CongregationCalendarView({
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
-              { id: 'all', label: `Todos (${monthObj.days.length})` },
-              { id: 'feasts', label: 'Feastdays / Solemnidades' },
-              { id: 'latin', label: 'CM Latín / 3 Lecturas' },
-              { id: 'devotions', label: 'Devociones / Votos / Flores' },
+              { id: 'all', label: `All (${monthObj.days.length})` },
+              { id: 'feasts', label: 'Feastdays / Solemnities' },
+              { id: 'latin', label: 'CM Latin / 3 Readings' },
+              { id: 'devotions', label: 'Devotions / Vows / Flowers' },
             ] as const
           ).map((f) => (
             <button
@@ -287,7 +277,7 @@ export function CongregationCalendarView({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Buscar santo, himno, nota..."
+            placeholder="Search saint, hymn, note..."
             className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:border-indigo-600 focus:bg-white"
           />
         </div>
@@ -296,9 +286,9 @@ export function CongregationCalendarView({
       {/* Month Days Table */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-slate-900">{monthObj.monthNameEs}</h2>
+          <h2 className="text-base font-semibold text-slate-900">{monthObj.monthNameEn}</h2>
           <span className="text-xs text-slate-500">
-            Mostrando {filteredDays.length} de {monthObj.days.length} días
+            Showing {filteredDays.length} of {monthObj.days.length} days
           </span>
         </div>
 
@@ -328,17 +318,15 @@ export function CongregationCalendarView({
                       <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
                         {dayNum}
                       </span>
-                      <span className="text-xs text-slate-500">
-                        {DAY_ES_SHORT[day.dayOfWeekEn] ?? day.dayOfWeekEn}
-                      </span>
+                      <span className="text-xs text-slate-500">{day.dayOfWeekEn}</span>
                     </div>
                     <div className="mt-1 flex items-center gap-1.5">
                       <span
-                        title={COLOR_LABEL_ES[day.color]}
+                        title={COLOR_LABEL_EN[day.color]}
                         className={`inline-block w-2.5 h-2.5 rounded-full ${COLOR_DOT[day.color]}`}
                       />
                       <span className="text-[11px] text-slate-500">
-                        {COLOR_LABEL_ES[day.color]}
+                        {COLOR_LABEL_EN[day.color]}
                       </span>
                     </div>
                   </div>
@@ -359,7 +347,7 @@ export function CongregationCalendarView({
                       </span>
                       {isInActiveWeek && (
                         <span className="text-[11px] font-semibold text-indigo-700">
-                          · Semana activa
+                          · Active week
                         </span>
                       )}
                     </div>
@@ -384,7 +372,7 @@ export function CongregationCalendarView({
                         )}
                         {day.middayHymn && (
                           <div>
-                            <span className="text-slate-500">Himno mediodía:</span>{' '}
+                            <span className="text-slate-500">Midday hymn:</span>{' '}
                             <span className="italic">{day.middayHymn}</span>
                           </div>
                         )}
@@ -396,7 +384,7 @@ export function CongregationCalendarView({
 
                     {day.deceasedLc && day.deceasedLc.length > 0 && (
                       <div className="text-[11px] text-slate-500">
-                        Aniversario LC: {day.deceasedLc.join(' · ')}
+                        LC Anniversary: {day.deceasedLc.join(' · ')}
                       </div>
                     )}
                   </div>
@@ -409,7 +397,7 @@ export function CongregationCalendarView({
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-indigo-700 bg-white border border-slate-200 rounded-md hover:bg-indigo-50 hover:border-indigo-200 transition-colors shrink-0 self-start"
                 >
                   <Calendar className="w-3.5 h-3.5" />
-                  Ir a esta semana
+                  Go to this week
                 </button>
               </div>
             );
@@ -417,7 +405,7 @@ export function CongregationCalendarView({
 
           {filteredDays.length === 0 && (
             <div className="px-5 py-8 text-center text-xs text-slate-500">
-              No hay días que coincidan con el filtro seleccionado.
+              No days match the selected filter.
             </div>
           )}
         </div>
