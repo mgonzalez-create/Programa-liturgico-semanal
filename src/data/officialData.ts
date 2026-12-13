@@ -326,7 +326,7 @@ export const OFFICIAL_RULES: LiturgicalRule[] = [
   {
     id: 'rule-novices-tuesday-only',
     title: 'Novicios en Readers → Solo H2 los martes',
-    description: 'Por el momento, de los novicios solo leen los hermanos de segundo año (H2) los martes (español). Lunes y viernes es latín sin exclusión de idioma; el domingo hay dos lectores y el 2º (*) lee Prayers of the Faithful y debe saber cantar bien.',
+    description: 'En semana de humanistas leen humanistas (2ª parte con novicios); en semana de novicios leen novicios (2ª parte con humanistas). De los novicios, los martes (español) solo leen H2; lunes y viernes es latín sin exclusión; el 2º lector del domingo (*) lee Prayers of the Faithful y debe saber cantar bien.',
     category: 'custom_rule',
     enabled: true,
     builtIn: true,

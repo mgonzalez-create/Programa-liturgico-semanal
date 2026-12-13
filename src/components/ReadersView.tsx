@@ -246,7 +246,7 @@ export function ReadersView({
         )}
         {renderSection(
           'Novicios',
-          'Por el momento, de los novicios solo leen los de Segundo año (H2) los martes en español.',
+          'En semana de novicios leen los novicios (y en la 2ª parte durante semana de humanistas). Los martes en español solo leen H2 por el momento.',
           novices,
         )}
       </div>

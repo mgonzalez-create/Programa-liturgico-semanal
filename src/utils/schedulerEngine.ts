@@ -217,39 +217,91 @@ export const READER_DAY_LANGUAGES: Array<'latin' | 'es' | 'en'> = [
 export function checkBrotherReaderEligibility(
   b: Brother,
   dayIndex: number,
+  weekType: WeekType,
   rules: LiturgicalRule[],
   allBrothers: Brother[],
+  options: { allowNoviceFallback?: boolean } = {},
 ): string | null {
   if (!b.active) {
     return `No permitido: ${b.name} está marcado como Ausente.`;
   }
-  if (!canBrotherRead(b)) {
-    return `No permitido: ${b.name} está desactivado para leer${b.excludeFromAcolyte ? ' (excluido)' : ''}.`;
+
+  const expectedGroup: BrotherGroup = weekType === 'novices' ? 'novice' : 'humanist';
+  if (b.group !== expectedGroup) {
+    const weekLabel = weekType === 'novices' ? 'novicios' : 'humanistas';
+    const broLabel = b.group === 'novice' ? 'novicio' : 'humanista';
+    return `No permitido: en semana de ${weekLabel} solo leen ${weekLabel} (${b.name} es ${broLabel}).`;
   }
 
-  const novicesTuesdayRule =
-    rules.find((r) => r.id === 'rule-novices-tuesday-only')?.enabled ?? true;
-  if (novicesTuesdayRule && b.group === 'novice') {
-    if (b.year !== 'H2') {
-      return `No permitido: de los novicios, por el momento solo leen los de segundo año (H2) los martes (${b.name} es H1).`;
-    }
-    if (dayIndex !== 1) {
-      return `No permitido: por el momento los novicios (H2) solo leen los martes (${READER_DAY_LABELS[dayIndex] ?? ''}).`;
-    }
+  const excludedNames = getExcludedNames(allBrothers, rules);
+  const isExcluded = excludedNames.has(b.name);
+  if (isExcluded && !b.canRead) {
+    return `No permitido: ${b.name} está excluido y no puede hacer ningún acto litúrgico.`;
   }
 
   const lang = READER_DAY_LANGUAGES[dayIndex] ?? 'en';
-  if (lang === 'es' && b.canReadEs === false) {
-    return `No permitido: ${b.name} está desactivado para leer en español (martes).`;
+
+  if (expectedGroup === 'humanist') {
+    if (!canBrotherRead(b)) {
+      return `No permitido: ${b.name} está desactivado para leer${b.excludeFromAcolyte ? ' (excluido)' : ''}.`;
+    }
+    if (lang === 'es' && b.canReadEs === false) {
+      return `No permitido: ${b.name} está desactivado para leer en español (martes).`;
+    }
+    if (lang === 'en' && b.canReadEn === false) {
+      return `No permitido: ${b.name} está desactivado para leer en inglés.`;
+    }
+  } else {
+    // Novices week: Tuesday (Spanish) is strictly H2 only; Mon/Fri (Latin) nobody is excluded; Wed/Thu/Sat/Sun (English) uses English-enabled novices or falls back cleanly when none are marked yet.
+    const novicesTuesdayRule =
+      rules.find((r) => r.id === 'rule-novices-tuesday-only')?.enabled ?? true;
+    if (dayIndex === 1) {
+      if (novicesTuesdayRule && b.year !== 'H2') {
+        return `No permitido: de los novicios, por el momento solo leen los de segundo año (H2) los martes (${b.name} es H1).`;
+      }
+      if (!canBrotherRead(b)) {
+        return `No permitido: ${b.name} está desactivado para leer.`;
+      }
+      if (b.canReadEs === false) {
+        return `No permitido: ${b.name} está desactivado para leer en español (martes).`;
+      }
+    } else if (lang === 'latin') {
+      if (!options.allowNoviceFallback && !canBrotherRead(b)) {
+        return `No permitido: ${b.name} está desactivado para leer.`;
+      }
+    } else {
+      const hasEnNovices = allBrothers.some(
+        (x) =>
+          x.active &&
+          x.group === 'novice' &&
+          (!excludedNames.has(x.name) || Boolean(x.canRead)) &&
+          canBrotherRead(x) &&
+          x.canReadEn !== false,
+      );
+      if (hasEnNovices) {
+        if (!options.allowNoviceFallback && !canBrotherRead(b)) {
+          return `No permitido: ${b.name} está desactivado para leer.`;
+        }
+        if (b.canReadEn === false) {
+          return `No permitido: ${b.name} está desactivado para leer en inglés.`;
+        }
+      } else if (!options.allowNoviceFallback && !canBrotherRead(b)) {
+        return `No permitido: ${b.name} está desactivado para leer.`;
+      }
+    }
   }
-  if (lang === 'en' && b.canReadEn === false) {
-    return `No permitido: ${b.name} está desactivado para leer en inglés.`;
-  }
-  // Note: Mon & Fri are Latin ('latin') — nobody is excluded by Spanish/English checkboxes!
 
   if (dayIndex === 7) {
-    const hasAnySingers = allBrothers.some((x) => x.active && canBrotherRead(x) && Boolean(x.canSing));
-    if (hasAnySingers && !b.canSing) {
+    const hasAnySingersInGroup = allBrothers.some(
+      (x) =>
+        x.active &&
+        x.group === expectedGroup &&
+        (!excludedNames.has(x.name) || Boolean(x.canRead)) &&
+        (expectedGroup === 'novice'
+          ? Boolean(x.canSing) && (canBrotherRead(x) || Boolean(options.allowNoviceFallback))
+          : canBrotherRead(x) && Boolean(x.canSing)),
+    );
+    if (hasAnySingersInGroup && !b.canSing) {
       return `No permitido: el segundo lector del domingo (*) debe saber cantar bien (márcalo en Readers).`;
     }
   }
@@ -269,7 +321,7 @@ export function checkBrotherNextWeekReaderEligibility(
     return `No permitido: ${b.name} está marcado como Ausente.`;
   }
   const excludedNames = getExcludedNames(allBrothers, rules);
-  if (excludedNames.has(b.name)) {
+  if (excludedNames.has(b.name) && !b.canRead) {
     return `No permitido: ${b.name} está excluido y no puede hacer ningún acto litúrgico.`;
   }
 
@@ -295,10 +347,42 @@ export function checkBrotherNextWeekReaderEligibility(
   }
 
   // Next week = novices (in humanists week)
-  if (lang === 'es' && b.canReadEs === false && !options.allowNoviceFallback) {
-    return `No permitido: ${b.name} está desactivado para leer en español (martes).`;
+  const novicesTuesdayRule =
+    rules.find((r) => r.id === 'rule-novices-tuesday-only')?.enabled ?? true;
+  if (dayIndex === 1) {
+    if (novicesTuesdayRule && b.year !== 'H2') {
+      return `No permitido: de los novicios, por el momento solo leen los de segundo año (H2) los martes (${b.name} es H1).`;
+    }
+    if (!canBrotherRead(b)) {
+      return `No permitido: ${b.name} está desactivado para leer.`;
+    }
+    if (b.canReadEs === false) {
+      return `No permitido: ${b.name} está desactivado para leer en español (martes).`;
+    }
+    return null;
   }
-  if (!options.allowNoviceFallback && !canBrotherRead(b)) {
+  if (lang === 'latin') {
+    if (!options.allowNoviceFallback && !canBrotherRead(b)) {
+      return `No permitido: ${b.name} está desactivado para leer.`;
+    }
+    return null;
+  }
+  const hasEnNovices = allBrothers.some(
+    (x) =>
+      x.active &&
+      x.group === 'novice' &&
+      (!excludedNames.has(x.name) || Boolean(x.canRead)) &&
+      canBrotherRead(x) &&
+      x.canReadEn !== false,
+  );
+  if (hasEnNovices) {
+    if (!options.allowNoviceFallback && !canBrotherRead(b)) {
+      return `No permitido: ${b.name} está desactivado para leer.`;
+    }
+    if (b.canReadEn === false) {
+      return `No permitido: ${b.name} está desactivado para leer en inglés.`;
+    }
+  } else if (!options.allowNoviceFallback && !canBrotherRead(b)) {
     return `No permitido: ${b.name} está desactivado para leer.`;
   }
   return null;
@@ -493,8 +577,10 @@ export function findAssignmentConflict(
       const readerEligibilityErr = checkBrotherReaderEligibility(
         selectedBrother,
         target.dayIndex,
+        schedule.weekType,
         rules,
         brothers,
+        { allowNoviceFallback: schedule.weekType === 'novices' && target.dayIndex !== 1 },
       );
       if (readerEligibilityErr) return readerEligibilityErr;
       if (
@@ -518,7 +604,7 @@ export function findAssignmentConflict(
         schedule.weekType,
         rules,
         brothers,
-        { allowNoviceFallback: target.dayIndex === 0 || target.dayIndex === 4 },
+        { allowNoviceFallback: target.dayIndex !== 1 },
       );
       if (nextErr) return nextErr;
     } else if (isExcluded) {
@@ -670,11 +756,37 @@ export function findAssignmentConflict(
   });
 
   if (target.section === 'reader') {
-    if (readerMatches.length > 0) {
-      return `No permitido: ${clean} ya está asignado en ${readerMatches.join(', ')}.`;
-    }
     if (acolyteMatches.length > 0) {
       return `No permitido: ${clean} ya realiza otro servicio (${acolyteMatches.join(', ')}) y no puede ser lector.`;
+    }
+    if (readerMatches.length > 0) {
+      // In novices week, if all non-acolyte novices are already reading once, allow swapping among 1-day non-acolyte novices without forcing acolyte contradictions.
+      let allowNoviceSecondDay = false;
+      if (schedule.weekType === 'novices' && readerMatches.length === 1) {
+        const assignedReadersNorm = new Set(
+          (schedule.readers ?? []).map((r) => normalizeText(r)).filter(Boolean),
+        );
+        const busyAcolytesNorm = new Set<string>();
+        schedule.massSchedule.forEach((m) => m.acolyte.trim() && busyAcolytesNorm.add(normalizeText(m.acolyte)));
+        if (schedule.altarServers.server1.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.server1));
+        if (schedule.altarServers.server2.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.server2));
+        if (schedule.altarServers.thurifer.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.thurifer));
+        schedule.gifts.forEach((g) => g.trim() && busyAcolytesNorm.add(normalizeText(g)));
+        const hasUnusedNonAcolyteNovice = brothers.some(
+          (b) =>
+            !assignedReadersNorm.has(normalizeText(b.name)) &&
+            !busyAcolytesNorm.has(normalizeText(b.name)) &&
+            checkBrotherReaderEligibility(b, target.dayIndex, schedule.weekType, rules, brothers, {
+              allowNoviceFallback: target.dayIndex !== 1,
+            }) === null,
+        );
+        if (!hasUnusedNonAcolyteNovice) {
+          allowNoviceSecondDay = true;
+        }
+      }
+      if (!allowNoviceSecondDay) {
+        return `No permitido: ${clean} ya está asignado en ${readerMatches.join(', ')}.`;
+      }
     }
     return null;
   }
@@ -767,7 +879,7 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     const br = v.trim() ? brothersByNorm.get(normalizeText(v)) : undefined;
     if (!br) return '';
     return checkBrotherNextWeekReaderEligibility(br, idx, weekType, rules, brothers, {
-      allowNoviceFallback: idx === 0 || idx === 4,
+      allowNoviceFallback: idx !== 1,
     }) === null
       ? br.name
       : '';
@@ -886,6 +998,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
   ): Brother[] => {
     if (pool.length < 3) return pool;
 
+    const isTuesdayH2Novice = (br: Brother) =>
+      br.group === 'novice' &&
+      br.year === 'H2' &&
+      canBrotherRead(br) &&
+      br.canReadEs !== false;
+    const totalPoolTueH2 = weekType === 'novices' ? pool.filter(isTuesdayH2Novice).length : 0;
+
     const evaluateTrios = (candidates: Brother[], bonusOffset = 0) => {
       const capped = [...candidates]
         .sort((a, b) => baseCost(a, 'altar', 'altar-cap') - baseCost(b, 'altar', 'altar-cap'))
@@ -901,6 +1020,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
               const years = new Set([a.year, b.year, c.year]);
               if (years.size < 2) continue;
             }
+            let reservePenalty = 0;
+            if (weekType === 'novices' && totalPoolTueH2 > 0) {
+              const usedTueH2 = [a, b, c].filter(isTuesdayH2Novice).length;
+              const leftTueH2 = totalPoolTueH2 - usedTueH2;
+              if (leftTueH2 <= 0) reservePenalty = 1000;
+              else if (leftTueH2 === 1) reservePenalty = 12;
+            }
             const indScore =
               baseCost(a, 'altar', 'trio') +
               baseCost(b, 'altar', 'trio') +
@@ -911,7 +1037,7 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
               pairCost(b.name, c.name);
             const yearBonus = new Set([a.year, b.year, c.year]).size > 1 ? -1.5 : 0;
             const trioJitter = jitter(`trio-${a.id}-${b.id}-${c.id}`);
-            const total = indScore + coScore + yearBonus + bonusOffset + trioJitter;
+            const total = indScore + coScore + yearBonus + bonusOffset + reservePenalty + trioJitter;
             if (!best || total < best.score) {
               best = { trio: [a, b, c], score: total };
             }
@@ -1037,13 +1163,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
       return true;
     });
 
-    // In novices week, guard H1/H2 availability so Altar Servers still has a mixed H1+H2 trio
-    if (weekType === 'novices' && policy.requiredGroup === 'novice' && yearMixEnabled) {
+    // In novices week, guard H1/H2 availability so Altar Servers has H1+H2 mix AND Tuesday Reader keeps free H2 novices
+    if (weekType === 'novices' && policy.requiredGroup === 'novice') {
       const h1Unused = pool.filter((b) => b.year === 'H1').length;
       const h2Unused = pool.filter((b) => b.year === 'H2').length;
       const guarded = pool.filter((b) => {
-        if (b.year === 'H1' && h1Unused <= 1 && h2Unused >= 1) return false;
-        if (b.year === 'H2' && h2Unused <= 1 && h1Unused >= 1) return false;
+        if (yearMixEnabled && b.year === 'H1' && h1Unused <= 1 && h2Unused >= 1) return false;
+        if (b.year === 'H2' && h2Unused <= 2 && h1Unused >= 1) return false;
         return true;
       });
       if (guarded.length > 0) pool = guarded;
@@ -1150,6 +1276,15 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     .sort((a, b) => baseCost(a, 'gifts', 'gifts-cap') - baseCost(b, 'gifts', 'gifts-cap'))
     .slice(0, 10);
 
+  const isTueH2NoviceForGifts = (br: Brother) =>
+    br.group === 'novice' && br.year === 'H2' && canBrotherRead(br) && br.canReadEs !== false;
+  const freeTueH2NovicesBeforeGifts =
+    weekType === 'novices'
+      ? activeBrothers.filter(
+          (b) => !usedThisWeek.has(b.name) && !isExcludedName(b.name) && isTueH2NoviceForGifts(b),
+        ).length
+      : 0;
+
   let chosenGifts: Brother[] = giftsCandidates.slice(0, 2);
   if (giftsCandidates.length >= 2) {
     let bestPair: { pair: Brother[]; score: number } | null = null;
@@ -1157,13 +1292,20 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
       for (let j = i + 1; j < giftsCandidates.length; j++) {
         const a = giftsCandidates[i];
         const b = giftsCandidates[j];
+        let reservePenalty = 0;
+        if (weekType === 'novices' && freeTueH2NovicesBeforeGifts > 0) {
+          const usedTueH2 = [a, b].filter(isTueH2NoviceForGifts).length;
+          if (freeTueH2NovicesBeforeGifts - usedTueH2 <= 0) {
+            reservePenalty = 1000;
+          }
+        }
         const indScore = baseCost(a, 'gifts', 'gift') + baseCost(b, 'gifts', 'gift');
         const coScore = pairCost(a.name, b.name);
         const yearPenalty = diverseEnabled && a.year === b.year ? 2.2 : 0;
         const sizePenalty =
           diverseEnabled && a.size !== null && b.size !== null && a.size === b.size ? 1.2 : 0;
         const pairJitter = jitter(`gift-${a.id}-${b.id}`);
-        const total = indScore + coScore + yearPenalty + sizePenalty + pairJitter;
+        const total = indScore + coScore + yearPenalty + sizePenalty + reservePenalty + pairJitter;
         if (!bestPair || total < bestPair.score) {
           bestPair = { pair: [a, b], score: total };
         }
@@ -1176,12 +1318,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     usedThisWeek.add(b.name);
   }
 
-  // 4. Assign Readers (0..6 Mon..Sun 1st, 7 = Sun 2nd*) — ALWAYS fill all 8 boxes without contradictions
+  // 4. Assign Readers (0..6 Mon..Sun 1st, 7 = Sun 2nd*) — ALWAYS fill all 8 boxes matching weekType (Humanists week -> Humanists; Novices week -> Novices)
   const finalReaders: string[] = Array(8).fill('');
   const usedThisWeekNorm = new Set(Array.from(usedThisWeek).map(normalizeText));
   const usedReadersNorm = new Set<string>();
+  const readerWeekCount = new Map<string, number>();
   const pickedReaderNames: string[] = [];
-  const readerOrder = [7, 1, 2, 3, 5, 6, 0, 4];
+  const readerOrder = [1, 7, 2, 3, 5, 6, 0, 4];
 
   if (existingReaders && existingReaders.length > 0) {
     for (const i of readerOrder) {
@@ -1190,12 +1333,16 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
       if (
         rName.trim() &&
         br &&
-        checkBrotherReaderEligibility(br, i, rules, brothers) === null &&
+        checkBrotherReaderEligibility(br, i, weekType, rules, brothers, {
+          allowNoviceFallback: weekType === 'novices' && i !== 1,
+        }) === null &&
         (!noContradictions || !usedThisWeekNorm.has(normalizeText(br.name))) &&
         !usedReadersNorm.has(normalizeText(br.name))
       ) {
         finalReaders[i] = br.name;
-        usedReadersNorm.add(normalizeText(br.name));
+        const bNorm = normalizeText(br.name);
+        usedReadersNorm.add(bNorm);
+        readerWeekCount.set(bNorm, (readerWeekCount.get(bNorm) ?? 0) + 1);
         pickedReaderNames.push(br.name);
       }
     }
@@ -1203,13 +1350,62 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
 
   for (const dayIdx of readerOrder) {
     if (finalReaders[dayIdx].trim()) continue;
-    const pool = activeBrothers.filter((b) => {
+    const isSundayBlocked = (bNorm: string) =>
+      (dayIdx === 7 && finalReaders[6].trim() && normalizeText(finalReaders[6]) === bNorm) ||
+      (dayIdx === 6 && finalReaders[7].trim() && normalizeText(finalReaders[7]) === bNorm);
+
+    // Tier 1: strict eligibility, no duplicate reader days, no acolyte contradiction
+    let pool = activeBrothers.filter((b) => {
       const bNorm = normalizeText(b.name);
       if (usedReadersNorm.has(bNorm)) return false;
       if (noContradictions && usedThisWeekNorm.has(bNorm)) return false;
-      if (checkBrotherReaderEligibility(b, dayIdx, rules, brothers) !== null) return false;
-      return true;
+      return (
+        checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
+          allowNoviceFallback: false,
+        }) === null
+      );
     });
+
+    // Tier 2 (Novices week non-Tuesday): include non-excluded H1/non-En novices without duplicating days or acolytes
+    if (pool.length === 0 && weekType === 'novices' && dayIdx !== 1) {
+      pool = activeBrothers.filter((b) => {
+        const bNorm = normalizeText(b.name);
+        if (usedReadersNorm.has(bNorm)) return false;
+        if (noContradictions && usedThisWeekNorm.has(bNorm)) return false;
+        return (
+          checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
+            allowNoviceFallback: true,
+          }) === null
+        );
+      });
+    }
+
+    // Tier 3 (when < 8 non-acolyte novices exist): reuse a non-acolyte novice on another weekday (never same Sunday, never acolyte contradiction)
+    if (pool.length === 0) {
+      pool = activeBrothers.filter((b) => {
+        const bNorm = normalizeText(b.name);
+        if (isSundayBlocked(bNorm)) return false;
+        if (noContradictions && usedThisWeekNorm.has(bNorm)) return false;
+        return (
+          checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
+            allowNoviceFallback: weekType === 'novices' && dayIdx !== 1,
+          }) === null
+        );
+      });
+    }
+
+    // Tier 4 (emergency only if almost everyone is Absent): any eligible brother in weekType's group
+    if (pool.length === 0) {
+      pool = activeBrothers.filter((b) => {
+        const bNorm = normalizeText(b.name);
+        if (isSundayBlocked(bNorm)) return false;
+        return (
+          checkBrotherReaderEligibility(b, dayIdx, weekType, rules, brothers, {
+            allowNoviceFallback: weekType === 'novices' && dayIdx !== 1,
+          }) === null
+        );
+      });
+    }
 
     const minReaderUsage = pool.reduce(
       (min, br) => Math.min(min, stats.readerUsage.get(br.name) ?? 0),
@@ -1219,6 +1415,8 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
 
     const sortedReaders = [...pool].sort((a, b) => {
       const scoreReader = (br: Brother): number => {
+        const bNorm = normalizeText(br.name);
+        const alreadyReadThisWeekPenalty = (readerWeekCount.get(bNorm) ?? 0) * 50;
         const totalUsage = (stats.usageScores.get(br.name) ?? 0) * 0.85;
         const rUsage = ((stats.readerUsage.get(br.name) ?? 0) - safeMinReader) * 1.45;
         const readLastWeek = stats.lastWeekRead.has(br.name) ? (seedOffset > 0 ? 4.5 : 7.5) : 0;
@@ -1227,22 +1425,25 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
           ? (stats.readerDayHistory.get(`${br.name}::${dayIdx}`) ?? 0) * 1.1
           : 0;
         const coPenalty = pickedReaderNames.reduce((acc, p) => acc + pairCost(br.name, p) * 0.8, 0);
-        // On Tuesday (Spanish), give H2 Novices a fair turn when available
-        const noviceTuesdayBoost =
-          dayIdx === 1 && br.group === 'novice' && br.year === 'H2' ? -3.0 : 0;
+        // Prefer H2 on Tuesday & prefer H1 on Latin Mon/Fri in novices week so H2 novices stay balanced
+        const h2Priority =
+          weekType === 'novices' && br.group === 'novice' && br.year === 'H2' && dayIdx !== 0 && dayIdx !== 4
+            ? -2.5
+            : 0;
         // On Latin days (Mon/Fri), gently prioritize brothers excluded from ES or EN so everyone reads
         const latinInclusionBoost =
           (dayIdx === 0 || dayIdx === 4) && (br.canReadEs === false || br.canReadEn === false)
             ? -1.6
             : 0;
         return (
+          alreadyReadThisWeekPenalty +
           totalUsage +
           rUsage +
           readLastWeek +
           servedLastWeek +
           sameDayRep +
           coPenalty +
-          noviceTuesdayBoost +
+          h2Priority +
           latinInclusionBoost +
           jitter(`reader-${dayIdx}-${br.id}`)
         );
@@ -1253,7 +1454,9 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     const chosen = sortedReaders[0];
     if (chosen) {
       finalReaders[dayIdx] = chosen.name;
-      usedReadersNorm.add(normalizeText(chosen.name));
+      const bNorm = normalizeText(chosen.name);
+      usedReadersNorm.add(bNorm);
+      readerWeekCount.set(bNorm, (readerWeekCount.get(bNorm) ?? 0) + 1);
       pickedReaderNames.push(chosen.name);
     }
   }
@@ -1513,13 +1716,23 @@ export function reconcileScheduleWithRoster(
   });
 
   // 4. Scrub invalid/duplicate/contradictory Readers (preserving constrained slots first)
-  const readerReplaceOrder = [7, 1, 2, 3, 5, 6, 0, 4];
+  const readerReplaceOrder = [1, 7, 2, 3, 5, 6, 0, 4];
   const origReaders = Array.from({ length: 8 }, (_, i) => schedule.readers?.[i] ?? '');
   if (!schedule.readers || schedule.readers.length < 8) {
     changed = true;
   }
   const nextReaders = [...origReaders];
   const seenReadersNorm = new Set<string>();
+  const minReaderGroupCount =
+    schedule.weekType === 'novices'
+      ? brothers.filter(
+          (b) => b.active && b.group === 'novice' && !excludedNorm.has(normalizeText(b.name)),
+        ).length
+      : brothers.filter(
+          (b) => b.active && b.group === 'humanist' && canBrotherRead(b),
+        ).length;
+  const allowRepeatWeekdaysForNovices =
+    schedule.weekType === 'novices' && minReaderGroupCount < 16; // 8 acolytes + 8 reader slots = 16; with 14 novices, 2 must read twice
 
   for (const idx of readerReplaceOrder) {
     const clean = nextReaders[idx].trim();
@@ -1530,10 +1743,16 @@ export function reconcileScheduleWithRoster(
     const norm = normalizeText(clean);
     const br = brothersByNorm.get(norm);
     const conflictWithService = resolveContradictions && noContradictions && seenServiceNorm.has(norm);
-    const duplicateReader = resolveContradictions && noContradictions && seenReadersNorm.has(norm);
+    const duplicateReader =
+      !allowRepeatWeekdaysForNovices &&
+      resolveContradictions &&
+      noContradictions &&
+      seenReadersNorm.has(norm);
     if (
       !br ||
-      checkBrotherReaderEligibility(br, idx, rules, brothers) !== null ||
+      checkBrotherReaderEligibility(br, idx, schedule.weekType, rules, brothers, {
+        allowNoviceFallback: schedule.weekType === 'novices' && idx !== 1,
+      }) !== null ||
       conflictWithService ||
       duplicateReader
     ) {
@@ -1571,7 +1790,7 @@ export function reconcileScheduleWithRoster(
     if (
       !br ||
       checkBrotherNextWeekReaderEligibility(br, idx, schedule.weekType, rules, brothers, {
-        allowNoviceFallback: idx === 0 || idx === 4,
+        allowNoviceFallback: idx !== 1,
       }) !== null ||
       dupNextWeek
     ) {
@@ -1823,36 +2042,96 @@ export function reconcileScheduleWithRoster(
     }
   });
 
-  // Fill any cleared OR empty Readers slots so all 8 Readers boxes are always populated
+  // Fill any cleared OR empty Readers slots so all 8 Readers boxes are always populated matching weekType
   const usedReadersReconcileNorm = new Set<string>(
     nextReaders.map((r) => normalizeText(r)).filter(Boolean),
   );
+  const reconcileReaderCount = new Map<string, number>();
+  nextReaders.forEach((r) => {
+    const n = normalizeText(r);
+    if (n) reconcileReaderCount.set(n, (reconcileReaderCount.get(n) ?? 0) + 1);
+  });
   for (const rIdx of readerReplaceOrder) {
     const wasCleared = origReaders[rIdx].trim() && !nextReaders[rIdx].trim();
     const needsFill = wasCleared || (fillEmptyReaders && !nextReaders[rIdx].trim());
     if (!needsFill) continue;
-    const candidates = brothers
-      .filter((b) => {
+    const isSundayBlocked = (bNorm: string) =>
+      (rIdx === 7 && nextReaders[6].trim() && normalizeText(nextReaders[6]) === bNorm) ||
+      (rIdx === 6 && nextReaders[7].trim() && normalizeText(nextReaders[7]) === bNorm);
+
+    let candidates = brothers.filter((b) => {
+      const bNorm = normalizeText(b.name);
+      if (usedReadersReconcileNorm.has(bNorm)) return false;
+      if (noContradictions && usedNorm.has(bNorm)) return false;
+      return (
+        checkBrotherReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
+          allowNoviceFallback: false,
+        }) === null
+      );
+    });
+    if (candidates.length === 0 && schedule.weekType === 'novices' && rIdx !== 1) {
+      candidates = brothers.filter((b) => {
         const bNorm = normalizeText(b.name);
         if (usedReadersReconcileNorm.has(bNorm)) return false;
         if (noContradictions && usedNorm.has(bNorm)) return false;
-        return checkBrotherReaderEligibility(b, rIdx, rules, brothers) === null;
-      })
-      .sort((a, b) => {
-        const scoreR = (br: Brother) =>
+        return (
+          checkBrotherReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
+            allowNoviceFallback: true,
+          }) === null
+        );
+      });
+    }
+    if (candidates.length === 0) {
+      candidates = brothers.filter((b) => {
+        const bNorm = normalizeText(b.name);
+        if (isSundayBlocked(bNorm)) return false;
+        if (noContradictions && usedNorm.has(bNorm)) return false;
+        return (
+          checkBrotherReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
+            allowNoviceFallback: schedule.weekType === 'novices' && rIdx !== 1,
+          }) === null
+        );
+      });
+    }
+    if (candidates.length === 0) {
+      candidates = brothers.filter((b) => {
+        const bNorm = normalizeText(b.name);
+        if (isSundayBlocked(bNorm)) return false;
+        return (
+          checkBrotherReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
+            allowNoviceFallback: schedule.weekType === 'novices' && rIdx !== 1,
+          }) === null
+        );
+      });
+    }
+    candidates = [...candidates].sort((a, b) => {
+      const scoreR = (br: Brother) => {
+        const bNorm = normalizeText(br.name);
+        return (
+          (reconcileReaderCount.get(bNorm) ?? 0) * 50 +
           (stats.usageScores.get(br.name) ?? 0) * 0.85 +
           (stats.readerUsage.get(br.name) ?? 0) * 1.45 +
           (stats.lastWeekRead.has(br.name) ? 7.5 : 0) +
           (stats.readerDayHistory.get(`${br.name}::${rIdx}`) ?? 0) * 1.1 +
-          (rIdx === 1 && br.group === 'novice' && br.year === 'H2' ? -3.0 : 0) +
+          (schedule.weekType === 'novices' &&
+          br.group === 'novice' &&
+          br.year === 'H2' &&
+          rIdx !== 0 &&
+          rIdx !== 4
+            ? -2.5
+            : 0) +
           ((rIdx === 0 || rIdx === 4) && (br.canReadEs === false || br.canReadEn === false)
             ? -1.6
-            : 0);
-        return scoreR(a) - scoreR(b);
-      });
+            : 0)
+        );
+      };
+      return scoreR(a) - scoreR(b);
+    });
     if (candidates[0]) {
       nextReaders[rIdx] = candidates[0].name;
-      usedReadersReconcileNorm.add(normalizeText(candidates[0].name));
+      const bNorm = normalizeText(candidates[0].name);
+      usedReadersReconcileNorm.add(bNorm);
+      reconcileReaderCount.set(bNorm, (reconcileReaderCount.get(bNorm) ?? 0) + 1);
       if (noContradictions) markUsed(candidates[0].name);
       changed = true;
     }
@@ -1883,7 +2162,7 @@ export function reconcileScheduleWithRoster(
             if (usedNextReconcileNorm.has(bNorm)) return false;
             return (
               checkBrotherNextWeekReaderEligibility(b, rIdx, schedule.weekType, rules, brothers, {
-                allowNoviceFallback: true,
+                allowNoviceFallback: rIdx !== 1,
               }) === null
             );
           });
@@ -2260,7 +2539,7 @@ export function validateSchedule(
           schedule.weekType,
           rules,
           brothers,
-          { allowNoviceFallback: idx === 0 || idx === 4 },
+          { allowNoviceFallback: idx !== 1 },
         );
         if (err) {
           violations.push({
@@ -2289,7 +2568,7 @@ export function validateSchedule(
     }
   }
 
-  // Validate Readers vs Acolytes, language rules, H2 novice Tuesday rule, Sunday 2nd reader (*) & singing
+  // Validate Readers vs Acolytes, weekType group, language rules, H2 novice Tuesday rule, Sunday 2nd reader (*) & singing
 
   const readersList = Array.from({ length: 8 }, (_, i) => schedule.readers?.[i] ?? '');
   const readerSeen = new Map<string, string[]>();
@@ -2307,7 +2586,14 @@ export function validateSchedule(
     }
     const br = byName.get(clean);
     if (br) {
-      const eligibilityErr = checkBrotherReaderEligibility(br, idx, rules, brothers);
+      const eligibilityErr = checkBrotherReaderEligibility(
+        br,
+        idx,
+        schedule.weekType,
+        rules,
+        brothers,
+        { allowNoviceFallback: schedule.weekType === 'novices' && idx !== 1 },
+      );
       if (eligibilityErr) {
         violations.push({
           id: `v-reader-elig-${idx}`,

@@ -1175,7 +1175,7 @@ export default function App() {
                 {/* Week Type Segmented Control */}
                 <div className="space-y-2">
                   <label className="block text-xs font-medium text-slate-700">
-                    Modalidad de la semana (Altar Servers y Gifts)
+                    Modalidad de la semana (Altar Servers, Gifts y Readers)
                   </label>
                   <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
                     <button
