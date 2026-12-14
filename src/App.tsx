@@ -10,9 +10,11 @@ import { ReadersView } from './components/ReadersView';
 import { RosterView } from './components/RosterView';
 import { RulesView } from './components/RulesView';
 import { ScheduleSheet } from './components/ScheduleSheet';
+import { StatisticsView } from './components/StatisticsView';
 import { LC_CALENDAR_PDF_PATH } from './data/lcCalendar2027';
 import { OFFICIAL_HISTORICAL_SCHEDULES_2026 } from './data/historicalSchedules2026';
 import {
+  FR_ANDREAS_ORDINARY_ACOLYTES,
   OFFICIAL_BROTHERS,
   OFFICIAL_CHAPEL_SLOTS,
   OFFICIAL_PRIESTS,
@@ -30,7 +32,18 @@ import {
   subscribeToAuth,
   testConnection,
 } from './firebase';
-import { Brother, ChapelSlot, CrossBearerEntry, HomilyAssignment, LiturgicalRule, Priest, WeekType, WeeklySchedule } from './types/liturgy';
+import {
+  Brother,
+  ChapelSlot,
+  CrossBearerEntry,
+  HomilyAssignment,
+  LiturgicalRule,
+  Priest,
+  ServiceAdjustment,
+  ServiceCategoryKey,
+  WeekType,
+  WeeklySchedule,
+} from './types/liturgy';
 import { addDays, formatHomilyDateLabel, formatIsoDate, getLiturgicalWeekInfo, getMondayOfWeek, parseIsoDate } from './utils/liturgicalCalendar';
 import {
   canBrotherRead,
@@ -43,7 +56,7 @@ import {
   validateSchedule,
 } from './utils/schedulerEngine';
 
-type NavTab = 'calendar' | 'lc_calendar' | 'rules' | 'roster' | 'readers' | 'priests' | 'chapels';
+type NavTab = 'calendar' | 'lc_calendar' | 'readers' | 'rules' | 'roster' | 'priests' | 'chapels' | 'statistics';
 
 const DEFAULT_TARGET_WEEK = '2026-12-14'; // Lunes 14 al domingo 20 de diciembre de 2026 (III Semana de Adviento)
 
@@ -54,9 +67,12 @@ const LS_KEYS = {
   priests: 'ordo_priests_v1',
   schedules: 'ordo_schedules_v1',
   roleGroups: 'ordo_role_groups_v1',
+  serviceAdjustments: 'ordo_service_adjustments_v1',
   freeEntry: 'ordo_free_entry_v1',
   rememberedDevice: 'ordo_remembered_device_v1',
 };
+
+const ANDREAS_ORDINARIES_MIGRATION_KEY = 'ordo_migrated_andreas_ordinaries_v1';
 
 type RoleGroupKey = 'sacristans' | 'organists' | 'chantDirectors';
 
@@ -210,11 +226,24 @@ function migratePriests(list: Priest[]): Priest[] {
       p.id === 'priest-santiago-villafana' && p.defaultChapel === 'Oratory IV (6:35)'
         ? off?.defaultChapel
         : p.defaultChapel || off?.defaultChapel;
+    const isAndreas =
+      p.id === 'priest-andreas-kramarz' ||
+      p.name.toLowerCase().includes('andreas kramarz');
+    const ordinaryAcolytes =
+      p.ordinaryAcolytes && p.ordinaryAcolytes.length > 0
+        ? p.ordinaryAcolytes
+        : isAndreas
+          ? FR_ANDREAS_ORDINARY_ACOLYTES
+          : off?.ordinaryAcolytes;
     return {
       ...p,
       needsAcolyte: p.needsAcolyte !== false,
       homilyEligible: p.homilyEligible !== false,
       defaultChapel,
+      ...(ordinaryAcolytes ? { ordinaryAcolytes } : {}),
+      ...(isAndreas || ordinaryAcolytes
+        ? { allowOtherAcolytes: p.allowOtherAcolytes ?? false }
+        : {}),
     };
   });
 
@@ -562,18 +591,45 @@ export default function App() {
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
+  const needsAndreasMigration = (() => {
+    try {
+      return localStorage.getItem(ANDREAS_ORDINARIES_MIGRATION_KEY) !== 'true';
+    } catch {
+      return false;
+    }
+  })();
+
+  const [serviceAdjustments, setServiceAdjustments] = useState<ServiceAdjustment[]>(() =>
+    loadLocal<ServiceAdjustment[]>(LS_KEYS.serviceAdjustments, []),
+  );
+
   const [brothers, setBrothers] = useState<Brother[]>(() =>
     migrateBrothers(loadLocal(LS_KEYS.brothers, OFFICIAL_BROTHERS)),
   );
-  const [rules, setRules] = useState<LiturgicalRule[]>(() =>
-    migrateRules(loadLocal(LS_KEYS.rules, OFFICIAL_RULES)),
-  );
-  const [chapels, setChapels] = useState<ChapelSlot[]>(() =>
-    migrateChapels(loadLocal(LS_KEYS.chapels, OFFICIAL_CHAPEL_SLOTS)),
-  );
+  const [rules, setRules] = useState<LiturgicalRule[]>(() => {
+    const migrated = migrateRules(loadLocal(LS_KEYS.rules, OFFICIAL_RULES));
+    if (!needsAndreasMigration) return migrated;
+    return migrated.map((r) => (r.id === 'rule-rcmc-blank' ? { ...r, enabled: false } : r));
+  });
+  const [chapels, setChapels] = useState<ChapelSlot[]>(() => {
+    const migrated = migrateChapels(loadLocal(LS_KEYS.chapels, OFFICIAL_CHAPEL_SLOTS));
+    if (!needsAndreasMigration) return migrated;
+    return migrated.map((c) =>
+      c.id === 'rcmc-chapel-635' || c.isRcmcChapel ? { ...c, needsAcolyte: true } : c,
+    );
+  });
   const [priests, setPriests] = useState<Priest[]>(() =>
     migratePriests(loadLocal(LS_KEYS.priests, OFFICIAL_PRIESTS)),
   );
+
+  useEffect(() => {
+    if (!needsAndreasMigration) return;
+    try {
+      localStorage.setItem(ANDREAS_ORDINARIES_MIGRATION_KEY, 'true');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [needsAndreasMigration]);
 
   const getSeededStoredSchedules = (): WeeklySchedule[] => {
     const existing = loadLocal<WeeklySchedule[]>(LS_KEYS.schedules, []);
@@ -787,6 +843,17 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(LS_KEYS.schedules, JSON.stringify(savedSchedules));
   }, [savedSchedules]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        LS_KEYS.serviceAdjustments,
+        JSON.stringify(serviceAdjustments),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [serviceAdjustments]);
 
   // Startup connection check & Auth subscription
   useEffect(() => {
@@ -1156,6 +1223,7 @@ export default function App() {
       chapels,
       rules,
       priests,
+      serviceAdjustments,
       history: effectiveHistory,
       seedOffset: 0,
       existingNotes: activeSchedule.notes,
@@ -1185,6 +1253,7 @@ export default function App() {
       chapels,
       rules,
       priests,
+      serviceAdjustments,
       history: savedSchedules,
       seedOffset: nextOffset,
       existingNotes: activeSchedule.notes,
@@ -1331,10 +1400,19 @@ export default function App() {
       if (prev.isHistorical || (savedSchedules.some((s) => s.id === prev.id) && !isEditUnlocked)) {
         return prev;
       }
-      return reconcileScheduleWithRoster(prev, next, chapels, effectiveRules, priests, savedSchedules, {
-        fillEmptyReaders: true,
-        resolveContradictions: !allowManualOverride,
-      });
+      return reconcileScheduleWithRoster(
+        prev,
+        next,
+        chapels,
+        effectiveRules,
+        priests,
+        savedSchedules,
+        {
+          fillEmptyReaders: true,
+          resolveContradictions: !allowManualOverride,
+        },
+        serviceAdjustments,
+      );
     });
   };
 
@@ -1399,10 +1477,19 @@ export default function App() {
       if (prev.isHistorical || (savedSchedules.some((s) => s.id === prev.id) && !isEditUnlocked)) {
         return prev;
       }
-      return reconcileScheduleWithRoster(prev, brothers, chapels, next, priests, savedSchedules, {
-        fillEmptyReaders: true,
-        resolveContradictions: !allowManualOverride,
-      });
+      return reconcileScheduleWithRoster(
+        prev,
+        brothers,
+        chapels,
+        next,
+        priests,
+        savedSchedules,
+        {
+          fillEmptyReaders: true,
+          resolveContradictions: !allowManualOverride,
+        },
+        serviceAdjustments,
+      );
     });
   };
 
@@ -1414,6 +1501,104 @@ export default function App() {
   const updatePriests = (next: Priest[]) => {
     setPriests(next);
     void persistConfig('priests', next);
+  };
+
+  const handleChangeMassAcolyte = (slotId: string, acolyteName: string) => {
+    if (isReadOnlySchedule) {
+      showToast('Documento en solo lectura. Pulsa "Editar" para modificar.');
+      return;
+    }
+    const conflict = findAssignmentConflict(
+      activeSchedule,
+      { section: 'acolyte', slotId },
+      acolyteName,
+      rules,
+      brothers,
+      chapels,
+      allowManualOverride,
+      priests,
+    );
+    if (conflict) {
+      setSyncError(conflict);
+      return;
+    }
+    if (allowManualOverride && acolyteName.trim()) {
+      const strictConflict = findAssignmentConflict(
+        activeSchedule,
+        { section: 'acolyte', slotId },
+        acolyteName,
+        rules,
+        brothers,
+        chapels,
+        false,
+        priests,
+      );
+      if (strictConflict) {
+        showToast('Assignment allowed via manual override.');
+      }
+    }
+    setSyncError(null);
+    setActiveSchedule((prev) => ({
+      ...prev,
+      massSchedule: prev.massSchedule.map((r) =>
+        r.slotId === slotId ? { ...r, acolyte: acolyteName } : r,
+      ),
+    }));
+  };
+
+  const handleAddServiceAdjustment = (
+    adj: Omit<ServiceAdjustment, 'id' | 'createdAtIso'>,
+  ) => {
+    const created: ServiceAdjustment = {
+      ...adj,
+      id: `adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      createdAtIso: new Date().toISOString(),
+    };
+    setServiceAdjustments((prev) => [created, ...prev]);
+    showToast(`Ajuste registrado para ${adj.brotherName}`);
+  };
+
+  const handleAddSwapAdjustment = (params: {
+    originalBrotherName: string;
+    replacementBrotherName: string;
+    category: ServiceCategoryKey;
+    scheduleId?: string;
+    priestName?: string;
+    reason: string;
+  }) => {
+    const now = new Date().toISOString();
+    const baseRand = Math.random().toString(36).slice(2, 6);
+    const deduct: ServiceAdjustment = {
+      id: `adj-sub-${Date.now()}-${baseRand}`,
+      brotherName: params.originalBrotherName,
+      category: params.category,
+      delta: -1,
+      scheduleId: params.scheduleId,
+      priestName: params.priestName,
+      replacementBrotherName: params.replacementBrotherName,
+      reason: params.reason,
+      createdAtIso: now,
+    };
+    const credit: ServiceAdjustment = {
+      id: `adj-add-${Date.now()}-${baseRand}`,
+      brotherName: params.replacementBrotherName,
+      category: params.category,
+      delta: 1,
+      scheduleId: params.scheduleId,
+      priestName: params.priestName,
+      replacementBrotherName: params.originalBrotherName,
+      reason: params.reason,
+      createdAtIso: now,
+    };
+    setServiceAdjustments((prev) => [credit, deduct, ...prev]);
+    showToast(
+      `Cambio registrado: ${params.originalBrotherName} → ${params.replacementBrotherName}`,
+    );
+  };
+
+  const handleRemoveServiceAdjustment = (adjustmentId: string) => {
+    setServiceAdjustments((prev) => prev.filter((a) => a.id !== adjustmentId));
+    showToast('Ajuste eliminado');
   };
 
   const handleVerifyPassword = (input: string, rememberDevice: boolean): boolean => {
@@ -1495,6 +1680,7 @@ export default function App() {
                 { id: 'roster', label: 'Brothers' },
                 { id: 'priests', label: 'Priests' },
                 { id: 'chapels', label: 'Chapels' },
+                { id: 'statistics', label: 'Statistics' },
               ] as const
             ).map((tab) => (
               <button
@@ -1937,7 +2123,7 @@ export default function App() {
 
                 {violations.length === 0 ? (
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    All assignments comply with active rules: RCMC Chapel blank, VanDorpe & O'Connor with novices, remaining chapels with eligible humanists, group/year/size matching, and no contradictions between Reader and Acolyte (except Cross-Bearer and Prayers of the Faithful).
+                    All assignments comply with active rules: Fr. Andreas ordinary acolytes, VanDorpe &amp; O'Connor with novices, remaining chapels with eligible humanists, group/year/size matching, and no contradictions between Reader and Acolyte (except Cross-Bearer and Prayers of the Faithful).
                   </p>
                 ) : (
                   <ul className="space-y-2 divide-y divide-slate-100">
@@ -2444,43 +2630,7 @@ export default function App() {
                 hasUnsavedChanges={hasUnsavedChanges}
                 onUnlockEdit={handleUnlockEdit}
                 onCancelEdit={handleCancelReadOnlyEdit}
-                onChangeAcolyte={(slotId, acolyteName) => {
-                  if (isReadOnlySchedule) return;
-                  const conflict = findAssignmentConflict(
-                    activeSchedule,
-                    { section: 'acolyte', slotId },
-                    acolyteName,
-                    rules,
-                    brothers,
-                    chapels,
-                    allowManualOverride,
-                  );
-                  if (conflict) {
-                    setSyncError(conflict);
-                    return;
-                  }
-                  if (allowManualOverride && acolyteName.trim()) {
-                    const strictConflict = findAssignmentConflict(
-                      activeSchedule,
-                      { section: 'acolyte', slotId },
-                      acolyteName,
-                      rules,
-                      brothers,
-                      chapels,
-                      false,
-                    );
-                    if (strictConflict) {
-                      showToast('Assignment allowed via manual override.');
-                    }
-                  }
-                  setSyncError(null);
-                  setActiveSchedule((prev) => ({
-                    ...prev,
-                    massSchedule: prev.massSchedule.map((r) =>
-                      r.slotId === slotId ? { ...r, acolyte: acolyteName } : r,
-                    ),
-                  }));
-                }}
+                onChangeAcolyte={handleChangeMassAcolyte}
                 onChangeMassPriest={(slotId, priestName) => {
                   if (isReadOnlySchedule) return;
                   const slot = chapels.find((c) => c.id === slotId);
@@ -2536,6 +2686,7 @@ export default function App() {
                           brothers,
                           chapels,
                           allowManualOverride,
+                          priests,
                         );
                         if (!pinConflict) {
                           return { ...r, priest: cleanPriest, acolyte: policy.pinnedBrother };
@@ -2547,7 +2698,7 @@ export default function App() {
                         Boolean(curBro?.active) &&
                         !excluded.has(r.acolyte) &&
                         (!policy.requiredGroup || curBro?.group === policy.requiredGroup);
-                      if (curValid) {
+                      if (curValid && (!selectedPriestObj?.ordinaryAcolytes?.length || selectedPriestObj.allowOtherAcolytes)) {
                         return { ...r, priest: cleanPriest };
                       }
                       const replacement = brothers.find(
@@ -2556,12 +2707,19 @@ export default function App() {
                           (!policy.requiredGroup || b.group === policy.requiredGroup) &&
                           !excluded.has(b.name) &&
                           !findAssignmentConflict(
-                            prev,
+                            {
+                              ...prev,
+                              massSchedule: prev.massSchedule.map((mr) =>
+                                mr.slotId === slotId ? { ...mr, priest: cleanPriest } : mr,
+                              ),
+                            },
                             { section: 'acolyte', slotId },
                             b.name,
                             rules,
                             brothers,
                             chapels,
+                            false,
+                            priests,
                           ),
                       );
                       return {
@@ -2763,7 +2921,14 @@ export default function App() {
         {activeTab === 'priests' && (
           <PriestsView
             priests={priests}
+            brothers={brothers}
+            chapels={chapels}
+            rules={rules}
             homilies={activeSchedule.homilies ?? []}
+            activeSchedule={activeSchedule}
+            savedSchedules={savedSchedules}
+            serviceAdjustments={serviceAdjustments}
+            isReadOnlySchedule={isReadOnlySchedule}
             weekStartDate={activeSchedule.startDate}
             weekEndDate={activeSchedule.endDate}
             onToggleActive={(id) => {
@@ -2797,6 +2962,26 @@ export default function App() {
               updatePriests(OFFICIAL_PRIESTS);
               showToast('Official priests list restored');
             }}
+            onChangeMassAcolyte={handleChangeMassAcolyte}
+            onUpdatePriestOrdinaryAcolytes={(priestId, nextOrdinaries) => {
+              const next = priests.map((p) =>
+                p.id === priestId ? { ...p, ordinaryAcolytes: nextOrdinaries } : p,
+              );
+              updatePriests(next);
+              showToast('Lista de acólitos ordinarios actualizada');
+            }}
+            onTogglePriestAllowOtherAcolytes={(priestId) => {
+              const next = priests.map((p) =>
+                p.id === priestId
+                  ? { ...p, allowOtherAcolytes: !p.allowOtherAcolytes }
+                  : p,
+              );
+              updatePriests(next);
+            }}
+            onUnlockScheduleEdit={() => {
+              handleUnlockEdit();
+              showToast('Edición desbloqueada para la semana activa');
+            }}
           />
         )}
 
@@ -2822,6 +3007,18 @@ export default function App() {
               updateChapels(OFFICIAL_CHAPEL_SLOTS);
               showToast('Chapels restored to base template');
             }}
+          />
+        )}
+
+        {activeTab === 'statistics' && (
+          <StatisticsView
+            brothers={brothers}
+            priests={priests}
+            savedSchedules={savedSchedules}
+            serviceAdjustments={serviceAdjustments}
+            onAddAdjustment={handleAddServiceAdjustment}
+            onAddSwapAdjustment={handleAddSwapAdjustment}
+            onRemoveAdjustment={handleRemoveServiceAdjustment}
           />
         )}
       </main>

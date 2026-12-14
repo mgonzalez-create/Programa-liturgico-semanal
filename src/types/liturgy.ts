@@ -25,7 +25,30 @@ export interface Priest {
   needsAcolyte: boolean;
   homilyEligible?: boolean;
   defaultChapel?: string;
+  ordinaryAcolytes?: string[];
+  allowOtherAcolytes?: boolean;
   notes?: string;
+}
+
+export type ServiceCategoryKey =
+  | 'massAcolyte'
+  | 'altarServer'
+  | 'thurifer'
+  | 'gifts'
+  | 'reader'
+  | 'crossBearer'
+  | 'eucharisticHour';
+
+export interface ServiceAdjustment {
+  id: string;
+  brotherName: string;
+  category: ServiceCategoryKey;
+  delta: number;
+  scheduleId?: string;
+  priestName?: string;
+  replacementBrotherName?: string;
+  reason?: string;
+  createdAtIso: string;
 }
 
 export interface ChapelSlot {

@@ -62,6 +62,15 @@ export const OFFICIAL_BROTHERS: Brother[] = [
   { id: 'hum-s1-mateo-gonzalez', name: 'Br. Mateo González', group: 'humanist', year: 'H1', size: 1, excludeFromAcolyte: true, canRead: false, canReadEs: true, canReadEn: true, canSing: false, active: true, notes: 'Sacristán (excluido de actos litúrgicos salvo petición)' },
 ];
 
+export const FR_ANDREAS_ORDINARY_ACOLYTES: string[] = [
+  'Br. Rafael Ortuño',
+  'Br. Leonardo Torres',
+  'Br. Erick Meier',
+  'Br. Alfredo Arias González',
+  'Br. Marceli Cempla',
+  'Br. Ángel Torres',
+];
+
 export const OFFICIAL_PRIESTS: Priest[] = [
   { id: 'priest-victor-jimenez', name: 'Fr. Víctor Jiménez', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Humanist Chapel (7:30)' },
   { id: 'priest-icaro-de-faria', name: 'Fr. Icaro de Faria', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Novices Chapel (7:30)' },
@@ -71,7 +80,16 @@ export const OFFICIAL_PRIESTS: Priest[] = [
   { id: 'priest-bernardo-torres', name: 'Fr. Bernardo Torres', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory III (7:30)' },
   { id: 'priest-junior-santos', name: 'Fr. Junior Santos', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory IV (7:30)' },
   { id: 'priest-steven-liscinsky', name: 'Fr. Steven Liscinsky', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory I (7:30)' },
-  { id: 'priest-andreas-kramarz', name: 'Fr. Andreas Kramarz', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'RCMC Chapel (6:35)' },
+  {
+    id: 'priest-andreas-kramarz',
+    name: 'Fr. Andreas Kramarz',
+    active: true,
+    needsAcolyte: true,
+    homilyEligible: true,
+    defaultChapel: 'RCMC Chapel (6:35)',
+    ordinaryAcolytes: FR_ANDREAS_ORDINARY_ACOLYTES,
+    allowOtherAcolytes: false,
+  },
   { id: 'priest-jerome-dejoie', name: 'Fr. Jerome Dejoie', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory II (7:30)' },
   { id: 'priest-santiago-villafana', name: 'Fr. Santiago Villafaña', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Main Chapel (7:30)' },
 ];
@@ -182,7 +200,7 @@ export const OFFICIAL_CHAPEL_SLOTS: ChapelSlot[] = [
     isOratory: false,
     isRcmcChapel: true,
     isFixedPriest: true,
-    needsAcolyte: false,
+    needsAcolyte: true,
   },
   {
     id: 'novices-chapel-730',
@@ -209,9 +227,9 @@ export const OFFICIAL_RULES: LiturgicalRule[] = [
   {
     id: 'rule-rcmc-blank',
     title: 'Leave RCMC Chapel blank',
-    description: 'Leave the RCMC Chapel acolyte cell blank for now (specific rule pending).',
+    description: 'Optional override to leave RCMC Chapel blank instead of rotating Fr. Andreas Kramarz ordinary acolytes.',
     category: 'chapel_blank',
-    enabled: true,
+    enabled: false,
     builtIn: true,
     targetPlace: 'RCMC Chapel',
     createdAtIso: '2026-12-10T00:00:00.000Z',

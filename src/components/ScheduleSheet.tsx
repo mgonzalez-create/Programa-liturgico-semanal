@@ -5,6 +5,8 @@ import { formatHomilyDateLabel, getLiturgicalWeekInfo } from '../utils/liturgica
 import {
   findAssignmentConflict,
   formatSheetName,
+  isBrotherOrdinaryForPriest,
+  resolveSlotPolicy,
   sortHumanistsForEucharisticHour,
 } from '../utils/schedulerEngine';
 import {
@@ -153,6 +155,13 @@ export function ScheduleSheet({
     a.name.localeCompare(b.name),
   );
 
+  const priestMapByNorm = new Map(
+    priests.map((p) => [
+      p.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase(),
+      p,
+    ]),
+  );
+
   const getDropdownOptions = (
     pool: Brother[],
     currentVal: string,
@@ -177,6 +186,7 @@ export function ScheduleSheet({
           brothers,
           chapels,
           allowManualOverride,
+          priests,
         );
         if (conflict) return null;
         if (allowManualOverride) {
@@ -188,6 +198,7 @@ export function ScheduleSheet({
             brothers,
             chapels,
             false,
+            priests,
           );
           if (strictConflict) {
             return { brother: b, label: `${displayName} (in another role)` };
@@ -413,17 +424,51 @@ export function ScheduleSheet({
               <tbody>
                 {cleanMassSchedule.map((row) => {
                   const slot = chapelMap.get(row.slotId);
-                  const isRcmc = !!slot?.isRcmcChapel;
                   const isMain = !!slot?.isMainChapel;
                   const isOpen = row.priest.trim().toLowerCase() === 'open';
-                  const isNoAcolytePriest = noAcolytePriestSet.has(
-                    row.priest.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase(),
-                  );
+                  const priestNorm = row.priest
+                    .normalize('NFD')
+                    .replace(/[\u0300-\u036f]/g, '')
+                    .trim()
+                    .toLowerCase();
+                  const isNoAcolytePriest = noAcolytePriestSet.has(priestNorm);
+                  const priestObj = priestMapByNorm.get(priestNorm);
+                  const effectiveNeedsAcolyte = isMain
+                    ? true
+                    : !isOpen &&
+                      (slot && slot.priest.trim().toLowerCase() === 'open'
+                        ? true
+                        : (slot?.needsAcolyte ?? true));
+                  const slotPolicy = slot
+                    ? resolveSlotPolicy(
+                        { ...slot, priest: row.priest, needsAcolyte: effectiveNeedsAcolyte },
+                        rules,
+                      )
+                    : { leaveBlank: false, requiredGroup: null };
+                  const shouldLeaveBlank =
+                    slotPolicy.leaveBlank || (!isMain && (isOpen || isNoAcolytePriest));
+
                   const priestNames = activePriests.map((p) => p.name);
                   const priestOptions =
                     row.priest.trim() && !isOpen && !priestNames.includes(row.priest)
                       ? [...priestNames, row.priest]
                       : priestNames;
+
+                  const hasOrdinaryList = Boolean(priestObj?.ordinaryAcolytes?.length);
+                  const massAcolytePool =
+                    hasOrdinaryList && priestObj && !priestObj.allowOtherAcolytes && !allowManualOverride
+                      ? activeBrothers.filter(
+                          (b) =>
+                            b.name === row.acolyte || isBrotherOrdinaryForPriest(b.name, priestObj),
+                        )
+                      : activeBrothers;
+                  const massAcolyteOptions = getDropdownOptions(massAcolytePool, row.acolyte, {
+                    section: 'acolyte',
+                    slotId: row.slotId,
+                  });
+                  const hasCurrentInOptions =
+                    !row.acolyte.trim() ||
+                    massAcolyteOptions.some((opt) => opt.brother.name === row.acolyte);
 
                   return (
                     <tr key={row.slotId} className="align-middle">
@@ -450,15 +495,8 @@ export function ScheduleSheet({
                         </select>
                       </td>
                       <td className="py-[1px] pl-2 text-left">
-                        {isRcmc || (!isMain && (isOpen || isNoAcolytePriest)) ? (
-                          <div
-                            title={
-                              isRcmc
-                                ? 'Blank cell per pending rule for RCMC Chapel'
-                                : undefined
-                            }
-                            className="h-7 w-full"
-                          />
+                        {shouldLeaveBlank ? (
+                          <div className="h-7 w-full" />
                         ) : (
                           <select
                             aria-label={`Acolyte for ${row.place.trim() || 'Oratory'} ${row.priest}`}
@@ -468,10 +506,10 @@ export function ScheduleSheet({
                             className={`w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                           >
                             <option value=""> </option>
-                            {getDropdownOptions(activeBrothers, row.acolyte, {
-                              section: 'acolyte',
-                              slotId: row.slotId,
-                            }).map((opt) => (
+                            {!hasCurrentInOptions && (
+                              <option value={row.acolyte}>{formatSheetName(row.acolyte)}</option>
+                            )}
+                            {massAcolyteOptions.map((opt) => (
                               <option key={opt.brother.id} value={opt.brother.name}>
                                 {opt.label}
                               </option>

@@ -9,10 +9,12 @@ import {
   MassAssignmentRow,
   Priest,
   RuleViolation,
+  ServiceAdjustment,
   WeekType,
   WeeklySchedule,
 } from '../types/liturgy';
 import { addDays, formatIsoDate, getLiturgicalWeekInfo, getMondayOfWeek, parseIsoDate } from './liturgicalCalendar';
+import { resolveCanonicalBrotherName } from './serviceStats';
 
 function hashStr(str: string): number {
   let h = 2166136261;
@@ -29,6 +31,8 @@ function pairKey(a: string, b: string): string {
 
 interface RotationHistoryStats {
   usageScores: Map<string, number>;
+  allTimeUsageCounts: Map<string, number>;
+  allTimePriestCounts: Map<string, number>;
   lastWeekServed: Set<string>;
   lastWeekRead: Set<string>;
   lastSameTypeAltarOrGifts: Set<string>;
@@ -48,8 +52,11 @@ function analyzeRotationHistory(
   currentMonIso: string,
   targetWeekType: WeekType,
   brothersByName: Map<string, Brother>,
+  serviceAdjustments: ServiceAdjustment[] = [],
 ): RotationHistoryStats {
   const usageScores = new Map<string, number>();
+  const allTimeUsageCounts = new Map<string, number>();
+  const allTimePriestCounts = new Map<string, number>();
   const lastWeekServed = new Set<string>();
   const lastWeekRead = new Set<string>();
   const lastSameTypeAltarOrGifts = new Set<string>();
@@ -63,6 +70,13 @@ function analyzeRotationHistory(
   const readerDayHistory = new Map<string, number>();
   let lastHumanistAltarSize: number | null = null;
   let capturedSameTypeAltarOrGifts = false;
+
+  const brothersList = Array.from(brothersByName.values());
+  const resolveName = (raw: string): string => {
+    const clean = raw.trim();
+    if (!clean) return '';
+    return resolveCanonicalBrotherName(clean, brothersList) ?? clean;
+  };
 
   const sorted = [...history]
     .filter((s) => s.id !== currentMonIso)
@@ -87,41 +101,52 @@ function analyzeRotationHistory(
     }
   };
 
-  sorted.slice(0, 8).forEach((sched, idx) => {
-    const weight = Math.max(1, 7 - idx);
+  // Track ALL weeks for all-time usage & priest counts so nobody is ever forgotten or over-picked
+  sorted.forEach((sched, idx) => {
+    const isRecent = idx < 8;
+    const weight = isRecent ? Math.max(1, 7 - idx) : 0;
     const chapelAcolytes: string[] = [];
 
     for (const row of sched.massSchedule) {
-      const ac = row.acolyte?.trim();
+      const ac = resolveName(row.acolyte ?? '');
       if (!ac) continue;
       chapelAcolytes.push(ac);
-      addScore(usageScores, ac, weight * 1.15);
-      addScore(chapelHistory, `${ac}::${row.slotId}`, weight * 5.5);
+      addScore(allTimeUsageCounts, ac, 1);
       const normPriest = normalizeText(row.priest ?? '');
       if (normPriest && normPriest !== 'open') {
-        addScore(priestHistory, `${ac}::${normPriest}`, weight * 7);
+        addScore(allTimePriestCounts, `${ac}::${normPriest}`, 1);
         if (idx === 0) lastPriestByBrother.set(ac, normPriest);
       }
       if (idx === 0) {
         lastWeekServed.add(ac);
         lastChapelByBrother.set(ac, row.slotId);
       }
-      addScore(subRoleHistory, `${ac}::chapel`, weight * 2.5);
+      if (isRecent) {
+        addScore(usageScores, ac, weight * 1.15);
+        addScore(chapelHistory, `${ac}::${row.slotId}`, weight * 5.5);
+        if (normPriest && normPriest !== 'open') {
+          addScore(priestHistory, `${ac}::${normPriest}`, weight * 7);
+        }
+        addScore(subRoleHistory, `${ac}::chapel`, weight * 2.5);
+      }
     }
 
     const altarList = [
-      sched.altarServers.server1?.trim() ?? '',
-      sched.altarServers.server2?.trim() ?? '',
-      sched.altarServers.thurifer?.trim() ?? '',
+      resolveName(sched.altarServers.server1 ?? ''),
+      resolveName(sched.altarServers.server2 ?? ''),
+      resolveName(sched.altarServers.thurifer ?? ''),
     ].filter(Boolean);
 
     altarList.forEach((name, aIdx) => {
-      addScore(usageScores, name, weight * 1.15);
-      addScore(subRoleHistory, `${name}::altar`, weight * 2.5);
-      if (aIdx === 2) {
-        addScore(subRoleHistory, `${name}::thurifer`, weight * 3);
-      }
+      addScore(allTimeUsageCounts, name, 1);
       if (idx === 0) lastWeekServed.add(name);
+      if (isRecent) {
+        addScore(usageScores, name, weight * 1.15);
+        addScore(subRoleHistory, `${name}::altar`, weight * 2.5);
+        if (aIdx === 2) {
+          addScore(subRoleHistory, `${name}::thurifer`, weight * 3);
+        }
+      }
     });
 
     if (lastHumanistAltarSize === null && sched.weekType === 'humanists' && altarList.length > 0) {
@@ -131,14 +156,17 @@ function analyzeRotationHistory(
       }
     }
 
-    const giftsList = (sched.gifts ?? []).map((g) => g.trim()).filter(Boolean);
+    const giftsList = (sched.gifts ?? []).map((g) => resolveName(g)).filter(Boolean);
     for (const name of giftsList) {
-      addScore(usageScores, name, weight * 1.0);
-      addScore(subRoleHistory, `${name}::gifts`, weight * 2.5);
+      addScore(allTimeUsageCounts, name, 1);
       if (idx === 0) lastWeekServed.add(name);
+      if (isRecent) {
+        addScore(usageScores, name, weight * 1.0);
+        addScore(subRoleHistory, `${name}::gifts`, weight * 2.5);
+      }
     }
 
-    if (!capturedSameTypeAltarOrGifts && sched.weekType === targetWeekType) {
+    if (isRecent && !capturedSameTypeAltarOrGifts && sched.weekType === targetWeekType) {
       for (const name of [...altarList, ...giftsList]) {
         lastSameTypeAltarOrGifts.add(name);
       }
@@ -147,29 +175,59 @@ function analyzeRotationHistory(
 
     // Account for Readers, Prayers & Cross-Bearer in fairness + day rotation
     (sched.readers ?? []).forEach((rName, rIdx) => {
-      const clean = rName?.trim();
+      const clean = resolveName(rName ?? '');
       if (!clean) return;
-      addScore(usageScores, clean, weight * 0.75);
-      addScore(readerUsage, clean, weight * 1.4);
-      addScore(readerDayHistory, `${clean}::${rIdx}`, weight * 4.0);
+      addScore(allTimeUsageCounts, clean, 1);
       if (idx === 0) lastWeekRead.add(clean);
+      if (isRecent) {
+        addScore(usageScores, clean, weight * 0.75);
+        addScore(readerUsage, clean, weight * 1.4);
+        addScore(readerDayHistory, `${clean}::${rIdx}`, weight * 4.0);
+      }
     });
 
     for (const rName of [...(sched.prayersOfTheFaithful ?? []), ...(sched.crossBearer ?? [])]) {
-      const clean = rName?.trim();
-      if (clean) addScore(usageScores, clean, weight * 0.35);
+      const clean = resolveName(rName ?? '');
+      if (clean && isRecent) addScore(usageScores, clean, weight * 0.35);
     }
 
-    // Heavy pair co-occurrence penalties to prevent recurring cliques / "bloques de servicio"
-    addPairs(altarList, weight * 8);
-    addPairs(giftsList, weight * 8);
-    addPairs(chapelAcolytes, weight * 2.5);
-    addPairs([...chapelAcolytes, ...altarList, ...giftsList], weight * 1.2);
-    addPairs((sched.readers ?? []).filter(Boolean), weight * 3.5);
+    if (isRecent) {
+      // Heavy pair co-occurrence penalties to prevent recurring cliques / "bloques de servicio"
+      addPairs(altarList, weight * 8);
+      addPairs(giftsList, weight * 8);
+      addPairs(chapelAcolytes, weight * 2.5);
+      addPairs([...chapelAcolytes, ...altarList, ...giftsList], weight * 1.2);
+      addPairs((sched.readers ?? []).map((r) => resolveName(r)).filter(Boolean), weight * 3.5);
+    }
   });
+
+  // Apply manual swap/missed-service adjustments into all-time counts and priest counts
+  for (const adj of serviceAdjustments) {
+    if (adj.scheduleId && adj.scheduleId === currentMonIso) continue;
+    const resolved = resolveName(adj.brotherName);
+    if (!resolved) continue;
+    addScore(allTimeUsageCounts, resolved, adj.delta);
+    addScore(usageScores, resolved, adj.delta * 2);
+    if (adj.category === 'massAcolyte' && adj.priestName) {
+      const normPriest = normalizeText(adj.priestName);
+      if (normPriest && normPriest !== 'open') {
+        addScore(allTimePriestCounts, `${resolved}::${normPriest}`, adj.delta);
+        addScore(priestHistory, `${resolved}::${normPriest}`, adj.delta * 7);
+      }
+    }
+  }
+
+  for (const [k, v] of allTimeUsageCounts.entries()) {
+    if (v < 0) allTimeUsageCounts.set(k, 0);
+  }
+  for (const [k, v] of allTimePriestCounts.entries()) {
+    if (v < 0) allTimePriestCounts.set(k, 0);
+  }
 
   return {
     usageScores,
+    allTimeUsageCounts,
+    allTimePriestCounts,
     lastWeekServed,
     lastWeekRead,
     lastSameTypeAltarOrGifts,
@@ -550,6 +608,12 @@ export function sortHumanistsForEucharisticHour(brothers: Brother[]): Brother[] 
 const READER_DAY_LABELS_UNUSED_CHECK = READER_DAY_LABELS;
 void READER_DAY_LABELS_UNUSED_CHECK;
 
+export function isBrotherOrdinaryForPriest(brotherName: string, priest?: Priest): boolean {
+  if (!priest?.ordinaryAcolytes?.length) return false;
+  const normBro = normalizeText(brotherName);
+  return priest.ordinaryAcolytes.some((n) => normalizeText(n) === normBro);
+}
+
 export function findAssignmentConflict(
   schedule: WeeklySchedule,
   target: AssignmentTarget,
@@ -558,12 +622,25 @@ export function findAssignmentConflict(
   brothers: Brother[] = [],
   chapels: ChapelSlot[] = [],
   allowOverride = false,
+  priests: Priest[] = [],
 ): string | null {
   const clean = brotherName.trim();
   if (!clean) return null;
 
   const norm = normalizeText(clean);
   const selectedBrother = brothers.find((b) => normalizeText(b.name) === norm);
+
+  let targetPriestObj: Priest | undefined;
+  let isOrdinaryForTargetPriest = false;
+  if (target.section === 'acolyte') {
+    const slot = chapels.find((c) => c.id === target.slotId);
+    const row = schedule.massSchedule.find((m) => m.slotId === target.slotId);
+    const rowPriest = row?.priest ?? slot?.priest ?? '';
+    targetPriestObj = priests.find((p) => normalizeText(p.name) === normalizeText(rowPriest));
+    if (selectedBrother) {
+      isOrdinaryForTargetPriest = isBrotherOrdinaryForPriest(selectedBrother.name, targetPriestObj);
+    }
+  }
 
   if (selectedBrother) {
     const excludedNames = getExcludedNames(brothers, rules);
@@ -621,7 +698,7 @@ export function findAssignmentConflict(
       ) {
         return `No permitido: ${clean} ya es el segundo lector del domingo de la segunda semana.`;
       }
-    } else if (isExcluded) {
+    } else if (isExcluded && !isOrdinaryForTargetPriest) {
       return `No permitido: ${clean} está excluido y no puede hacer ningún acto litúrgico.`;
     }
 
@@ -652,7 +729,15 @@ export function findAssignmentConflict(
         if (policy.leaveBlank) {
           return `No permitido: ${slot.place.trim() || 'Oratory'} debe permanecer en blanco según las reglas activas.`;
         }
-        if (policy.requiredGroup && selectedBrother.group !== policy.requiredGroup) {
+        if (
+          targetPriestObj?.ordinaryAcolytes?.length &&
+          !targetPriestObj.allowOtherAcolytes &&
+          !allowOverride &&
+          !isOrdinaryForTargetPriest
+        ) {
+          return `No permitido: ${targetPriestObj.name} usa sus acólitos ordinarios (activa "Permitir otro hermano" en Priests → Acolyte o Override Rules).`;
+        }
+        if (!isOrdinaryForTargetPriest && policy.requiredGroup && selectedBrother.group !== policy.requiredGroup) {
           const expectedLabel = policy.requiredGroup === 'novice' ? 'novicios' : 'humanistas';
           const actualLabel = selectedBrother.group === 'novice' ? 'novicio' : 'humanista';
           return `No permitido: ${slot.place.trim() || 'Oratory'} requiere acólito de ${expectedLabel} (${clean} es ${actualLabel}).`;
@@ -1160,6 +1245,7 @@ export interface GenerateScheduleParams {
   rules: LiturgicalRule[];
   history: WeeklySchedule[];
   priests?: Priest[];
+  serviceAdjustments?: ServiceAdjustment[];
   seedOffset?: number;
   existingNotes?: string;
   existingReaders?: string[];
@@ -1178,6 +1264,7 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     rules,
     history,
     priests = [],
+    serviceAdjustments = [],
     seedOffset = 0,
     existingNotes,
     existingReaders,
@@ -1194,7 +1281,8 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
 
   const brothersByName = new Map(brothers.map((b) => [b.name, b]));
   const brothersByNorm = new Map(brothers.map((b) => [normalizeText(b.name), b]));
-  const stats = analyzeRotationHistory(history, monIso, weekType, brothersByName);
+  const priestsByNorm = new Map(priests.map((p) => [normalizeText(p.name), p]));
+  const stats = analyzeRotationHistory(history, monIso, weekType, brothersByName, serviceAdjustments);
   const excludedAcolytes = getExcludedNames(brothers, rules);
   const excludedNorm = new Set(Array.from(excludedAcolytes).map(normalizeText));
   const isExcludedName = (name: string) =>
@@ -1457,13 +1545,20 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     }
   }
 
-  // 1. Assign Mass Schedule Acolytes (in seeded shuffled slot order to avoid rigid top-down blocks)
+  // 1. Assign Mass Schedule Acolytes
+  // Prioritize priests with dedicated Ordinary Acolytes (e.g. Fr. Andreas Kramarz) before generic slots so their ordinary pool is intact
   const slotIndices = chapels.map((_, i) => i);
-  if (diverseEnabled) {
-    slotIndices.sort(
-      (i, j) => hashStr(`slot-${i}-${monIso}-${seedOffset}`) - hashStr(`slot-${j}-${monIso}-${seedOffset}`),
-    );
-  }
+  slotIndices.sort((i, j) => {
+    const pA = priestsByNorm.get(normalizeText(slotPolicies[i]?.effectivePriest ?? ''));
+    const pB = priestsByNorm.get(normalizeText(slotPolicies[j]?.effectivePriest ?? ''));
+    const hasOrdA = Boolean(pA?.ordinaryAcolytes?.length);
+    const hasOrdB = Boolean(pB?.ordinaryAcolytes?.length);
+    if (hasOrdA !== hasOrdB) return hasOrdA ? -1 : 1;
+    if (diverseEnabled) {
+      return hashStr(`slot-${i}-${monIso}-${seedOffset}`) - hashStr(`slot-${j}-${monIso}-${seedOffset}`);
+    }
+    return i - j;
+  });
 
   const massResults: (MassAssignmentRow | null)[] = Array(chapels.length).fill(null);
   const chosenMassByGroup: Record<BrotherGroup, Brother[]> = { novice: [], humanist: [] };
@@ -1508,17 +1603,43 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     }
 
     const policy = sp.policy;
-    let pool = activeBrothers.filter((b) => {
-      if (usedThisWeek.has(b.name)) return false;
-      if (isExcludedName(b.name)) return false;
-      if (policy.requiredGroup && b.group !== policy.requiredGroup) return false;
-      if (policy.requiredYear && b.year !== policy.requiredYear) return false;
-      if (policy.requiredSize !== undefined && b.size !== policy.requiredSize) return false;
-      return true;
-    });
+    const normSlotPriest = normalizeText(sp.effectivePriest);
+    const slotPriestObj = normSlotPriest ? priestsByNorm.get(normSlotPriest) : undefined;
+    const hasOrdinaryList = Boolean(slotPriestObj?.ordinaryAcolytes?.length);
+
+    let pool: Brother[];
+    if (hasOrdinaryList && slotPriestObj) {
+      const ordNormSet = new Set(slotPriestObj.ordinaryAcolytes!.map(normalizeText));
+      if (!slotPriestObj.allowOtherAcolytes) {
+        // Strict ordinary acolytes: allow listed active brothers even if globally excluded (e.g. Br. Marceli Cempla)
+        pool = activeBrothers.filter(
+          (b) => !usedThisWeek.has(b.name) && ordNormSet.has(normalizeText(b.name)),
+        );
+      } else {
+        // Expanded mode: both ordinary acolytes (bypassing sacristan exclusion) and other eligible brothers matching chapel rules
+        pool = activeBrothers.filter((b) => {
+          if (usedThisWeek.has(b.name)) return false;
+          if (ordNormSet.has(normalizeText(b.name))) return true;
+          if (isExcludedName(b.name)) return false;
+          if (policy.requiredGroup && b.group !== policy.requiredGroup) return false;
+          if (policy.requiredYear && b.year !== policy.requiredYear) return false;
+          if (policy.requiredSize !== undefined && b.size !== policy.requiredSize) return false;
+          return true;
+        });
+      }
+    } else {
+      pool = activeBrothers.filter((b) => {
+        if (usedThisWeek.has(b.name)) return false;
+        if (isExcludedName(b.name)) return false;
+        if (policy.requiredGroup && b.group !== policy.requiredGroup) return false;
+        if (policy.requiredYear && b.year !== policy.requiredYear) return false;
+        if (policy.requiredSize !== undefined && b.size !== policy.requiredSize) return false;
+        return true;
+      });
+    }
 
     // In novices week, guard H1/H2 availability so Altar Servers has H1+H2 mix AND Tuesday Reader keeps free H2 novices
-    if (weekType === 'novices' && policy.requiredGroup === 'novice') {
+    if (!hasOrdinaryList && weekType === 'novices' && policy.requiredGroup === 'novice') {
       const h1Unused = pool.filter((b) => b.year === 'H1').length;
       const h2Unused = pool.filter((b) => b.year === 'H2').length;
       const guarded = pool.filter((b) => {
@@ -1534,15 +1655,41 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
       Infinity,
     );
     const safeMinUsage = Number.isFinite(minPoolUsage) ? minPoolUsage : 0;
-    const normSlotPriest = normalizeText(sp.effectivePriest);
 
     const scored = [...pool].sort((a, b) => {
+      if (hasOrdinaryList && slotPriestObj) {
+        const ordNormSet = new Set(slotPriestObj.ordinaryAcolytes!.map(normalizeText));
+        const scoreOrdinarySlot = (br: Brother) => {
+          const allTimePriest = stats.allTimePriestCounts.get(`${br.name}::${normSlotPriest}`) ?? 0;
+          const isLastPriest = stats.lastPriestByBrother.get(br.name) === normSlotPriest ? 1000 : 0;
+          const isLastWeek = stats.lastWeekServed.has(br.name) ? 8 : 0;
+          const allTimeTotal = stats.allTimeUsageCounts.get(br.name) ?? 0;
+          const recent = (stats.usageScores.get(br.name) ?? 0) * 0.5;
+          const nonOrdOffset = ordNormSet.has(normalizeText(br.name)) ? 0 : 12;
+          const smallJitter = ((hashStr(`${br.id}-${monIso}-${seedOffset}-ord`) % 1000) / 1000) * (seedOffset > 0 ? 12 : 0.8);
+          return (
+            isLastPriest +
+            allTimePriest * 50 +
+            nonOrdOffset +
+            isLastWeek +
+            allTimeTotal * 1.5 +
+            recent +
+            smallJitter
+          );
+        };
+        return scoreOrdinarySlot(a) - scoreOrdinarySlot(b);
+      }
+
       const scoreBrother = (br: Brother) => {
         const repScale = seedOffset > 0 ? 0.75 : 1.0;
         const base = baseCost(br, 'chapel', `mass-${idx}`, safeMinUsage);
         const chapelRep = diverseEnabled ? (stats.chapelHistory.get(`${br.name}::${slot.id}`) ?? 0) * repScale : 0;
         const lastChapelPenalty =
           diverseEnabled && stats.lastChapelByBrother.get(br.name) === slot.id ? 12 : 0;
+        const allTimePriest =
+          normSlotPriest && normSlotPriest !== 'open'
+            ? (stats.allTimePriestCounts.get(`${br.name}::${normSlotPriest}`) ?? 0) * 4.5
+            : 0;
         const priestRep =
           diverseEnabled && normSlotPriest && normSlotPriest !== 'open'
             ? (stats.priestHistory.get(`${br.name}::${normSlotPriest}`) ?? 0) * repScale
@@ -1569,7 +1716,16 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
             mixBonus += sameSizePeers * 0.8;
           }
         }
-        return base + chapelRep + lastChapelPenalty + priestRep + lastPriestPenalty + cohortCo + mixBonus;
+        return (
+          base +
+          chapelRep +
+          lastChapelPenalty +
+          allTimePriest +
+          priestRep +
+          lastPriestPenalty +
+          cohortCo +
+          mixBonus
+        );
       };
       return scoreBrother(a) - scoreBrother(b);
     });
@@ -1823,16 +1979,24 @@ export function reconcileScheduleWithRoster(
   priests: Priest[] = [],
   history: WeeklySchedule[] = [],
   options: ReconcileOptions = { fillEmptyReaders: true, resolveContradictions: true },
+  serviceAdjustments: ServiceAdjustment[] = [],
 ): WeeklySchedule {
   const fillEmptyReaders = options.fillEmptyReaders ?? true;
   const resolveContradictions = options.resolveContradictions ?? true;
 
   const brothersByName = new Map(brothers.map((b) => [b.name, b]));
   const brothersByNorm = new Map(brothers.map((b) => [normalizeText(b.name), b]));
+  const priestsByNorm = new Map(priests.map((p) => [normalizeText(p.name), p]));
   const chapelById = new Map(chapels.map((c) => [c.id, c]));
   const excludedNames = getExcludedNames(brothers, rules);
   const excludedNorm = new Set(Array.from(excludedNames).map(normalizeText));
-  const stats = analyzeRotationHistory(history, schedule.startDate, schedule.weekType, brothersByName);
+  const stats = analyzeRotationHistory(
+    history,
+    schedule.startDate,
+    schedule.weekType,
+    brothersByName,
+    serviceAdjustments,
+  );
 
   const noAcolytePriests = new Set(
     priests.filter((p) => p.active && p.needsAcolyte === false).map((p) => normalizeText(p.name)),
@@ -1864,7 +2028,13 @@ export function reconcileScheduleWithRoster(
     if (!row.acolyte.trim()) return row;
     const br = brothersByNorm.get(normalizeText(row.acolyte));
     const slot = chapelById.get(row.slotId);
-    let invalid = isBlockedService(row.acolyte);
+    const priestObj = priestsByNorm.get(normalizeText(row.priest));
+    const isOrdinary = isBrotherOrdinaryForPriest(row.acolyte, priestObj);
+
+    let invalid = br ? !br.active : false;
+    if (!invalid && !isOrdinary && excludedNorm.has(normalizeText(row.acolyte))) {
+      invalid = true;
+    }
 
     if (!invalid && slot) {
       const rowPriestLower = row.priest.trim().toLowerCase();
@@ -1880,7 +2050,11 @@ export function reconcileScheduleWithRoster(
       if (
         policy.leaveBlank ||
         (!slot.isMainChapel && noAcolytePriests.has(normalizeText(row.priest))) ||
-        (policy.requiredGroup && br && br.group !== policy.requiredGroup)
+        (!isOrdinary && policy.requiredGroup && br && br.group !== policy.requiredGroup) ||
+        (resolveContradictions &&
+          priestObj?.ordinaryAcolytes?.length &&
+          !priestObj.allowOtherAcolytes &&
+          !isOrdinary)
       ) {
         invalid = true;
       }
@@ -2178,25 +2352,57 @@ export function reconcileScheduleWithRoster(
     if (policy.leaveBlank) continue;
 
     const normSlotPriest = normalizeText(row.priest);
-    const candidates = activeEligible
-      .filter((b) => {
-        if (usedNorm.has(normalizeText(b.name))) return false;
-        if (policy.requiredGroup && b.group !== policy.requiredGroup) return false;
-        if (policy.requiredYear && b.year !== policy.requiredYear) return false;
-        if (policy.requiredSize !== undefined && b.size !== policy.requiredSize) return false;
-        return true;
-      })
-      .sort((a, b) => {
+    const priestObj = priestsByNorm.get(normSlotPriest);
+    const hasOrdinaryList = Boolean(priestObj?.ordinaryAcolytes?.length);
+
+    let candidates: Brother[];
+    if (hasOrdinaryList && priestObj) {
+      const ordNormSet = new Set(priestObj.ordinaryAcolytes!.map(normalizeText));
+      const basePool = priestObj.allowOtherAcolytes
+        ? brothers.filter((b) => {
+            if (!b.active || usedNorm.has(normalizeText(b.name))) return false;
+            if (ordNormSet.has(normalizeText(b.name))) return true;
+            if (excludedNorm.has(normalizeText(b.name))) return false;
+            if (policy.requiredGroup && b.group !== policy.requiredGroup) return false;
+            return true;
+          })
+        : brothers.filter(
+            (b) => b.active && !usedNorm.has(normalizeText(b.name)) && ordNormSet.has(normalizeText(b.name)),
+          );
+      candidates = basePool.sort((a, b) => {
         const sA =
-          scoreCandidate(a, 'chapel') +
-          (stats.lastChapelByBrother.get(a.name) === slot.id ? 12 : 0) +
-          (stats.lastPriestByBrother.get(a.name) === normSlotPriest ? 16 : 0);
+          (stats.lastPriestByBrother.get(a.name) === normSlotPriest ? 1000 : 0) +
+          (stats.allTimePriestCounts.get(`${a.name}::${normSlotPriest}`) ?? 0) * 50 +
+          (ordNormSet.has(normalizeText(a.name)) ? 0 : 12) +
+          (stats.allTimeUsageCounts.get(a.name) ?? 0) * 1.5;
         const sB =
-          scoreCandidate(b, 'chapel') +
-          (stats.lastChapelByBrother.get(b.name) === slot.id ? 12 : 0) +
-          (stats.lastPriestByBrother.get(b.name) === normSlotPriest ? 16 : 0);
+          (stats.lastPriestByBrother.get(b.name) === normSlotPriest ? 1000 : 0) +
+          (stats.allTimePriestCounts.get(`${b.name}::${normSlotPriest}`) ?? 0) * 50 +
+          (ordNormSet.has(normalizeText(b.name)) ? 0 : 12) +
+          (stats.allTimeUsageCounts.get(b.name) ?? 0) * 1.5;
         return sA - sB;
       });
+    } else {
+      candidates = activeEligible
+        .filter((b) => {
+          if (usedNorm.has(normalizeText(b.name))) return false;
+          if (policy.requiredGroup && b.group !== policy.requiredGroup) return false;
+          if (policy.requiredYear && b.year !== policy.requiredYear) return false;
+          if (policy.requiredSize !== undefined && b.size !== policy.requiredSize) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          const sA =
+            scoreCandidate(a, 'chapel') +
+            (stats.lastChapelByBrother.get(a.name) === slot.id ? 12 : 0) +
+            (stats.lastPriestByBrother.get(a.name) === normSlotPriest ? 16 : 0);
+          const sB =
+            scoreCandidate(b, 'chapel') +
+            (stats.lastChapelByBrother.get(b.name) === slot.id ? 12 : 0) +
+            (stats.lastPriestByBrother.get(b.name) === normSlotPriest ? 16 : 0);
+          return sA - sB;
+        });
+    }
 
     if (candidates[0]) {
       nextMass[i] = { ...row, acolyte: candidates[0].name };
@@ -2455,6 +2661,7 @@ export function validateSchedule(
   };
 
   // Validate Mass Schedule
+  const priestMapByNorm = new Map(priests.map((p) => [normalizeText(p.name), p]));
   for (const row of schedule.massSchedule) {
     const slot = chapelById.get(row.slotId);
     const ac = row.acolyte.trim();
@@ -2528,7 +2735,9 @@ export function validateSchedule(
     if (ac) {
       track(ac, label);
       const br = byName.get(ac);
-      if (excludedAcolytes.has(ac)) {
+      const priestObj = priestMapByNorm.get(normalizeText(row.priest));
+      const isOrdinary = isBrotherOrdinaryForPriest(ac, priestObj);
+      if (excludedAcolytes.has(ac) && !isOrdinary) {
         violations.push({
           id: `v-excl-${row.slotId}`,
           severity: 'error',
@@ -2536,7 +2745,20 @@ export function validateSchedule(
           message: `${ac} está excluido de la columna Acolyte salvo petición expresa (${label}).`,
         });
       }
-      if (br && policy.requiredGroup && br.group !== policy.requiredGroup) {
+      if (
+        !schedule.isHistorical &&
+        priestObj?.ordinaryAcolytes?.length &&
+        !priestObj.allowOtherAcolytes &&
+        !isOrdinary
+      ) {
+        violations.push({
+          id: `v-ord-${row.slotId}`,
+          severity: 'warning',
+          section: 'Mass Schedule',
+          message: `${ac} no figura en los acólitos ordinarios de ${priestObj.name} (${label}).`,
+        });
+      }
+      if (!isOrdinary && br && policy.requiredGroup && br.group !== policy.requiredGroup) {
         const expectedLabel = policy.requiredGroup === 'novice' ? 'novicios' : 'humanistas';
         violations.push({
           id: `v-grp-${row.slotId}`,
