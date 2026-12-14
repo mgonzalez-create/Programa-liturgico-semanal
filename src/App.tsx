@@ -1,5 +1,5 @@
 import { User } from 'firebase/auth';
-import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, LogOut, RefreshCw, Save, Trash2, Upload, AlertTriangle } from 'lucide-react';
+import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Lock, LogOut, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
 import { CongregationCalendarView } from './components/CongregationCalendarView';
@@ -53,8 +53,36 @@ const LS_KEYS = {
   chapels: 'ordo_chapels_v1',
   priests: 'ordo_priests_v1',
   schedules: 'ordo_schedules_v1',
+  roleGroups: 'ordo_role_groups_v1',
   freeEntry: 'ordo_free_entry_v1',
   rememberedDevice: 'ordo_remembered_device_v1',
+};
+
+type RoleGroupKey = 'sacristans' | 'organists' | 'chantDirectors';
+
+type RoleGroupsState = Record<RoleGroupKey, string[]>;
+
+const DEFAULT_ROLE_GROUPS: RoleGroupsState = {
+  sacristans: [
+    'hum-s2-luca-giacometti',
+    'hum-s1-mateo-gonzalez',
+    'hum-s1-diego-arriaga',
+    'hum-s3-marceli-cempla',
+  ],
+  organists: [
+    'nov-h1-julian-coronado',
+    'hum-s2-julian-herrera',
+    'hum-s2-paul-seo',
+    'hum-s15-andre-martins',
+    'hum-s3-erick-meier',
+    'nov-h2-elijah-kehn',
+    'nov-h1-nicholas-reddy',
+  ],
+  chantDirectors: [
+    'hum-s2-zachary-le-leux',
+    'hum-s3-marceli-cempla',
+    'hum-s2-danann-obrien',
+  ],
 };
 
 const SESSION_AUTH_KEY = 'ordo_sacristy_session_v1';
@@ -670,6 +698,7 @@ export default function App() {
 
   const [seedOffset, setSeedOffset] = useState(0);
   const [allowManualOverride, setAllowManualOverride] = useState(false);
+  const [isEditUnlocked, setIsEditUnlocked] = useState(false);
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
   const [eucharisticBoxOpen, setEucharisticBoxOpen] = useState(false);
   const [eucharisticSlotIdx, setEucharisticSlotIdx] = useState<0 | 1>(0);
@@ -677,6 +706,44 @@ export default function App() {
   const [homilyDraftDate, setHomilyDraftDate] = useState('');
   const [lcDirectivesOpen, setLcDirectivesOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [roleGroups, setRoleGroups] = useState<RoleGroupsState>(() => {
+    const saved = loadLocal<Partial<RoleGroupsState>>(LS_KEYS.roleGroups, {});
+    return {
+      sacristans: Array.isArray(saved.sacristans) ? saved.sacristans : DEFAULT_ROLE_GROUPS.sacristans,
+      organists: Array.isArray(saved.organists) ? saved.organists : DEFAULT_ROLE_GROUPS.organists,
+      chantDirectors: Array.isArray(saved.chantDirectors)
+        ? saved.chantDirectors
+        : DEFAULT_ROLE_GROUPS.chantDirectors,
+    };
+  });
+  const [addingRoleGroupKey, setAddingRoleGroupKey] = useState<RoleGroupKey | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_KEYS.roleGroups, JSON.stringify(roleGroups));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [roleGroups]);
+
+  const handleAddRoleGroupMember = (groupKey: RoleGroupKey, brotherId: string) => {
+    if (!brotherId) return;
+    setRoleGroups((prev) => {
+      if (prev[groupKey].includes(brotherId)) return prev;
+      return {
+        ...prev,
+        [groupKey]: [...prev[groupKey], brotherId],
+      };
+    });
+    setAddingRoleGroupKey(null);
+  };
+
+  const handleRemoveRoleGroupMember = (groupKey: RoleGroupKey, brotherId: string) => {
+    setRoleGroups((prev) => ({
+      ...prev,
+      [groupKey]: prev[groupKey].filter((id) => id !== brotherId),
+    }));
+  };
 
   const savedScheduleIds = useMemo(
     () => new Set(savedSchedules.map((s) => s.id)),
@@ -687,6 +754,9 @@ export default function App() {
     () => savedSchedules.find((s) => s.id === activeSchedule.id),
     [savedSchedules, activeSchedule.id],
   );
+
+  const isSavedOrHistorical = Boolean(activeSchedule.isHistorical || savedCopyForActive);
+  const isReadOnlySchedule = isSavedOrHistorical && !isEditUnlocked;
 
   const hasUnsavedChanges = useMemo(() => {
     if (!savedCopyForActive) return true;
@@ -831,6 +901,10 @@ export default function App() {
   );
 
   const handleChangeEucharisticHour = (index: 0 | 1, brotherName: string) => {
+    if (isReadOnlySchedule) {
+      showToast('Documento en solo lectura. Pulsa "Editar" para modificar.');
+      return;
+    }
     const conflict = findAssignmentConflict(
       activeSchedule,
       { section: 'eucharisticHour', index },
@@ -856,6 +930,7 @@ export default function App() {
   };
 
   const handleChangeReader = (dayIndex: number, brotherName: string) => {
+    if (isReadOnlySchedule) return;
     const conflict = findAssignmentConflict(
       activeSchedule,
       { section: 'reader', dayIndex },
@@ -892,6 +967,7 @@ export default function App() {
   };
 
   const handleChangeCrossBearer = (index: 0 | 1, brotherName: string) => {
+    if (isReadOnlySchedule) return;
     const conflict = findAssignmentConflict(
       activeSchedule,
       { section: 'crossBearer', index },
@@ -916,6 +992,7 @@ export default function App() {
   };
 
   const handleAddExtraCrossBearer = (date: string, brotherName: string) => {
+    if (isReadOnlySchedule) return;
     const cleanDate = date.trim();
     if (!cleanDate) return;
     const entry: CrossBearerEntry = {
@@ -932,6 +1009,7 @@ export default function App() {
   };
 
   const handleChangeExtraCrossBearerDate = (entryId: string, date: string) => {
+    if (isReadOnlySchedule) return;
     setActiveSchedule((prev) => ({
       ...prev,
       extraCrossBearers: (prev.extraCrossBearers ?? [])
@@ -941,6 +1019,7 @@ export default function App() {
   };
 
   const handleChangeExtraCrossBearerBrother = (entryId: string, brotherName: string) => {
+    if (isReadOnlySchedule) return;
     setActiveSchedule((prev) => ({
       ...prev,
       extraCrossBearers: (prev.extraCrossBearers ?? []).map((c) =>
@@ -950,6 +1029,7 @@ export default function App() {
   };
 
   const handleRemoveExtraCrossBearer = (entryId: string) => {
+    if (isReadOnlySchedule) return;
     setActiveSchedule((prev) => ({
       ...prev,
       extraCrossBearers: (prev.extraCrossBearers ?? []).filter((c) => c.id !== entryId),
@@ -957,6 +1037,7 @@ export default function App() {
   };
 
   const handleChangePrayersOfTheFaithful = (dayIndex: number, brotherName: string) => {
+    if (isReadOnlySchedule) return;
     const conflict = findAssignmentConflict(
       activeSchedule,
       { section: 'prayersOfTheFaithful', dayIndex },
@@ -1004,6 +1085,7 @@ export default function App() {
   );
 
   const handleAddHomily = (date: string, priestName: string) => {
+    if (isReadOnlySchedule) return;
     const cleanDate = date.trim();
     const cleanPriest = priestName.trim();
     if (!cleanDate || !cleanPriest) return;
@@ -1020,6 +1102,7 @@ export default function App() {
   };
 
   const handleRemoveHomily = (homilyId: string) => {
+    if (isReadOnlySchedule) return;
     setActiveSchedule((prev) => ({
       ...prev,
       homilies: (prev.homilies ?? []).filter((h) => h.id !== homilyId),
@@ -1027,6 +1110,7 @@ export default function App() {
   };
 
   const handleChangeHomilyPriest = (homilyId: string, priestName: string) => {
+    if (isReadOnlySchedule) return;
     setActiveSchedule((prev) => ({
       ...prev,
       homilies: (prev.homilies ?? []).map((h) =>
@@ -1036,6 +1120,7 @@ export default function App() {
   };
 
   const handleChangeHomilyDate = (homilyId: string, date: string) => {
+    if (isReadOnlySchedule) return;
     setActiveSchedule((prev) => ({
       ...prev,
       homilies: (prev.homilies ?? [])
@@ -1055,19 +1140,9 @@ export default function App() {
     if (found && !overrideWeekType) {
       setSeedOffset(0);
       setSyncError(null);
-      setActiveSchedule(
-        found.isHistorical
-          ? migrateScheduleOrder(found, brothers)
-          : reconcileScheduleWithRoster(
-              found,
-              brothers,
-              chapels,
-              rules,
-              priests,
-              savedSchedules,
-              { fillEmptyReaders: true, resolveContradictions: !allowManualOverride },
-            ),
-      );
+      setIsEditUnlocked(false);
+      setAllowManualOverride(false);
+      setActiveSchedule(migrateScheduleOrder(found, brothers));
       return;
     }
     const effectiveHistory =
@@ -1087,6 +1162,8 @@ export default function App() {
     });
     setSeedOffset(0);
     setSyncError(null);
+    setIsEditUnlocked(false);
+    setAllowManualOverride(false);
     setActiveSchedule(generated);
   };
 
@@ -1097,6 +1174,7 @@ export default function App() {
   };
 
   const handleRegenerate = (nextType?: WeekType) => {
+    if (isReadOnlySchedule) return;
     const nextOffset = nextType ? seedOffset : seedOffset + 1;
     setSeedOffset(nextOffset);
     setSyncError(null);
@@ -1116,6 +1194,7 @@ export default function App() {
     });
     setActiveSchedule({
       ...regenerated,
+      ...(activeSchedule.isHistorical ? { isHistorical: true } : {}),
       ...(activeSchedule.extraCrossBearers?.length
         ? { extraCrossBearers: activeSchedule.extraCrossBearers }
         : {}),
@@ -1136,6 +1215,8 @@ export default function App() {
     setSavedSchedules(nextSaved);
     localStorage.setItem(LS_KEYS.schedules, JSON.stringify(nextSaved));
     setActiveSchedule(toSave);
+    setIsEditUnlocked(false);
+    setAllowManualOverride(false);
 
     try {
       if (user && hasFirestoreConfigured) {
@@ -1176,8 +1257,9 @@ export default function App() {
   const handleImportWeeks = async (incoming: WeeklySchedule[]) => {
     if (incoming.length === 0) return;
     setSyncError(null);
-    const cleanedIncoming = incoming.map((imp) => ({
+    const cleanedIncoming: WeeklySchedule[] = incoming.map((imp) => ({
       ...migrateScheduleOrder(imp, brothers),
+      isHistorical: true,
       updatedAtIso: new Date().toISOString(),
     }));
     const byId = new Map<string, WeeklySchedule>();
@@ -1191,10 +1273,12 @@ export default function App() {
     setSavedSchedules(nextSaved);
     localStorage.setItem(LS_KEYS.schedules, JSON.stringify(nextSaved));
 
-    // If active week was imported, update it on screen too
+    // If active week was imported, update it on screen too (locked in read-only mode)
     const updatedActive = cleanedIncoming.find((s) => s.id === activeSchedule.id);
     if (updatedActive) {
       setActiveSchedule(updatedActive);
+      setIsEditUnlocked(false);
+      setAllowManualOverride(false);
     }
 
     if (user && hasFirestoreConfigured) {
@@ -1208,8 +1292,22 @@ export default function App() {
     }
 
     showToast(
-      `Imported ${incoming.length} ${incoming.length === 1 ? 'week' : 'weeks'} into rotation history`,
+      `Imported ${incoming.length} ${incoming.length === 1 ? 'week' : 'weeks'} into rotation history (read-only)`,
     );
+  };
+
+  const handleUnlockEdit = () => {
+    setIsEditUnlocked(true);
+    setSyncError(null);
+  };
+
+  const handleCancelReadOnlyEdit = () => {
+    if (savedCopyForActive) {
+      setActiveSchedule(migrateScheduleOrder(savedCopyForActive, brothers));
+    }
+    setAllowManualOverride(false);
+    setSyncError(null);
+    setIsEditUnlocked(false);
   };
 
   // Config mutators with optional cloud persistence
@@ -1229,12 +1327,15 @@ export default function App() {
     setBrothers(next);
     void persistConfig('roster', next);
     const effectiveRules = nextRulesOverride ?? rules;
-    setActiveSchedule((prev) =>
-      reconcileScheduleWithRoster(prev, next, chapels, effectiveRules, priests, savedSchedules, {
+    setActiveSchedule((prev) => {
+      if (prev.isHistorical || (savedSchedules.some((s) => s.id === prev.id) && !isEditUnlocked)) {
+        return prev;
+      }
+      return reconcileScheduleWithRoster(prev, next, chapels, effectiveRules, priests, savedSchedules, {
         fillEmptyReaders: true,
         resolveContradictions: !allowManualOverride,
-      }),
-    );
+      });
+    });
   };
 
   const handleToggleExcludeBrother = (id: string) => {
@@ -1294,12 +1395,15 @@ export default function App() {
   const updateRules = (next: LiturgicalRule[]) => {
     setRules(next);
     void persistConfig('rules', next);
-    setActiveSchedule((prev) =>
-      reconcileScheduleWithRoster(prev, brothers, chapels, next, priests, savedSchedules, {
+    setActiveSchedule((prev) => {
+      if (prev.isHistorical || (savedSchedules.some((s) => s.id === prev.id) && !isEditUnlocked)) {
+        return prev;
+      }
+      return reconcileScheduleWithRoster(prev, brothers, chapels, next, priests, savedSchedules, {
         fillEmptyReaders: true,
         resolveContradictions: !allowManualOverride,
-      }),
-    );
+      });
+    });
   };
 
   const updateChapels = (next: ChapelSlot[]) => {
@@ -1497,6 +1601,23 @@ export default function App() {
                   </div>
                 </div>
 
+                {isReadOnlySchedule && (
+                  <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
+                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span className="font-medium truncate">Solo lectura (historial)</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleUnlockEdit}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors shrink-0"
+                    >
+                      <Pencil className="w-3 h-3" />
+                      Editar
+                    </button>
+                  </div>
+                )}
+
                 {/* Week Type Segmented Control */}
                 <div className="space-y-2">
                   <label className="block text-xs font-medium text-slate-700">
@@ -1505,8 +1626,9 @@ export default function App() {
                   <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
                     <button
                       type="button"
+                      disabled={isReadOnlySchedule}
                       onClick={() => handleRegenerate('novices')}
-                      className={`px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      className={`px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed ${
                         activeSchedule.weekType === 'novices'
                           ? 'bg-white text-slate-900 shadow-sm'
                           : 'text-slate-600 hover:text-slate-900'
@@ -1516,8 +1638,9 @@ export default function App() {
                     </button>
                     <button
                       type="button"
+                      disabled={isReadOnlySchedule}
                       onClick={() => handleRegenerate('humanists')}
-                      className={`px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                      className={`px-3 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed ${
                         activeSchedule.weekType === 'humanists'
                           ? 'bg-white text-slate-900 shadow-sm'
                           : 'text-slate-600 hover:text-slate-900'
@@ -1541,13 +1664,19 @@ export default function App() {
                     <input
                       type="text"
                       value={activeSchedule.liturgicalWeekEn}
-                      onChange={(e) =>
+                      readOnly={isReadOnlySchedule}
+                      onChange={(e) => {
+                        if (isReadOnlySchedule) return;
                         setActiveSchedule((prev) => ({
                           ...prev,
                           liturgicalWeekEn: e.target.value,
-                        }))
-                      }
-                      className="w-full px-3 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-md focus:outline-none focus:border-indigo-600 focus:bg-white"
+                        }));
+                      }}
+                      className={`w-full px-3 py-1.5 text-xs font-medium border border-slate-200 rounded-md focus:outline-none ${
+                        isReadOnlySchedule
+                          ? 'bg-slate-100/70 text-slate-700 cursor-default'
+                          : 'bg-slate-50 focus:border-indigo-600 focus:bg-white'
+                      }`}
                     />
                   </div>
                 </div>
@@ -1557,17 +1686,18 @@ export default function App() {
                   <div className="flex flex-col sm:flex-row gap-2">
                     <button
                       type="button"
+                      disabled={isReadOnlySchedule}
                       onClick={() => handleRegenerate()}
-                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors whitespace-nowrap"
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-indigo-700"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Generate New Rotation
                     </button>
                     <button
                       type="button"
-                      disabled={isSavingSchedule}
+                      disabled={isSavingSchedule || isReadOnlySchedule}
                       onClick={handleSaveSchedule}
-                      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap disabled:opacity-60 ${
+                      className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap disabled:opacity-60 disabled:cursor-not-allowed ${
                         hasUnsavedChanges
                           ? 'bg-emerald-700 text-white hover:bg-emerald-800'
                           : 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
@@ -1592,11 +1722,13 @@ export default function App() {
                     Import Past Weeks (Drive / Excel / Device)
                   </button>
                   <p className="text-[11px] text-slate-500">
-                    {!savedCopyForActive
-                      ? 'Save this week to include it in the varied rotation history.'
-                      : hasUnsavedChanges
-                        ? 'You have unsaved changes compared to the history copy.'
-                        : `In history (${savedSchedules.length} ${savedSchedules.length === 1 ? 'week' : 'weeks'}) · Rotation builds from these saved weeks.`}
+                    {isReadOnlySchedule
+                      ? 'Esta semana está protegida en solo lectura para que el analizador conserve los datos históricos. Pulsa "Editar" si necesitas cambiarla.'
+                      : !savedCopyForActive
+                        ? 'Save this week to include it in the varied rotation history.'
+                        : hasUnsavedChanges
+                          ? 'You have unsaved changes compared to the history copy.'
+                          : `In history (${savedSchedules.length} ${savedSchedules.length === 1 ? 'week' : 'weeks'}) · Rotation builds from these saved weeks.`}
                   </p>
                 </div>
               </div>
@@ -1760,7 +1892,9 @@ export default function App() {
                       {litInfo.lcWeek.suggestedSheetNotes.length > 0 && (
                         <button
                           type="button"
+                          disabled={isReadOnlySchedule}
                           onClick={() => {
+                            if (isReadOnlySchedule) return;
                             const summaryLine = `*LC Calendar: ${litInfo.lcWeek.suggestedSheetNotes.join(' ')}`;
                             setActiveSchedule((prev) => {
                               const current = prev.notes.trim();
@@ -1772,7 +1906,7 @@ export default function App() {
                             });
                             showToast('LC Calendar reminder added to Notes');
                           }}
-                          className="px-2.5 py-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded hover:bg-indigo-100 transition-colors"
+                          className="px-2.5 py-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded hover:bg-indigo-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           Add note to Notes
                         </button>
@@ -1849,6 +1983,18 @@ export default function App() {
 
                 {eucharisticBoxOpen && (
                   <div className="px-5 pb-4 pt-2 border-t border-slate-100 space-y-3">
+                    {isReadOnlySchedule && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <span>Solo lectura · Pulsa "Editar" para cambiar.</span>
+                        <button
+                          type="button"
+                          onClick={handleUnlockEdit}
+                          className="font-semibold underline shrink-0"
+                        >
+                          Editar
+                        </button>
+                      </div>
+                    )}
                     <div className="grid grid-cols-2 gap-1.5">
                       {litInfo.upcomingThursdays.map((thuLabel, idx) => {
                         const slotIdx = idx as 0 | 1;
@@ -1879,8 +2025,9 @@ export default function App() {
                     <div className="border border-slate-200 rounded-md max-h-60 overflow-y-auto divide-y divide-slate-100">
                       <button
                         type="button"
+                        disabled={isReadOnlySchedule}
                         onClick={() => handleChangeEucharisticHour(eucharisticSlotIdx, '')}
-                        className="w-full px-3 py-1.5 text-left text-xs text-slate-500 hover:bg-slate-50"
+                        className="w-full px-3 py-1.5 text-left text-xs text-slate-500 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
                         — Leave blank —
                       </button>
@@ -1899,10 +2046,11 @@ export default function App() {
                                 <button
                                   key={b.id}
                                   type="button"
+                                  disabled={isReadOnlySchedule}
                                   onClick={() =>
                                     handleChangeEucharisticHour(eucharisticSlotIdx, b.name)
                                   }
-                                  className={`w-full px-3 py-1.5 text-left text-xs transition-colors flex items-center justify-between ${
+                                  className={`w-full px-3 py-1.5 text-left text-xs transition-colors flex items-center justify-between disabled:opacity-60 disabled:cursor-not-allowed ${
                                     currentAssigned
                                       ? 'bg-indigo-700 text-white font-medium'
                                       : 'text-slate-800 hover:bg-slate-50'
@@ -1951,17 +2099,30 @@ export default function App() {
 
                 {homiliesBoxOpen && (
                   <div className="px-5 pb-4 pt-2 border-t border-slate-100 space-y-3">
+                    {isReadOnlySchedule && (
+                      <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 flex items-center justify-between gap-2">
+                        <span>Solo lectura · Pulsa "Editar" para cambiar.</span>
+                        <button
+                          type="button"
+                          onClick={handleUnlockEdit}
+                          className="font-semibold underline shrink-0"
+                        >
+                          Editar
+                        </button>
+                      </div>
+                    )}
                     <div className="space-y-1">
                       <label className="block text-[11px] font-semibold text-slate-600">
                         Homily Date
                       </label>
                       <input
                         type="date"
+                        disabled={isReadOnlySchedule}
                         value={homilyDraftDate || activeSchedule.startDate}
                         min={activeSchedule.startDate}
                         max={formatIsoDate(addDays(parseIsoDate(activeSchedule.startDate), 20))}
                         onChange={(e) => setHomilyDraftDate(e.target.value)}
-                        className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-indigo-600"
+                        className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-500"
                       />
                     </div>
 
@@ -1970,10 +2131,11 @@ export default function App() {
                         <button
                           key={p.id}
                           type="button"
+                          disabled={isReadOnlySchedule}
                           onClick={() =>
                             handleAddHomily(homilyDraftDate || activeSchedule.startDate, p.name)
                           }
-                          className="w-full px-3 py-1.5 text-left text-xs text-slate-800 hover:bg-indigo-50/70 transition-colors flex items-center justify-between gap-2"
+                          className="w-full px-3 py-1.5 text-left text-xs text-slate-800 hover:bg-indigo-50/70 transition-colors flex items-center justify-between gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <span className="font-medium truncate">{p.name}</span>
                           <span className="text-[11px] text-indigo-700 font-medium shrink-0">
@@ -2007,14 +2169,16 @@ export default function App() {
                                     · {formatHomilyDateLabel(h.date)}
                                   </span>
                                 </div>
-                                <button
-                                  type="button"
-                                  aria-label={`Remove homily for ${h.priest}`}
-                                  onClick={() => handleRemoveHomily(h.id)}
-                                  className="text-slate-400 hover:text-rose-600 p-0.5 shrink-0"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {!isReadOnlySchedule && (
+                                  <button
+                                    type="button"
+                                    aria-label={`Remove homily for ${h.priest}`}
+                                    onClick={() => handleRemoveHomily(h.id)}
+                                    className="text-slate-400 hover:text-rose-600 p-0.5 shrink-0"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             ))}
                         </div>
@@ -2024,119 +2188,132 @@ export default function App() {
                 )}
               </div>
 
-              {/* Sacristans Exclusions Quick Control */}
-              <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-                <div className="space-y-0.5">
-                  <h2 className="text-sm font-semibold text-slate-900">Sacristans</h2>
-                  <p className="text-xs text-slate-500">
-                    If excluded, they serve in no liturgical role unless "Read" is enabled.
-                  </p>
-                </div>
-                <div className="divide-y divide-slate-100">
-                  {brothers
-                    .filter((b) =>
-                      [
-                        'hum-s2-luca-giacometti',
-                        'hum-s1-mateo-gonzalez',
-                        'hum-s1-diego-arriaga',
-                        'hum-s3-marceli-cempla',
-                      ].includes(b.id),
-                    )
-                    .map((b) => {
-                      const readable = canBrotherRead(b);
-                      return (
-                        <div key={b.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                          <span className="font-medium text-slate-800 truncate">{b.name}</span>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleCanReadBrother(b.id)}
-                              className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                                readable
-                                  ? 'bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100'
-                                  : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-                              }`}
-                            >
-                              {readable ? 'Read' : 'No Read'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleExcludeBrother(b.id)}
-                              className={`px-2.5 py-1 rounded border text-xs font-medium transition-colors whitespace-nowrap ${
-                                b.excludeFromAcolyte
-                                  ? 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                                  : 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
-                              }`}
-                            >
-                              {b.excludeFromAcolyte ? 'Excluded' : 'Allowed'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
+              {/* Sacristans, Organists & Chant directors Quick Controls */}
+              {(
+                [
+                  { key: 'sacristans', title: 'Sacristans' },
+                  { key: 'organists', title: 'Organists' },
+                  { key: 'chantDirectors', title: 'Chant directors' },
+                ] as const
+              ).map((group) => {
+                const memberIds = roleGroups[group.key];
+                const members = brothers.filter((b) => memberIds.includes(b.id));
+                const availableToAdd = [...brothers]
+                  .filter((b) => b.active && !memberIds.includes(b.id))
+                  .sort((a, b) => a.name.localeCompare(b.name));
+                const isAdding = addingRoleGroupKey === group.key;
 
-              {/* Organists Exclusions Quick Control */}
-              <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-                <div className="space-y-0.5">
-                  <h2 className="text-sm font-semibold text-slate-900">Organists</h2>
-                  <p className="text-xs text-slate-500">
-                    If excluded, they serve in no liturgical role unless "Read" is enabled.
-                  </p>
-                </div>
-                <div className="divide-y divide-slate-100">
-                  {brothers
-                    .filter((b) =>
-                      [
-                        'nov-h1-julian-coronado',
-                        'hum-s2-julian-herrera',
-                        'hum-s2-paul-seo',
-                        'hum-s15-andre-martins',
-                        'hum-s3-erick-meier',
-                        'nov-h2-elijah-kehn',
-                        'nov-h1-nicholas-reddy',
-                      ].includes(b.id),
-                    )
-                    .map((b) => {
-                      const readable = canBrotherRead(b);
-                      return (
-                        <div key={b.id} className="py-2 flex items-center justify-between gap-2 text-xs">
-                          <div className="min-w-0">
-                            <div className="font-medium text-slate-800 truncate">{b.name}</div>
-                            <div className="text-[11px] text-slate-400">
-                              {b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year}
+                return (
+                  <div
+                    key={group.key}
+                    className="bg-white border border-slate-200 rounded-lg p-5 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="space-y-0.5 min-w-0">
+                        <h2 className="text-sm font-semibold text-slate-900">{group.title}</h2>
+                        <p className="text-xs text-slate-500">
+                          If excluded, they serve in no liturgical role unless "Read" is enabled.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Add member to ${group.title}`}
+                        onClick={() =>
+                          setAddingRoleGroupKey((cur) => (cur === group.key ? null : group.key))
+                        }
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 bg-white text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 hover:border-indigo-200 transition-colors shrink-0 whitespace-nowrap"
+                      >
+                        <Plus className="w-3 h-3" />
+                        Add
+                      </button>
+                    </div>
+
+                    {isAdding && (
+                      <div className="flex items-center gap-2 pt-0.5">
+                        <select
+                          aria-label={`Select brother to add to ${group.title}`}
+                          defaultValue=""
+                          onChange={(e) => handleAddRoleGroupMember(group.key, e.target.value)}
+                          className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-600"
+                        >
+                          <option value="">Select brother to add...</option>
+                          {availableToAdd.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              {b.name} ({b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year})
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          aria-label={`Cancel adding to ${group.title}`}
+                          onClick={() => setAddingRoleGroupKey(null)}
+                          className="p-1.5 text-slate-400 hover:text-slate-700 shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    {members.length === 0 ? (
+                      <div className="py-2 text-xs text-slate-400">
+                        No members in this list yet.
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-100">
+                        {members.map((b) => {
+                          const readable = canBrotherRead(b);
+                          return (
+                            <div
+                              key={b.id}
+                              className="py-2 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-800 truncate">{b.name}</div>
+                                <div className="text-[11px] text-slate-400">
+                                  {b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year}
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleCanReadBrother(b.id)}
+                                  className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                                    readable
+                                      ? 'bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100'
+                                      : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                                  }`}
+                                >
+                                  {readable ? 'Read' : 'No Read'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleExcludeBrother(b.id)}
+                                  className={`px-2.5 py-1 rounded border text-xs font-medium transition-colors whitespace-nowrap ${
+                                    b.excludeFromAcolyte
+                                      ? 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                                      : 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
+                                  }`}
+                                >
+                                  {b.excludeFromAcolyte ? 'Excluded' : 'Allowed'}
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`Remove ${b.name} from ${group.title}`}
+                                  title={`Remove ${b.name} from ${group.title}`}
+                                  onClick={() => handleRemoveRoleGroupMember(group.key, b.id)}
+                                  className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
                             </div>
-                          </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleToggleCanReadBrother(b.id)}
-                              className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                                readable
-                                  ? 'bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100'
-                                  : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-                              }`}
-                            >
-                              {readable ? 'Read' : 'No Read'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleExcludeBrother(b.id)}
-                              className={`px-2.5 py-1 rounded border text-xs font-medium transition-colors whitespace-nowrap ${
-                                b.excludeFromAcolyte
-                                  ? 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                                  : 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
-                              }`}
-                            >
-                              {b.excludeFromAcolyte ? 'Excluded' : 'Allowed'}
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                </div>
-              </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
 
               {/* Saved Weeks History */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -2185,20 +2362,9 @@ export default function App() {
                             onClick={() => {
                               setSeedOffset(0);
                               setSyncError(null);
-                              const migrated = migrateScheduleOrder(s, brothers);
-                              setActiveSchedule(
-                                s.isHistorical
-                                  ? migrated
-                                  : reconcileScheduleWithRoster(
-                                      migrated,
-                                      brothers,
-                                      chapels,
-                                      rules,
-                                      priests,
-                                      savedSchedules,
-                                      { fillEmptyReaders: true, resolveContradictions: !allowManualOverride },
-                                    ),
-                              );
+                              setIsEditUnlocked(false);
+                              setAllowManualOverride(false);
+                              setActiveSchedule(migrateScheduleOrder(s, brothers));
                             }}
                             className="text-left flex-1 min-w-0 space-y-0.5"
                           >
@@ -2269,8 +2435,17 @@ export default function App() {
                 priests={priests}
                 rules={rules}
                 allowManualOverride={allowManualOverride}
-                onToggleManualOverride={() => setAllowManualOverride((v) => !v)}
+                onToggleManualOverride={() => {
+                  if (isReadOnlySchedule) return;
+                  setAllowManualOverride((v) => !v);
+                }}
+                isSavedSchedule={isSavedOrHistorical}
+                readOnly={isReadOnlySchedule}
+                hasUnsavedChanges={hasUnsavedChanges}
+                onUnlockEdit={handleUnlockEdit}
+                onCancelEdit={handleCancelReadOnlyEdit}
                 onChangeAcolyte={(slotId, acolyteName) => {
+                  if (isReadOnlySchedule) return;
                   const conflict = findAssignmentConflict(
                     activeSchedule,
                     { section: 'acolyte', slotId },
@@ -2307,6 +2482,7 @@ export default function App() {
                   }));
                 }}
                 onChangeMassPriest={(slotId, priestName) => {
+                  if (isReadOnlySchedule) return;
                   const slot = chapels.find((c) => c.id === slotId);
                   const cleanPriest = priestName.trim();
                   const isOpen = !cleanPriest || cleanPriest.toLowerCase() === 'open';
@@ -2397,6 +2573,7 @@ export default function App() {
                   }));
                 }}
                 onChangeAltarServer={(field, brotherName) => {
+                  if (isReadOnlySchedule) return;
                   const conflict = findAssignmentConflict(
                     activeSchedule,
                     { section: 'altarServer', field },
@@ -2431,6 +2608,7 @@ export default function App() {
                   }));
                 }}
                 onChangeGift={(index, brotherName) => {
+                  if (isReadOnlySchedule) return;
                   const conflict = findAssignmentConflict(
                     activeSchedule,
                     { section: 'gifts', index },
@@ -2478,6 +2656,7 @@ export default function App() {
                 onChangePrayersOfTheFaithful={handleChangePrayersOfTheFaithful}
                 onChangeEucharisticHour={handleChangeEucharisticHour}
                 onChangeNotes={(notes) => {
+                  if (isReadOnlySchedule) return;
                   setActiveSchedule((prev) => ({ ...prev, notes }));
                 }}
               />

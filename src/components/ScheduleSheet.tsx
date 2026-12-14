@@ -1,4 +1,4 @@
-import { Check, Copy, Download, ExternalLink, FileSpreadsheet, Printer } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink, FileSpreadsheet, Lock, Pencil, Printer, Unlock } from 'lucide-react';
 import { useState } from 'react';
 import { Brother, ChapelSlot, LiturgicalRule, Priest, WeeklySchedule } from '../types/liturgy';
 import { formatHomilyDateLabel, getLiturgicalWeekInfo } from '../utils/liturgicalCalendar';
@@ -39,6 +39,11 @@ interface ScheduleSheetProps {
   onChangeNotes: (notes: string) => void;
   allowManualOverride: boolean;
   onToggleManualOverride: () => void;
+  isSavedSchedule?: boolean;
+  readOnly?: boolean;
+  hasUnsavedChanges?: boolean;
+  onUnlockEdit?: () => void;
+  onCancelEdit?: () => void;
 }
 
 const SHEET_URL =
@@ -107,8 +112,16 @@ export function ScheduleSheet({
   onChangeNotes,
   allowManualOverride,
   onToggleManualOverride,
+  isSavedSchedule = false,
+  readOnly = false,
+  hasUnsavedChanges = false,
+  onUnlockEdit,
+  onCancelEdit,
 }: ScheduleSheetProps) {
   const [copied, setCopied] = useState(false);
+  const selectInteractiveCls = readOnly
+    ? 'border-transparent cursor-default disabled:opacity-100'
+    : 'border-transparent hover:border-slate-300 focus:border-slate-500 cursor-pointer';
   const lit = getLiturgicalWeekInfo(schedule.startDate);
   const cleanMassSchedule = schedule.massSchedule.filter((row) => {
     if (isStrayNonMassPlace(row.place)) return false;
@@ -226,24 +239,60 @@ export function ScheduleSheet({
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-600">
           <span className="font-medium text-slate-900">Weekly Schedule</span>
-          <span aria-hidden="true">·</span>
-          <span>Original sheet format (Sorts Mill Goudy)</span>
+          {readOnly ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-slate-200 bg-slate-100 text-slate-700">
+              <Lock className="w-3 h-3" />
+              Solo lectura
+            </span>
+          ) : isSavedSchedule ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-amber-200 bg-amber-50 text-amber-800">
+              <Unlock className="w-3 h-3" />
+              Editando historial
+            </span>
+          ) : (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>Original sheet format (Sorts Mill Goudy)</span>
+            </>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            aria-pressed={allowManualOverride}
-            onClick={onToggleManualOverride}
-            title="By default hides brothers already serving in another role. Enable only if you wish to insist."
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-              allowManualOverride
-                ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
-                : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            {allowManualOverride ? 'Override Active' : 'Override Rules'}
-          </button>
+          {readOnly && onUnlockEdit && (
+            <button
+              type="button"
+              onClick={onUnlockEdit}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              Editar
+            </button>
+          )}
+          {!readOnly && isSavedSchedule && onCancelEdit && (
+            <button
+              type="button"
+              onClick={onCancelEdit}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Lock className="w-3.5 h-3.5" />
+              {hasUnsavedChanges ? 'Cancelar y bloquear' : 'Solo lectura'}
+            </button>
+          )}
+          {!readOnly && (
+            <button
+              type="button"
+              aria-pressed={allowManualOverride}
+              onClick={onToggleManualOverride}
+              title="By default hides brothers already serving in another role. Enable only if you wish to insist."
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                allowManualOverride
+                  ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {allowManualOverride ? 'Override Active' : 'Override Rules'}
+            </button>
+          )}
           <a
             href={SHEET_URL}
             target="_blank"
@@ -288,7 +337,23 @@ export function ScheduleSheet({
         </div>
       </div>
 
-      {allowManualOverride && (
+      {readOnly && onUnlockEdit && (
+        <div className="no-print px-3.5 py-2 rounded-md border border-slate-200 bg-slate-100/80 text-xs text-slate-700 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-2">
+            <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            Documento en modo solo lectura para mantener intacto el historial de análisis.
+          </span>
+          <button
+            type="button"
+            onClick={onUnlockEdit}
+            className="font-semibold text-indigo-700 hover:text-indigo-900 underline shrink-0"
+          >
+            Editar
+          </button>
+        </div>
+      )}
+
+      {!readOnly && allowManualOverride && (
         <div className="no-print px-3.5 py-2 rounded-md border border-amber-200 bg-amber-50 text-xs text-amber-900 flex items-center justify-between gap-2">
           <span>
             Override mode active: dropdowns now include brothers already assigned to another role or size if you wish to insist.
@@ -372,8 +437,9 @@ export function ScheduleSheet({
                         <select
                           aria-label={`Priest for ${row.place.trim() || 'Oratory'} ${row.time.trim()}`}
                           value={row.priest}
+                          disabled={readOnly}
                           onChange={(e) => onChangeMassPriest(row.slotId, e.target.value)}
-                          className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 rounded-none px-1 py-0.5 text-[16px] text-black text-center [text-align-last:center] focus:outline-none appearance-none cursor-pointer"
+                          className={`w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black text-center [text-align-last:center] focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           {!isMain && <option value="Open">Open</option>}
                           {priestOptions.map((pName) => (
@@ -397,8 +463,9 @@ export function ScheduleSheet({
                           <select
                             aria-label={`Acolyte for ${row.place.trim() || 'Oratory'} ${row.priest}`}
                             value={row.acolyte}
+                            disabled={readOnly}
                             onChange={(e) => onChangeAcolyte(row.slotId, e.target.value)}
-                            className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 rounded-none px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                            className={`w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                           >
                             <option value=""> </option>
                             {getDropdownOptions(activeBrothers, row.acolyte, {
@@ -429,7 +496,7 @@ export function ScheduleSheet({
                   <span className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]">
                     Homily
                   </span>
-                  {onAddHomily && eligibleHomilyPriests.length > 0 && (
+                  {!readOnly && onAddHomily && eligibleHomilyPriests.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
@@ -460,7 +527,7 @@ export function ScheduleSheet({
                     return (
                       <div key={h.id} className="group grid grid-cols-12 items-center py-[1px]">
                         <div className="col-span-5 font-bold text-left tabular-nums">
-                          {onChangeHomilyDate && isIsoDate ? (
+                          {!readOnly && onChangeHomilyDate && isIsoDate ? (
                             <label className="relative inline-flex items-center cursor-pointer">
                               <span className="hover:underline">
                                 {formatHomilyDateLabel(h.date)}
@@ -484,8 +551,9 @@ export function ScheduleSheet({
                           <select
                             aria-label={`Homily ${formatHomilyDateLabel(h.date)}`}
                             value={h.priest}
+                            disabled={readOnly}
                             onChange={(e) => onChangeHomilyPriest(h.id, e.target.value)}
-                            className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                            className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                           >
                             <option value=""> </option>
                             {opts.map((p) => (
@@ -495,7 +563,7 @@ export function ScheduleSheet({
                             ))}
                             <option value="T.B.D.">T.B.D.</option>
                           </select>
-                          {onRemoveHomily && (
+                          {!readOnly && onRemoveHomily && (
                             <button
                               type="button"
                               aria-label={`Remove homily ${formatHomilyDateLabel(h.date)}`}
@@ -535,8 +603,9 @@ export function ScheduleSheet({
                         <select
                           aria-label={item.label}
                           value={item.value}
+                          disabled={readOnly}
                           onChange={(e) => onChangeAltarServer(item.key, e.target.value)}
-                          className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                          className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {getDropdownOptions(activeBrothers, item.value, {
@@ -564,8 +633,9 @@ export function ScheduleSheet({
                     <select
                       aria-label="Gifts 1"
                       value={schedule.gifts[0]}
+                      disabled={readOnly}
                       onChange={(e) => onChangeGift(0, e.target.value)}
-                      className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                      className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                     >
                       <option value=""> </option>
                       {getDropdownOptions(activeBrothers, schedule.gifts[0], {
@@ -585,8 +655,9 @@ export function ScheduleSheet({
                     <select
                       aria-label="Gifts 2"
                       value={schedule.gifts[1]}
+                      disabled={readOnly}
                       onChange={(e) => onChangeGift(1, e.target.value)}
-                      className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                      className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                     >
                       <option value=""> </option>
                       {getDropdownOptions(activeBrothers, schedule.gifts[1], {
@@ -608,7 +679,7 @@ export function ScheduleSheet({
                   <span className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]">
                     Cross-Bearer
                   </span>
-                  {onAddExtraCrossBearer && (
+                  {!readOnly && onAddExtraCrossBearer && (
                     <button
                       type="button"
                       onClick={() => onAddExtraCrossBearer(schedule.startDate, '')}
@@ -640,8 +711,9 @@ export function ScheduleSheet({
                         <select
                           aria-label={`Cross-Bearer ${sunLabel}`}
                           value={val}
+                          disabled={readOnly}
                           onChange={(e) => onChangeCrossBearer(idx as 0 | 1, e.target.value)}
-                          className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                          className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {opts.map((b) => (
@@ -672,7 +744,7 @@ export function ScheduleSheet({
                   return (
                     <div key={entry.id} className="group grid grid-cols-12 items-center py-[1px]">
                       <div className="col-span-5 font-bold text-left tabular-nums">
-                        {onChangeExtraCrossBearerDate && isIsoDate ? (
+                        {!readOnly && onChangeExtraCrossBearerDate && isIsoDate ? (
                           <label className="relative inline-flex items-center cursor-pointer">
                             <span className="hover:underline">
                               {formatHomilyDateLabel(entry.date)}
@@ -695,10 +767,11 @@ export function ScheduleSheet({
                         <select
                           aria-label={`Cross-Bearer ${formatHomilyDateLabel(entry.date)}`}
                           value={entry.brother}
+                          disabled={readOnly}
                           onChange={(e) =>
                             onChangeExtraCrossBearerBrother?.(entry.id, e.target.value)
                           }
-                          className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                          className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {opts.map((b) => (
@@ -707,7 +780,7 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
-                        {onRemoveExtraCrossBearer && (
+                        {!readOnly && onRemoveExtraCrossBearer && (
                           <button
                             type="button"
                             aria-label={`Remove Cross-Bearer ${formatHomilyDateLabel(entry.date)}`}
@@ -756,10 +829,11 @@ export function ScheduleSheet({
                         <select
                           aria-label={`Eucharistic Hour ${thuLabel}`}
                           value={val}
+                          disabled={readOnly}
                           onChange={(e) =>
                             onChangeEucharisticHour(idx as 0 | 1, e.target.value)
                           }
-                          className={`w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer ${
+                          className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
                             isCustomLabel ? 'font-bold italic' : ''
                           }`}
                         >
@@ -817,8 +891,9 @@ export function ScheduleSheet({
                           <select
                             aria-label={`Reader ${customDayLabel || day.dayNameEn} ${day.dayNumber}`}
                             value={val}
+                            disabled={readOnly}
                             onChange={(e) => onChangeReader(idx, e.target.value)}
-                            className={`w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer ${
+                            className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
                               val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
                             }`}
                           >
@@ -843,8 +918,9 @@ export function ScheduleSheet({
                               aria-label="Reader Sunday 2nd"
                               title="Sunday 2nd reader — Reads Prayers of the Faithful"
                               value={val2}
+                              disabled={readOnly}
                               onChange={(e) => onChangeReader(7, e.target.value)}
-                              className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                              className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
                               {opts2.map((opt) => (
@@ -853,7 +929,7 @@ export function ScheduleSheet({
                                 </option>
                               ))}
                             </select>
-                            {!val2 && (
+                            {!readOnly && !val2 && (
                               <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
                                 Sunday 2nd
                               </span>
@@ -901,8 +977,9 @@ export function ScheduleSheet({
                           <select
                             aria-label={`Next week reader ${customDayLabel || day.dayNameEn} ${day.dayNumber}`}
                             value={val}
+                            disabled={readOnly}
                             onChange={(e) => onChangePrayersOfTheFaithful(idx, e.target.value)}
-                            className={`w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer ${
+                            className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
                               val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
                             }`}
                           >
@@ -927,8 +1004,9 @@ export function ScheduleSheet({
                               aria-label="Next week Sunday 2nd reader"
                               title="Next week Sunday 2nd reader — Prayers of the Faithful"
                               value={week2SundaySecondVal}
+                              disabled={readOnly}
                               onChange={(e) => onChangePrayersOfTheFaithful(7, e.target.value)}
-                              className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                              className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
                               {week2SundaySecondOpts.map((opt) => (
@@ -937,7 +1015,7 @@ export function ScheduleSheet({
                                 </option>
                               ))}
                             </select>
-                            {!week2SundaySecondVal && (
+                            {!readOnly && !week2SundaySecondVal && (
                               <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
                                 Sunday 2nd
                               </span>
@@ -970,8 +1048,11 @@ export function ScheduleSheet({
               aria-label="Notes"
               rows={Math.max(3, schedule.notes.split('\n').length + 1)}
               value={schedule.notes}
+              readOnly={readOnly}
               onChange={(e) => onChangeNotes(e.target.value)}
-              className="w-full text-center text-[17px] leading-relaxed text-black bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none resize-none"
+              className={`w-full text-center text-[17px] leading-relaxed text-black bg-transparent border border-transparent focus:outline-none resize-none ${
+                readOnly ? 'cursor-default' : 'hover:border-slate-200 focus:border-slate-400'
+              }`}
             />
             <p className="text-[14px] font-bold pt-2">
               Through the Kingdom of Christ to the Glory of God!
