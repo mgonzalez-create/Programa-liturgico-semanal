@@ -59,12 +59,16 @@ const LS_KEYS = {
 const SESSION_AUTH_KEY = 'ordo_sacristy_session_v1';
 const SACRISTY_PASSWORD = 'LCsacristy';
 
+function isWeekdayOnly(text: string): boolean {
+  return /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b/i.test(
+    text.trim(),
+  );
+}
+
 function isStrayDateOrWeekday(text: string): boolean {
   const n = text.trim().toLowerCase();
   if (!n) return false;
-  if (/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b/.test(n)) {
-    return true;
-  }
+  if (isWeekdayOnly(n)) return true;
   if (/^(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b.*\d/.test(n)) {
     return true;
   }
@@ -219,44 +223,102 @@ function migrateScheduleOrder(
     return clean;
   };
 
-  const rescuedHomilies: HomilyAssignment[] = [...(s.homilies ?? [])].filter((h) => {
-    const p = h.priest.trim();
-    return (
-      p &&
-      !isStrayDateOrWeekday(h.date) &&
-      !isStrayDateOrWeekday(p) &&
-      !/^(open|\d{1,2}:\d{2})$/i.test(p)
+  const isValidHomilyPriestVal = (val: string): boolean => {
+    const t = val.trim();
+    if (!t) return false;
+    if (isStrayDateOrWeekday(t)) return false;
+    if (/^(open|\d{1,2}:\d{2})$/i.test(t)) return false;
+    return true;
+  };
+
+  const rescuedHomilies: HomilyAssignment[] = [];
+  for (const h of s.homilies ?? []) {
+    const dRaw = h.date.trim();
+    const pRaw = h.priest.trim();
+    if (!dRaw || isWeekdayOnly(dRaw)) continue;
+    if (pRaw && !isValidHomilyPriestVal(pRaw)) continue;
+    const normalizedDate = resolveRescuedHomilyDate(dRaw);
+    const label = formatHomilyDateLabel(normalizedDate).toLowerCase();
+    const exists = rescuedHomilies.some(
+      (x) =>
+        formatHomilyDateLabel(x.date).toLowerCase() === label &&
+        x.priest.trim().toLowerCase() === pRaw.toLowerCase(),
     );
-  });
+    if (!exists) {
+      rescuedHomilies.push({ ...h, date: normalizedDate });
+    }
+  }
 
   for (const r of s.massSchedule) {
-    if (isStrayDateOrWeekday(r.place) && !/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.test(r.place.trim())) {
-      const pClean = r.priest.trim();
-      const tClean = r.time.trim();
-      const candPriest =
-        pClean && pClean.toLowerCase() !== 'open' && !/^\d{1,2}:\d{2}$/.test(pClean)
-          ? pClean
-          : tClean && !/^\d{1,2}:\d{2}$/.test(tClean) && tClean.toLowerCase() !== 'open'
-            ? tClean
-            : '';
-      if (candPriest && !isStrayDateOrWeekday(candPriest)) {
-        const normalizedDate = resolveRescuedHomilyDate(r.place);
-        const label = formatHomilyDateLabel(normalizedDate);
-        const alreadyExists = rescuedHomilies.some(
-          (h) =>
-            formatHomilyDateLabel(h.date).toLowerCase() === label.toLowerCase() &&
-            h.priest.trim().toLowerCase() === candPriest.toLowerCase(),
-        );
-        if (!alreadyExists) {
-          rescuedHomilies.push({
-            id: `rescued-${r.slotId}-${Math.random().toString(36).slice(2, 6)}`,
-            date: normalizedDate,
-            priest: candPriest,
-          });
-        }
+    const placeIsDate = isStrayDateOrWeekday(r.place) && !isWeekdayOnly(r.place);
+    const timeIsDate = isStrayDateOrWeekday(r.time) && !isWeekdayOnly(r.time);
+    if (!placeIsDate && !timeIsDate) continue;
+
+    const rawDateStr = placeIsDate ? r.place.trim() : r.time.trim();
+    const candidates = placeIsDate
+      ? [r.priest, r.time, r.acolyte]
+      : [r.priest, r.acolyte];
+    const candPriest = candidates.map((c) => c.trim()).find(isValidHomilyPriestVal) ?? '';
+
+    if (candPriest) {
+      const normalizedDate = resolveRescuedHomilyDate(rawDateStr);
+      const label = formatHomilyDateLabel(normalizedDate).toLowerCase();
+      const alreadyExists = rescuedHomilies.some(
+        (h) =>
+          formatHomilyDateLabel(h.date).toLowerCase() === label &&
+          h.priest.trim().toLowerCase() === candPriest.toLowerCase(),
+      );
+      if (!alreadyExists) {
+        rescuedHomilies.push({
+          id: `rescued-${r.slotId}-${Math.random().toString(36).slice(2, 6)}`,
+          date: normalizedDate,
+          priest: candPriest,
+        });
       }
     }
   }
+
+  if (s.id === DEFAULT_TARGET_WEEK) {
+    let restoreFlagSet = false;
+    try {
+      restoreFlagSet = localStorage.getItem('ordo_adv3_homilies_restored_v1') === 'true';
+    } catch {
+      restoreFlagSet = true;
+    }
+    const hasDec20Studer = rescuedHomilies.some(
+      (h) =>
+        (h.date === '2026-12-20' || /december\s+20/i.test(h.date)) &&
+        h.priest.toLowerCase().includes('studer'),
+    );
+    if (!restoreFlagSet && hasDec20Studer) {
+      const adv3Homilies: Array<{ date: string; priest: string }> = [
+        { date: '2026-12-20', priest: 'Fr. John Studer' },
+        { date: '2026-12-24', priest: 'Fr. John Bartunek' },
+        { date: '2026-12-25', priest: 'T.B.D.' },
+        { date: '2026-12-27', priest: 'T.B.D.' },
+      ];
+      for (const item of adv3Homilies) {
+        const exists = rescuedHomilies.some(
+          (h) =>
+            formatHomilyDateLabel(h.date).toLowerCase() ===
+            formatHomilyDateLabel(item.date).toLowerCase(),
+        );
+        if (!exists) {
+          rescuedHomilies.push({
+            id: `restored-adv3-${item.date}`,
+            date: item.date,
+            priest: item.priest,
+          });
+        }
+      }
+      try {
+        localStorage.setItem('ordo_adv3_homilies_restored_v1', 'true');
+      } catch {
+        // Ignore storage errors
+      }
+    }
+  }
+  rescuedHomilies.sort((a, b) => a.date.localeCompare(b.date));
 
   let rows = s.massSchedule.filter((r) => {
     if (isBogusMassPlace(r.place)) return false;
@@ -1845,7 +1907,7 @@ export default function App() {
                         type="date"
                         value={homilyDraftDate || activeSchedule.startDate}
                         min={activeSchedule.startDate}
-                        max={activeSchedule.endDate}
+                        max={formatIsoDate(addDays(parseIsoDate(activeSchedule.startDate), 20))}
                         onChange={(e) => setHomilyDraftDate(e.target.value)}
                         className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-1.5 text-xs font-mono tabular-nums text-slate-900 focus:outline-none focus:border-indigo-600"
                       />

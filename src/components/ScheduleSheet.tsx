@@ -465,7 +465,6 @@ export function ScheduleSheet({
                                 aria-label={`Homily date ${formatHomilyDateLabel(h.date)}`}
                                 value={h.date}
                                 min={schedule.startDate}
-                                max={schedule.endDate}
                                 onChange={(e) => {
                                   if (e.target.value) onChangeHomilyDate(h.id, e.target.value);
                                 }}

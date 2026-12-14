@@ -672,7 +672,8 @@ export function parseScheduleMatrix(
       });
     }
 
-    for (let r = homilyHeaderRow + 1; r < Math.min(matrix.length, homilyHeaderRow + 12); r++) {
+    let pendingMonthPrefix = '';
+    for (let r = homilyHeaderRow + 1; r < Math.min(matrix.length, homilyHeaderRow + 16); r++) {
       const row = matrix[r];
       const leftVal = cleanCell(row[colStart]);
       const leftNorm = normText(leftVal);
@@ -689,13 +690,33 @@ export function parseScheduleMatrix(
       ) {
         break;
       }
-      const rightVal = nextNonEmptyRight(row, colStart + 1, maxPriestCol);
+
+      let rightVal = '';
+      for (let c = colStart + 1; c <= Math.min(maxPriestCol, row.length - 1); c++) {
+        const cand = cleanCell(row[c]);
+        if (!cand) continue;
+        if (looksLikeDateOrWeekday(cand) || /^\d{1,2}$/.test(cand)) continue;
+        rightVal = cand;
+        break;
+      }
+
       if (!leftVal && !rightVal) continue;
-      if (!leftVal || looksLikeDateOrWeekday(rightVal) || /^\d{1,2}$/.test(rightVal.trim())) continue;
-      if (rightVal) {
+      if (leftVal && MONTH_LOOKUP[leftNorm] !== undefined && !rightVal) {
+        pendingMonthPrefix = leftVal;
+        continue;
+      }
+      if (!leftVal) continue;
+
+      const combinedLeft =
+        pendingMonthPrefix && /^\d{1,2}(?:st|nd|rd|th)?$/i.test(leftVal)
+          ? `${pendingMonthPrefix} ${leftVal}`
+          : leftVal;
+      pendingMonthPrefix = '';
+
+      if (rightVal && !/^open$/i.test(rightVal) && !/^\d{1,2}:\d{2}$/.test(rightVal)) {
         homilies.push({
           id: `imp-hom-${r}`,
-          date: parseHomilyDate(leftVal, startDate),
+          date: parseHomilyDate(combinedLeft, startDate),
           priest: matchPriest(rightVal, priests),
         });
       }
