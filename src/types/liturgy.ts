@@ -134,6 +134,7 @@ export interface WeeklySchedule {
   readerDayLabels?: Record<number, string>; // custom feastday display labels for week 1 (0..6)
   nextReaderDayLabels?: Record<number, string>; // custom feastday display labels for week 2 (0..6)
   notes: string;
+  isHistorical?: boolean;
   updatedAtIso: string;
 }
 

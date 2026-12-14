@@ -11,6 +11,7 @@ import { RosterView } from './components/RosterView';
 import { RulesView } from './components/RulesView';
 import { ScheduleSheet } from './components/ScheduleSheet';
 import { LC_CALENDAR_PDF_PATH } from './data/lcCalendar2027';
+import { OFFICIAL_HISTORICAL_SCHEDULES_2026 } from './data/historicalSchedules2026';
 import {
   OFFICIAL_BROTHERS,
   OFFICIAL_CHAPEL_SLOTS,
@@ -546,14 +547,64 @@ export default function App() {
     migratePriests(loadLocal(LS_KEYS.priests, OFFICIAL_PRIESTS)),
   );
 
+  const getSeededStoredSchedules = (): WeeklySchedule[] => {
+    const existing = loadLocal<WeeklySchedule[]>(LS_KEYS.schedules, []);
+    let alreadySeeded = false;
+    try {
+      alreadySeeded = localStorage.getItem('ordo_seeded_2026_history_v1') === 'true';
+    } catch {
+      alreadySeeded = false;
+    }
+    if (existing.length === 0) {
+      try {
+        localStorage.setItem(LS_KEYS.schedules, JSON.stringify(OFFICIAL_HISTORICAL_SCHEDULES_2026));
+        localStorage.setItem('ordo_seeded_2026_history_v1', 'true');
+      } catch {
+        // Ignore storage errors
+      }
+      return OFFICIAL_HISTORICAL_SCHEDULES_2026;
+    }
+    if (!alreadySeeded) {
+      const byId = new Map<string, WeeklySchedule>();
+      for (const s of existing) byId.set(s.id, s);
+      for (const hist of OFFICIAL_HISTORICAL_SCHEDULES_2026) {
+        const cur = byId.get(hist.id);
+        if (!cur) {
+          byId.set(hist.id, hist);
+        } else if (
+          hist.id === DEFAULT_TARGET_WEEK &&
+          existing.length === 1 &&
+          !cur.isHistorical &&
+          (cur.homilies ?? []).length === 0
+        ) {
+          byId.set(hist.id, hist);
+        }
+      }
+      const merged = Array.from(byId.values()).sort((a, b) =>
+        b.startDate.localeCompare(a.startDate),
+      );
+      try {
+        localStorage.setItem(LS_KEYS.schedules, JSON.stringify(merged));
+        localStorage.setItem('ordo_seeded_2026_history_v1', 'true');
+      } catch {
+        // Ignore storage errors
+      }
+      return merged;
+    }
+    return existing;
+  };
+
   const [savedSchedules, setSavedSchedules] = useState<WeeklySchedule[]>(() => {
     const initialChapels = migrateChapels(loadLocal(LS_KEYS.chapels, OFFICIAL_CHAPEL_SLOTS));
     const initialRules = migrateRules(loadLocal(LS_KEYS.rules, OFFICIAL_RULES));
     const initialBrothers = migrateBrothers(loadLocal(LS_KEYS.brothers, OFFICIAL_BROTHERS));
     const initialPriests = migratePriests(loadLocal(LS_KEYS.priests, OFFICIAL_PRIESTS));
-    const existing = loadLocal<WeeklySchedule[]>(LS_KEYS.schedules, []);
+    const existing = getSeededStoredSchedules();
     if (existing.length > 0) {
       return existing.map((s) => {
+        if (s.isHistorical) {
+          return migrateScheduleOrder(s, initialBrothers);
+        }
         const base = s.massSchedule.some((m) => m.slotId === 'novices-chapel-730')
           ? migrateScheduleOrder(s, initialBrothers)
           : generateWeeklySchedule({
@@ -578,17 +629,7 @@ export default function App() {
         );
       });
     }
-    const initial = generateWeeklySchedule({
-      startDate: DEFAULT_TARGET_WEEK,
-      weekType: 'novices',
-      brothers: initialBrothers,
-      chapels: initialChapels,
-      rules: initialRules,
-      priests: initialPriests,
-      history: [],
-      seedOffset: 0,
-    });
-    return [initial];
+    return OFFICIAL_HISTORICAL_SCHEDULES_2026;
   });
 
   const [activeSchedule, setActiveSchedule] = useState<WeeklySchedule>(() => {
@@ -596,19 +637,24 @@ export default function App() {
     const initialRules = migrateRules(loadLocal(LS_KEYS.rules, OFFICIAL_RULES));
     const initialBrothers = migrateBrothers(loadLocal(LS_KEYS.brothers, OFFICIAL_BROTHERS));
     const initialPriests = migratePriests(loadLocal(LS_KEYS.priests, OFFICIAL_PRIESTS));
-    const existing = loadLocal<WeeklySchedule[]>(LS_KEYS.schedules, []);
+    const existing = getSeededStoredSchedules();
     const decWeek = existing.find((s) => s.id === DEFAULT_TARGET_WEEK);
-    if (decWeek && decWeek.massSchedule.some((m) => m.slotId === 'novices-chapel-730')) {
-      const migrated = migrateScheduleOrder(decWeek, initialBrothers);
-      return reconcileScheduleWithRoster(
-        migrated,
-        initialBrothers,
-        initialChapels,
-        initialRules,
-        initialPriests,
-        existing,
-        { fillEmptyReaders: true, resolveContradictions: true },
-      );
+    if (decWeek) {
+      if (decWeek.isHistorical) {
+        return migrateScheduleOrder(decWeek, initialBrothers);
+      }
+      if (decWeek.massSchedule.some((m) => m.slotId === 'novices-chapel-730')) {
+        const migrated = migrateScheduleOrder(decWeek, initialBrothers);
+        return reconcileScheduleWithRoster(
+          migrated,
+          initialBrothers,
+          initialChapels,
+          initialRules,
+          initialPriests,
+          existing,
+          { fillEmptyReaders: true, resolveContradictions: true },
+        );
+      }
     }
     return generateWeeklySchedule({
       startDate: DEFAULT_TARGET_WEEK,
@@ -617,7 +663,7 @@ export default function App() {
       chapels: initialChapels,
       rules: initialRules,
       priests: initialPriests,
-      history: [],
+      history: existing,
       seedOffset: 0,
     });
   });
@@ -702,15 +748,17 @@ export default function App() {
               b.startDate.localeCompare(a.startDate),
             );
             const mergedList = rawMerged.map((s) =>
-              reconcileScheduleWithRoster(
-                s,
-                nextBrothers,
-                nextChapels,
-                nextRules,
-                nextPriests,
-                rawMerged,
-                { fillEmptyReaders: true, resolveContradictions: true },
-              ),
+              s.isHistorical
+                ? s
+                : reconcileScheduleWithRoster(
+                    s,
+                    nextBrothers,
+                    nextChapels,
+                    nextRules,
+                    nextPriests,
+                    rawMerged,
+                    { fillEmptyReaders: true, resolveContradictions: true },
+                  ),
             );
             setSavedSchedules(mergedList);
             const target =
@@ -722,15 +770,17 @@ export default function App() {
             }
           } else {
             setActiveSchedule((prev) =>
-              reconcileScheduleWithRoster(
-                prev,
-                nextBrothers,
-                nextChapels,
-                nextRules,
-                nextPriests,
-                savedSchedules,
-                { fillEmptyReaders: true, resolveContradictions: true },
-              ),
+              prev.isHistorical
+                ? prev
+                : reconcileScheduleWithRoster(
+                    prev,
+                    nextBrothers,
+                    nextChapels,
+                    nextRules,
+                    nextPriests,
+                    savedSchedules,
+                    { fillEmptyReaders: true, resolveContradictions: true },
+                  ),
             );
           }
         } catch (err) {
@@ -1006,15 +1056,17 @@ export default function App() {
       setSeedOffset(0);
       setSyncError(null);
       setActiveSchedule(
-        reconcileScheduleWithRoster(
-          found,
-          brothers,
-          chapels,
-          rules,
-          priests,
-          savedSchedules,
-          { fillEmptyReaders: true, resolveContradictions: !allowManualOverride },
-        ),
+        found.isHistorical
+          ? migrateScheduleOrder(found, brothers)
+          : reconcileScheduleWithRoster(
+              found,
+              brothers,
+              chapels,
+              rules,
+              priests,
+              savedSchedules,
+              { fillEmptyReaders: true, resolveContradictions: !allowManualOverride },
+            ),
       );
       return;
     }
@@ -2106,7 +2158,7 @@ export default function App() {
                     No saved weeks yet. Use "Save Week" to start the rotation history.
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                  <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
                     {savedSchedules.map((s) => {
                       const isCurrent = s.id === activeSchedule.id;
                       const altarSummary = [
@@ -2133,16 +2185,19 @@ export default function App() {
                             onClick={() => {
                               setSeedOffset(0);
                               setSyncError(null);
+                              const migrated = migrateScheduleOrder(s, brothers);
                               setActiveSchedule(
-                                reconcileScheduleWithRoster(
-                                  migrateScheduleOrder(s, brothers),
-                                  brothers,
-                                  chapels,
-                                  rules,
-                                  priests,
-                                  savedSchedules,
-                                  { fillEmptyReaders: true, resolveContradictions: !allowManualOverride },
-                                ),
+                                s.isHistorical
+                                  ? migrated
+                                  : reconcileScheduleWithRoster(
+                                      migrated,
+                                      brothers,
+                                      chapels,
+                                      rules,
+                                      priests,
+                                      savedSchedules,
+                                      { fillEmptyReaders: true, resolveContradictions: !allowManualOverride },
+                                    ),
                               );
                             }}
                             className="text-left flex-1 min-w-0 space-y-0.5"

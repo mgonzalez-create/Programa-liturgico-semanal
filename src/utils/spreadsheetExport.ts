@@ -54,9 +54,15 @@ function getNoteLines(notes: string): string[] {
   return notes.split('\n').filter((line) => line.trim().length > 0);
 }
 
+const CUSTOM_FEAST_LABEL_REGEX =
+  /^(christmas|thanksgiving|the immaculate conception|our lady of guadalupe|t\.?b\.?d\.?|adoration.*)$/i;
+
 function formatReaderExportName(rawName: string, dayIndex: number): string {
   const clean = formatSheetName(rawName).trim();
   if (!clean) return '';
+  if (CUSTOM_FEAST_LABEL_REGEX.test(clean) || clean.includes('*') || clean.includes('/')) {
+    return clean;
+  }
   if (dayIndex === 0 || dayIndex === 4) {
     return clean.endsWith('*') ? clean : `${clean}*`;
   }

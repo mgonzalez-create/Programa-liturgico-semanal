@@ -65,9 +65,14 @@ function isStrayNonMassPlace(place: string): boolean {
   return false;
 }
 
+const CUSTOM_READER_REGEX = /^(christmas|thanksgiving|the immaculate conception|our lady of guadalupe|t\.?b\.?d\.?|adoration.*)$/i;
+
 export function formatReaderDisplayLabel(sheetName: string, dayIndex: number): string {
   const clean = sheetName.trim();
   if (!clean) return '';
+  if (CUSTOM_READER_REGEX.test(clean) || clean.includes('*') || clean.includes('/')) {
+    return clean;
+  }
   if (dayIndex === 0 || dayIndex === 4) {
     return clean.endsWith('*') ? clean : `${clean}*`;
   }
@@ -813,9 +818,14 @@ export function ScheduleSheet({
                             aria-label={`Reader ${customDayLabel || day.dayNameEn} ${day.dayNumber}`}
                             value={val}
                             onChange={(e) => onChangeReader(idx, e.target.value)}
-                            className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                            className={`w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer ${
+                              val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
+                            }`}
                           >
                             <option value=""> </option>
+                            {val.trim() && !opts.some((opt) => opt.brother.name === val) && (
+                              <option value={val}>{formatReaderDisplayLabel(val, idx)}</option>
+                            )}
                             {opts.map((opt) => (
                               <option key={opt.brother.id} value={opt.brother.name}>
                                 {opt.label}
@@ -892,9 +902,14 @@ export function ScheduleSheet({
                             aria-label={`Next week reader ${customDayLabel || day.dayNameEn} ${day.dayNumber}`}
                             value={val}
                             onChange={(e) => onChangePrayersOfTheFaithful(idx, e.target.value)}
-                            className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer"
+                            className={`w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none cursor-pointer ${
+                              val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
+                            }`}
                           >
                             <option value=""> </option>
+                            {val.trim() && !opts.some((opt) => opt.brother.name === val) && (
+                              <option value={val}>{formatReaderDisplayLabel(val, idx)}</option>
+                            )}
                             {opts.map((opt) => (
                               <option key={opt.brother.id} value={opt.brother.name}>
                                 {opt.label}
