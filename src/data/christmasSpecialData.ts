@@ -199,6 +199,18 @@ export function createInitialChristmasSchedule(
   brothers: Brother[] = OFFICIAL_BROTHERS,
   rules: LiturgicalRule[] = OFFICIAL_RULES,
 ): SpecialMassSchedule {
+  const groups = createDefaultSpecialMassGroups().map((g) =>
+    g.id === 'g1-humanistas'
+      ? {
+          ...g,
+          acolytes: ['Br. Santiago Donaire', 'Br. Alfredo Arias González'] as [
+            string,
+            string,
+          ],
+        }
+      : g,
+  );
+
   const base: SpecialMassSchedule = {
     id: CHRISTMAS_SCHEDULE_ID,
     folderId: CHRISTMAS_FOLDER_ID,
@@ -208,7 +220,7 @@ export function createInitialChristmasSchedule(
     endDate: '2027-01-05',
     hideOratories: true,
     accentColor: 'crimson',
-    groups: createDefaultSpecialMassGroups(),
+    groups,
     days: CHRISTMAS_DAYS_TEMPLATE.map((d) => ({
       ...d,
       gifts: [...d.gifts] as [string, string],
@@ -226,5 +238,5 @@ export function createInitialChristmasSchedule(
     updatedAtIso: '2026-12-14T00:00:00.000Z',
   };
 
-  return generateSpecialMassSchedule(base, brothers, rules, 0, false);
+  return generateSpecialMassSchedule(base, brothers, rules, 0, true);
 }

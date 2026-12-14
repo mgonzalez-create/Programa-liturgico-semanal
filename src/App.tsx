@@ -95,6 +95,7 @@ const LS_KEYS = {
 
 const ANDREAS_ORDINARIES_MIGRATION_KEY = 'ordo_migrated_andreas_ordinaries_v1';
 const SPECIAL_XMAS_MIXED_MIGRATION_KEY = 'ordo_migrated_special_xmas_mixed_v1';
+const SPECIAL_XMAS_G1_SA_KEY = 'ordo_migrated_special_xmas_g1_sa_v1';
 
 type RoleGroupKey = 'sacristans' | 'organists' | 'chantDirectors';
 
@@ -671,22 +672,46 @@ export default function App() {
       return [createInitialChristmasSchedule(brothers, rules)];
     }
     let needsMixedMigration = false;
+    let needsG1SaMigration = false;
     try {
       needsMixedMigration = localStorage.getItem(SPECIAL_XMAS_MIXED_MIGRATION_KEY) !== 'true';
+      needsG1SaMigration = localStorage.getItem(SPECIAL_XMAS_G1_SA_KEY) !== 'true';
     } catch {
       needsMixedMigration = false;
+      needsG1SaMigration = false;
     }
-    if (!needsMixedMigration) return stored;
-    return stored.map((s) =>
-      s.id === CHRISTMAS_SCHEDULE_ID
-        ? generateSpecialMassSchedule(s, brothers, rules, 0, false)
-        : s,
-    );
+    if (!needsMixedMigration && !needsG1SaMigration) return stored;
+    return stored.map((s) => {
+      if (s.id !== CHRISTMAS_SCHEDULE_ID) return s;
+      const g1PinnedGroups = s.groups.map((g) => {
+        if (g.id === 'g1-humanistas') {
+          return {
+            ...g,
+            acolytes: ['Br. Santiago Donaire', 'Br. Alfredo Arias González'] as [
+              string,
+              string,
+            ],
+          };
+        }
+        const cleaned = g.acolytes.map((a) =>
+          /santiago\s+donaire|alfredo\s+arias/i.test(a) ? '' : a,
+        ) as [string, string];
+        return { ...g, acolytes: cleaned };
+      });
+      return generateSpecialMassSchedule(
+        { ...s, groups: g1PinnedGroups },
+        brothers,
+        rules,
+        0,
+        !needsMixedMigration,
+      );
+    });
   });
 
   useEffect(() => {
     try {
       localStorage.setItem(SPECIAL_XMAS_MIXED_MIGRATION_KEY, 'true');
+      localStorage.setItem(SPECIAL_XMAS_G1_SA_KEY, 'true');
     } catch {
       // Ignore storage errors
     }

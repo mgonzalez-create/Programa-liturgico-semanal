@@ -198,6 +198,13 @@ export interface SpecialMassDay {
   thurifer: string;
 }
 
+export interface SpecialMassSubTab {
+  id: string;
+  label: string;
+  subtitle?: string;
+  dayIsos: string[];
+}
+
 export interface SpecialMassSchedule {
   id: string;
   folderId: string;
@@ -211,6 +218,8 @@ export interface SpecialMassSchedule {
   days: SpecialMassDay[];
   homilies: HomilyAssignment[];
   notes: string;
+  hiddenDayTabIsos?: string[];
+  customTabs?: SpecialMassSubTab[];
   createdAtIso: string;
   updatedAtIso: string;
 }

@@ -540,17 +540,29 @@ function getSpecialDayIndex(weekdayLabel: string): number {
   return 6;
 }
 
+export interface SpecialMassExportOptions {
+  subtitleOverride?: string;
+  includeDailyMatrix?: boolean;
+  fileSuffix?: string;
+}
+
 function buildSpecialMassLayout(
   schedule: SpecialMassSchedule,
   brothers: Brother[],
   daysSubset?: SpecialMassDay[],
   focusedDay?: SpecialMassDay | null,
+  options?: SpecialMassExportOptions,
 ): SheetBuildResult {
   const days = daysSubset && daysSubset.length > 0 ? daysSubset : schedule.days;
+  const isSingleDay = days.length === 1;
   const activeDay = focusedDay ?? days[0] ?? null;
   const groupById = new Map(schedule.groups.map((g) => [g.id, g]));
   const activeGroup = activeDay ? groupById.get(activeDay.groupId) : undefined;
   const noteLines = getNoteLines(schedule.notes);
+  const subtitleText = options?.subtitleOverride ?? schedule.subtitle;
+  const relevantHomilies = isSingleDay
+    ? schedule.homilies.filter((h) => h.date === days[0].isoDate)
+    : schedule.homilies.filter((h) => days.some((d) => d.isoDate === h.date) || days.length === schedule.days.length);
 
   const fmtBro = (raw: string) => {
     if (!raw.trim()) return '';
@@ -577,56 +589,29 @@ function buildSpecialMassLayout(
   merges.push('B2:I2');
   setCell(3, 1, schedule.title, 2);
   merges.push('B3:I3');
-  setCell(4, 1, schedule.subtitle, 3);
+  setCell(4, 1, subtitleText, 3);
   merges.push('B4:I4');
 
-  // Mass Schedule -> Acolyte Groups (no Oratories)
-  setCell(6, 1, 'Mass Schedule', 10);
-  merges.push('B6:I6');
-
-  setCell(7, 1, 'Acolyte Groups · Humanistas', 8);
-  merges.push('B7:D7');
-  setCell(7, 4, 'Acolyte Groups · Novicios', 8);
-  merges.push('E7:H7');
-
-  const humGroups = schedule.groups.filter((g) => g.cohort === 'humanist');
-  const novGroups = schedule.groups.filter((g) => g.cohort === 'novice');
-  const grpRows = Math.max(humGroups.length, novGroups.length);
-
-  for (let i = 0; i < grpRows; i++) {
-    const r = 8 + i;
-    const hg = humGroups[i];
-    if (hg) {
-      setCell(r, 1, hg.code, 5);
-      setCell(r, 2, hg.acolytes.map(fmtBro).filter(Boolean).join(' · '), 0);
-      merges.push(`C${r}:D${r}`);
-    }
-    const ng = novGroups[i];
-    if (ng) {
-      setCell(r, 4, ng.code, 5);
-      setCell(r, 5, ng.acolytes.map(fmtBro).filter(Boolean).join(' · '), 0);
-      merges.push(`F${r}:H${r}`);
-    }
-  }
-
-  const bodyStartRow = 8 + grpRows + 2;
+  const bodyStartRow = 6;
 
   // Left Column: Homily, Altar Servers (Community), Gifts
   let rLeft = bodyStartRow;
-  setCell(rLeft, 1, 'Homily', 8);
-  merges.push(`B${rLeft}:C${rLeft}`);
-  rLeft += 1;
-  if (schedule.homilies.length === 0) {
+  if (!isSingleDay || relevantHomilies.length > 0) {
+    setCell(rLeft, 1, 'Homily', 8);
+    merges.push(`B${rLeft}:C${rLeft}`);
     rLeft += 1;
-  } else {
-    for (const h of schedule.homilies) {
-      setCell(rLeft, 1, formatHomilyDateLabel(h.date), 5);
-      setCell(rLeft, 2, h.priest, 0);
-      merges.push(`C${rLeft}:D${rLeft}`);
+    if (relevantHomilies.length === 0) {
       rLeft += 1;
+    } else {
+      for (const h of relevantHomilies) {
+        setCell(rLeft, 1, formatHomilyDateLabel(h.date), 5);
+        setCell(rLeft, 2, h.priest, 0);
+        merges.push(`C${rLeft}:D${rLeft}`);
+        rLeft += 1;
+      }
     }
+    rLeft += 1;
   }
-  rLeft += 1;
 
   setCell(rLeft, 1, 'Altar Servers', 8);
   merges.push(`B${rLeft}:C${rLeft}`);
@@ -691,38 +676,47 @@ function buildSpecialMassLayout(
     }
   }
 
-  // Daily Assignments by Group (clean table — no UI labels or controls)
-  let rTable = Math.max(rLeft, rRight) + 2;
-  setCell(rTable, 1, 'Daily Assignments by Group', 10);
-  merges.push(`B${rTable}:I${rTable}`);
-  rTable += 1;
+  // Daily Assignments by Group (included for multi-day views unless explicitly disabled)
+  const includeMatrix =
+    options?.includeDailyMatrix !== undefined ? options.includeDailyMatrix : !isSingleDay;
 
-  const matrixHeaderRow = rTable;
-  setCell(rTable, 1, 'Day', 4);
-  setCell(rTable, 2, 'Group', 4);
-  setCell(rTable, 3, 'Acolyte 1', 4);
-  setCell(rTable, 4, 'Acolyte 2', 4);
-  setCell(rTable, 5, 'Gifts 1', 4);
-  setCell(rTable, 6, 'Gifts 2', 4);
-  setCell(rTable, 7, 'Cross-Bearer', 4);
-  setCell(rTable, 8, 'Thurifer', 4);
-  rTable += 1;
+  let rCursor = Math.max(rLeft, rRight) + 1;
+  let headerRowIdx = 6;
 
-  for (const d of days) {
-    const g = groupById.get(d.groupId);
-    setCell(rTable, 1, `${d.weekdayLabel.slice(0, 3)} ${d.dayNumber}`, 5);
-    setCell(rTable, 2, g?.label ?? '', 0);
-    setCell(rTable, 3, fmtBro(g?.acolytes[0] ?? ''), 0);
-    setCell(rTable, 4, fmtBro(g?.acolytes[1] ?? ''), 0);
-    setCell(rTable, 5, fmtBro(d.gifts[0]), 0);
-    setCell(rTable, 6, fmtBro(d.gifts[1]), 0);
-    setCell(rTable, 7, fmtBro(d.crossBearer), 0);
-    setCell(rTable, 8, fmtBro(d.thurifer), 0);
+  if (includeMatrix && days.length > 1) {
+    let rTable = rCursor + 1;
+    setCell(rTable, 1, 'Daily Assignments by Group', 10);
+    merges.push(`B${rTable}:I${rTable}`);
     rTable += 1;
+
+    headerRowIdx = rTable;
+    setCell(rTable, 1, 'Day', 4);
+    setCell(rTable, 2, 'Group', 4);
+    setCell(rTable, 3, 'Acolyte 1', 4);
+    setCell(rTable, 4, 'Acolyte 2', 4);
+    setCell(rTable, 5, 'Gifts 1', 4);
+    setCell(rTable, 6, 'Gifts 2', 4);
+    setCell(rTable, 7, 'Cross-Bearer', 4);
+    setCell(rTable, 8, 'Thurifer', 4);
+    rTable += 1;
+
+    for (const d of days) {
+      const g = groupById.get(d.groupId);
+      setCell(rTable, 1, `${d.weekdayLabel.slice(0, 3)} ${d.dayNumber}`, 5);
+      setCell(rTable, 2, g?.label ?? '', 0);
+      setCell(rTable, 3, fmtBro(g?.acolytes[0] ?? ''), 0);
+      setCell(rTable, 4, fmtBro(g?.acolytes[1] ?? ''), 0);
+      setCell(rTable, 5, fmtBro(d.gifts[0]), 0);
+      setCell(rTable, 6, fmtBro(d.gifts[1]), 0);
+      setCell(rTable, 7, fmtBro(d.crossBearer), 0);
+      setCell(rTable, 8, fmtBro(d.thurifer), 0);
+      rTable += 1;
+    }
+    rCursor = rTable;
   }
 
   // Footer: Notes + Closing
-  let rFooter = rTable + 1;
+  let rFooter = rCursor + 1;
   setCell(rFooter, 1, 'Notes', 7);
   merges.push(`B${rFooter}:I${rFooter}`);
   rFooter += 1;
@@ -749,7 +743,7 @@ function buildSpecialMassLayout(
     styles,
     intCells,
     merges,
-    headerRowIdx: matrixHeaderRow,
+    headerRowIdx,
     notesBodyRows,
   };
 }
@@ -759,8 +753,9 @@ export function buildSpecialMassMatrix(
   brothers: Brother[],
   daysSubset?: SpecialMassDay[],
   focusedDay?: SpecialMassDay | null,
+  options?: SpecialMassExportOptions,
 ): string[][] {
-  return buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay).matrix;
+  return buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay, options).matrix;
 }
 
 export function downloadSpecialMassCsv(
@@ -768,11 +763,15 @@ export function downloadSpecialMassCsv(
   brothers: Brother[],
   daysSubset?: SpecialMassDay[],
   focusedDay?: SpecialMassDay | null,
+  options?: SpecialMassExportOptions,
 ): void {
-  const matrix = buildSpecialMassMatrix(schedule, brothers, daysSubset, focusedDay);
+  const matrix = buildSpecialMassMatrix(schedule, brothers, daysSubset, focusedDay, options);
   const csv = matrixToCsv(matrix);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-  triggerDownload(blob, `misas-especiales-${schedule.startDate}.csv`);
+  const suffix =
+    options?.fileSuffix ||
+    (daysSubset?.length === 1 ? daysSubset[0].isoDate : schedule.startDate);
+  triggerDownload(blob, `misas-especiales-${suffix}.csv`);
 }
 
 export function downloadSpecialMassXlsx(
@@ -780,10 +779,18 @@ export function downloadSpecialMassXlsx(
   brothers: Brother[],
   daysSubset?: SpecialMassDay[],
   focusedDay?: SpecialMassDay | null,
+  options?: SpecialMassExportOptions,
 ): void {
-  const layout = buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay);
-  const blob = buildXlsxBlobFromLayout(layout, schedule.title || 'Misas especiales');
-  triggerDownload(blob, `misas-especiales-${schedule.startDate}.xlsx`);
+  const layout = buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay, options);
+  const sheetTabName =
+    daysSubset?.length === 1
+      ? `${daysSubset[0].weekdayLabel.slice(0, 3)} ${daysSubset[0].dayNumber}`
+      : schedule.title || 'Misas especiales';
+  const blob = buildXlsxBlobFromLayout(layout, sheetTabName);
+  const suffix =
+    options?.fileSuffix ||
+    (daysSubset?.length === 1 ? daysSubset[0].isoDate : schedule.startDate);
+  triggerDownload(blob, `misas-especiales-${suffix}.xlsx`);
 }
 
 function triggerDownload(blob: Blob, filename: string): void {

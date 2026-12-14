@@ -10,9 +10,11 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
@@ -22,8 +24,9 @@ import {
   SpecialMassDay,
   SpecialMassFolder,
   SpecialMassSchedule,
+  SpecialMassSubTab,
 } from '../types/liturgy';
-import { formatHomilyDateLabel } from '../utils/liturgicalCalendar';
+import { formatHomilyDateLabel, parseIsoDate } from '../utils/liturgicalCalendar';
 import { formatSheetName } from '../utils/schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from '../utils/serviceStats';
 import {
@@ -43,6 +46,7 @@ import {
   downloadSpecialMassCsv,
   downloadSpecialMassXlsx,
   matrixToTsv,
+  SpecialMassExportOptions,
 } from '../utils/spreadsheetExport';
 import { formatReaderDisplayLabel } from './ScheduleSheet';
 
@@ -82,6 +86,39 @@ function getDayIndexForMarker(weekdayLabel: string): number {
   if (lower.startsWith('fri')) return 4;
   if (lower.startsWith('sat')) return 5;
   return 6;
+}
+
+const WEEKDAY_SHORT_ES: Record<string, string> = {
+  Monday: 'Lun',
+  Tuesday: 'Mar',
+  Wednesday: 'Mié',
+  Thursday: 'Jue',
+  Friday: 'Vie',
+  Saturday: 'Sáb',
+  Sunday: 'Dom',
+};
+
+const WEEKDAYS_EN_BY_UTC = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+function formatDayTabShortLabel(day: SpecialMassDay): string {
+  const short = WEEKDAY_SHORT_ES[day.weekdayLabel] ?? day.weekdayLabel.slice(0, 3);
+  return `${short} ${day.dayNumber}`;
+}
+
+function formatSingleDaySubtitle(day: SpecialMassDay): string {
+  const dateLabel = formatHomilyDateLabel(day.isoDate);
+  const year = day.isoDate.slice(0, 4);
+  const feast = [day.feastLabel, day.feastSubLabel].filter(Boolean).join(' · ');
+  const base = `${day.weekdayLabel}, ${dateLabel}, ${year}`;
+  return feast ? `${base} — ${feast}` : base;
 }
 
 export function SpecialMassesView({
@@ -136,6 +173,7 @@ export function SpecialMassesView({
     useState<SpecialMassSchedule['accentColor']>('crimson');
 
   // Document view states
+  const [activeDocTabId, setActiveDocTabId] = useState<string>('general');
   const [focusedDayIso, setFocusedDayIso] = useState<string>(
     activeSchedule?.days[0]?.isoDate ?? '',
   );
@@ -143,6 +181,16 @@ export function SpecialMassesView({
   const [showDailyMatrix, setShowDailyMatrix] = useState(true);
   const [copiedTsv, setCopiedTsv] = useState(false);
   const [seedOffset, setSeedOffset] = useState(0);
+
+  // Sub-tab builder UI states
+  const [creatingDocTab, setCreatingDocTab] = useState(false);
+  const [newTabMode, setNewTabMode] = useState<'existing' | 'new_day'>('existing');
+  const [newTabLabel, setNewTabLabel] = useState('');
+  const [newTabSubtitle, setNewTabSubtitle] = useState('');
+  const [newTabDayIsos, setNewTabDayIsos] = useState<string[]>([]);
+  const [newDayIso, setNewDayIso] = useState('2026-12-20');
+  const [newDayFeast, setNewDayFeast] = useState('');
+  const [newDayGroupId, setNewDayGroupId] = useState('');
 
   const activeFolder = folders.find((f) => f.id === effectiveFolderId) ?? null;
 
@@ -176,16 +224,62 @@ export function SpecialMassesView({
       activeSchedule.days.some((d) => d.isoDate >= '2026-12-26'),
   );
 
+  const hiddenDaySet = useMemo(
+    () => new Set(activeSchedule?.hiddenDayTabIsos ?? []),
+    [activeSchedule],
+  );
+
+  const dayTabs = useMemo(
+    () =>
+      (activeSchedule?.days ?? []).filter((d) => !hiddenDaySet.has(d.isoDate)),
+    [activeSchedule, hiddenDaySet],
+  );
+
+  const customTabs: SpecialMassSubTab[] = useMemo(
+    () => activeSchedule?.customTabs ?? [],
+    [activeSchedule],
+  );
+
+  const activeSingleDay = useMemo(() => {
+    if (!activeSchedule || !activeDocTabId.startsWith('day:')) return null;
+    const iso = activeDocTabId.slice(4);
+    return dayTabs.find((d) => d.isoDate === iso) ?? null;
+  }, [activeSchedule, activeDocTabId, dayTabs]);
+
+  const activeCustomTab = useMemo(() => {
+    if (!activeSchedule || !activeDocTabId.startsWith('custom:')) return null;
+    const tabId = activeDocTabId.slice(7);
+    return customTabs.find((t) => t.id === tabId) ?? null;
+  }, [activeSchedule, activeDocTabId, customTabs]);
+
+  const effectiveDocTabId =
+    activeSingleDay || activeCustomTab ? activeDocTabId : 'general';
+
   const visibleDays = useMemo(() => {
     if (!activeSchedule) return [];
+    if (activeSingleDay) return [activeSingleDay];
+    if (activeCustomTab) {
+      const set = new Set(activeCustomTab.dayIsos);
+      const subset = activeSchedule.days.filter((d) => set.has(d.isoDate));
+      return subset.length > 0 ? subset : activeSchedule.days;
+    }
     if (rangeFilter === 'octave' && hasChristmasOctaveWindow) {
       return activeSchedule.days.filter((d) => d.isoDate >= '2026-12-26');
     }
     return activeSchedule.days;
-  }, [activeSchedule, rangeFilter, hasChristmasOctaveWindow]);
+  }, [
+    activeSchedule,
+    activeSingleDay,
+    activeCustomTab,
+    rangeFilter,
+    hasChristmasOctaveWindow,
+  ]);
+
+  const isSingleDayView = visibleDays.length === 1;
 
   const focusedDay: SpecialMassDay | null = useMemo(() => {
     if (!activeSchedule) return null;
+    if (visibleDays.length === 1) return visibleDays[0];
     return (
       visibleDays.find((d) => d.isoDate === focusedDayIso) ??
       visibleDays[0] ??
@@ -198,6 +292,42 @@ export function SpecialMassesView({
     if (!activeSchedule || !focusedDay) return null;
     return activeSchedule.groups.find((g) => g.id === focusedDay.groupId) ?? null;
   }, [activeSchedule, focusedDay]);
+
+  const displayedSubtitle = useMemo(() => {
+    if (!activeSchedule) return '';
+    if (activeCustomTab) {
+      if (activeCustomTab.subtitle?.trim()) return activeCustomTab.subtitle.trim();
+      if (visibleDays.length === 1) return formatSingleDaySubtitle(visibleDays[0]);
+      return `${activeCustomTab.label} · ${activeSchedule.subtitle}`;
+    }
+    if (activeSingleDay) return formatSingleDaySubtitle(activeSingleDay);
+    return activeSchedule.subtitle;
+  }, [activeSchedule, activeCustomTab, activeSingleDay, visibleDays]);
+
+  const displayedHomilies = useMemo(() => {
+    if (!activeSchedule) return [];
+    if (isSingleDayView && visibleDays[0]) {
+      return activeSchedule.homilies.filter((h) => h.date === visibleDays[0].isoDate);
+    }
+    if (activeCustomTab) {
+      const isoSet = new Set(visibleDays.map((d) => d.isoDate));
+      return activeSchedule.homilies.filter((h) => isoSet.has(h.date));
+    }
+    return activeSchedule.homilies;
+  }, [activeSchedule, isSingleDayView, visibleDays, activeCustomTab]);
+
+  const currentExportOptions: SpecialMassExportOptions = useMemo(
+    () => ({
+      subtitleOverride: displayedSubtitle,
+      includeDailyMatrix: !isSingleDayView && showDailyMatrix,
+      fileSuffix: isSingleDayView && visibleDays[0]
+        ? visibleDays[0].isoDate
+        : activeCustomTab
+          ? activeCustomTab.label.toLowerCase().replace(/[^a-z0-9]+/gi, '-')
+          : undefined,
+    }),
+    [displayedSubtitle, isSingleDayView, showDailyMatrix, visibleDays, activeCustomTab],
+  );
 
   const handleCreateFolderSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -240,10 +370,156 @@ export function SpecialMassesView({
     const generated = generateSpecialMassSchedule(createdRaw, brothers, rules, 0, false);
     onCreateSchedule(generated);
     setSelectedScheduleId(generated.id);
+    setActiveDocTabId('general');
     setFocusedDayIso(generated.days[0]?.isoDate ?? '');
     setCreatingSchedule(false);
     setNewSchedTitle('');
     setNewSchedSubtitle('');
+  };
+
+  const handleHideDayTab = (isoDate: string) => {
+    if (!activeSchedule) return;
+    const prev = activeSchedule.hiddenDayTabIsos ?? [];
+    if (prev.includes(isoDate)) return;
+    onSaveSchedule({
+      ...activeSchedule,
+      hiddenDayTabIsos: [...prev, isoDate],
+      updatedAtIso: new Date().toISOString(),
+    });
+    if (effectiveDocTabId === `day:${isoDate}`) {
+      setActiveDocTabId('general');
+    }
+  };
+
+  const handleRestoreAllDayTabs = () => {
+    if (!activeSchedule) return;
+    onSaveSchedule({
+      ...activeSchedule,
+      hiddenDayTabIsos: [],
+      updatedAtIso: new Date().toISOString(),
+    });
+    onNotify?.('Pestañas diarias restauradas.');
+  };
+
+  const handleDeleteCustomTab = (tabId: string) => {
+    if (!activeSchedule) return;
+    onSaveSchedule({
+      ...activeSchedule,
+      customTabs: (activeSchedule.customTabs ?? []).filter((t) => t.id !== tabId),
+      updatedAtIso: new Date().toISOString(),
+    });
+    if (effectiveDocTabId === `custom:${tabId}`) {
+      setActiveDocTabId('general');
+    }
+  };
+
+  const handleCreateDocTabSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSchedule) return;
+
+    if (newTabMode === 'new_day') {
+      const iso = newDayIso.trim();
+      if (!iso) return;
+      const existingDay = activeSchedule.days.find((d) => d.isoDate === iso);
+      const parsed = parseIsoDate(iso);
+      const weekdayLabel = WEEKDAYS_EN_BY_UTC[parsed.getUTCDay()] ?? 'Day';
+      const dayNumber = parsed.getUTCDate();
+      const chosenGroupId = newDayGroupId || activeSchedule.groups[0]?.id || 'g1-humanistas';
+
+      let nextDays: SpecialMassDay[];
+      if (existingDay) {
+        nextDays = activeSchedule.days.map((d) =>
+          d.isoDate === iso
+            ? {
+                ...d,
+                feastLabel: newDayFeast.trim() || d.feastLabel,
+                groupId: chosenGroupId,
+              }
+            : d,
+        );
+      } else {
+        const isSunday = parsed.getUTCDay() === 0;
+        const freshDay: SpecialMassDay = {
+          isoDate: iso,
+          dayNumber,
+          weekdayLabel,
+          ...(newDayFeast.trim() ? { feastLabel: newDayFeast.trim() } : {}),
+          groupId: chosenGroupId,
+          reader1: '',
+          ...(isSunday ? { reader2: '' } : {}),
+          gifts: ['', ''],
+          crossBearer: '',
+          thurifer: '',
+        };
+        nextDays = [...activeSchedule.days, freshDay].sort((a, b) =>
+          a.isoDate.localeCompare(b.isoDate),
+        );
+      }
+
+      const nextHidden = (activeSchedule.hiddenDayTabIsos ?? []).filter((x) => x !== iso);
+      const regenerated = generateSpecialMassSchedule(
+        {
+          ...activeSchedule,
+          days: nextDays,
+          hiddenDayTabIsos: nextHidden,
+        },
+        brothers,
+        rules,
+        seedOffset,
+        true,
+      );
+
+      if (newTabLabel.trim()) {
+        const customId = `tab-${Date.now()}`;
+        const customTab: SpecialMassSubTab = {
+          id: customId,
+          label: newTabLabel.trim(),
+          subtitle: newTabSubtitle.trim() || undefined,
+          dayIsos: [iso],
+        };
+        onSaveSchedule({
+          ...regenerated,
+          customTabs: [...(regenerated.customTabs ?? []), customTab],
+          updatedAtIso: new Date().toISOString(),
+        });
+        setActiveDocTabId(`custom:${customId}`);
+      } else {
+        onSaveSchedule(regenerated);
+        setActiveDocTabId(`day:${iso}`);
+      }
+      setFocusedDayIso(iso);
+      setCreatingDocTab(false);
+      setNewTabLabel('');
+      setNewTabSubtitle('');
+      setNewDayFeast('');
+      onNotify?.(`Pestaña generada para ${formatDayTabShortLabel({ isoDate: iso, dayNumber, weekdayLabel, groupId: chosenGroupId, reader1: '', gifts: ['', ''], crossBearer: '', thurifer: '' })}.`);
+      return;
+    }
+
+    const label = newTabLabel.trim();
+    if (!label) return;
+    const chosenIsos =
+      newTabDayIsos.length > 0
+        ? newTabDayIsos
+        : [focusedDay?.isoDate ?? activeSchedule.days[0]?.isoDate].filter(Boolean);
+    const customId = `tab-${Date.now()}`;
+    const nextTab: SpecialMassSubTab = {
+      id: customId,
+      label,
+      subtitle: newTabSubtitle.trim() || undefined,
+      dayIsos: chosenIsos,
+    };
+    onSaveSchedule({
+      ...activeSchedule,
+      customTabs: [...(activeSchedule.customTabs ?? []), nextTab],
+      updatedAtIso: new Date().toISOString(),
+    });
+    setActiveDocTabId(`custom:${customId}`);
+    if (chosenIsos[0]) setFocusedDayIso(chosenIsos[0]);
+    setCreatingDocTab(false);
+    setNewTabLabel('');
+    setNewTabSubtitle('');
+    setNewTabDayIsos([]);
   };
 
   const getEligibleOptionsForDay = (
@@ -370,7 +646,13 @@ export function SpecialMassesView({
   const handleCopyTsv = async () => {
     if (!activeSchedule) return;
     const tsv = matrixToTsv(
-      buildSpecialMassMatrix(activeSchedule, brothers, visibleDays, focusedDay),
+      buildSpecialMassMatrix(
+        activeSchedule,
+        brothers,
+        visibleDays,
+        focusedDay,
+        currentExportOptions,
+      ),
     );
     try {
       await navigator.clipboard.writeText(tsv);
@@ -501,6 +783,7 @@ export function SpecialMassesView({
                         );
                         if (firstInFolder) {
                           setSelectedScheduleId(firstInFolder.id);
+                          setActiveDocTabId('general');
                           setFocusedDayIso(firstInFolder.days[0]?.isoDate ?? '');
                         }
                       }}
@@ -668,6 +951,7 @@ export function SpecialMassesView({
                       type="button"
                       onClick={() => {
                         setSelectedScheduleId(sched.id);
+                        setActiveDocTabId('general');
                         setFocusedDayIso(sched.days[0]?.isoDate ?? '');
                       }}
                       className="flex-1 min-w-0 text-left"
@@ -866,10 +1150,283 @@ export function SpecialMassesView({
           </div>
         ) : (
           <>
+            {/* Sub-tabs inside this document (General + 1 tab per day + custom tabs) */}
+            <div className="no-print bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800">
+                  Pestañas de publicación dentro de este documento
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  {hiddenDaySet.size > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreAllDayTabs}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Restaurar días ({hiddenDaySet.size})
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatingDocTab((v) => !v);
+                      if (!newDayGroupId && activeSchedule.groups[0]) {
+                        setNewDayGroupId(activeSchedule.groups[0].id);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Generar pestaña
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveDocTabId('general')}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                    effectiveDocTabId === 'general'
+                      ? 'bg-indigo-700 text-white border-indigo-700'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  General ({activeSchedule.days.length} días)
+                </button>
+
+                {dayTabs.map((day) => {
+                  const tabId = `day:${day.isoDate}`;
+                  const isActive = effectiveDocTabId === tabId;
+                  return (
+                    <div
+                      key={tabId}
+                      className={`group inline-flex items-center rounded-md border transition-colors shrink-0 ${
+                        isActive
+                          ? 'bg-indigo-700 text-white border-indigo-700'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveDocTabId(tabId);
+                          setFocusedDayIso(day.isoDate);
+                        }}
+                        className="pl-2.5 pr-1.5 py-1.5 text-xs font-medium whitespace-nowrap tabular-nums"
+                        title={formatSingleDaySubtitle(day)}
+                      >
+                        {formatDayTabShortLabel(day)}
+                        {day.feastLabel ? ' ★' : ''}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Eliminar pestaña ${formatDayTabShortLabel(day)}`}
+                        onClick={() => handleHideDayTab(day.isoDate)}
+                        className={`pr-1.5 pl-0.5 py-1.5 text-xs transition-opacity ${
+                          isActive
+                            ? 'text-indigo-200 hover:text-white'
+                            : 'text-slate-400 hover:text-rose-600'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+
+                {customTabs.map((ct) => {
+                  const tabId = `custom:${ct.id}`;
+                  const isActive = effectiveDocTabId === tabId;
+                  return (
+                    <div
+                      key={tabId}
+                      className={`inline-flex items-center rounded-md border transition-colors shrink-0 ${
+                        isActive
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-amber-50/70 text-slate-800 border-amber-200 hover:bg-amber-100/70'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveDocTabId(tabId);
+                          if (ct.dayIsos[0]) setFocusedDayIso(ct.dayIsos[0]);
+                        }}
+                        className="pl-2.5 pr-1.5 py-1.5 text-xs font-medium whitespace-nowrap"
+                      >
+                        {ct.label}
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Eliminar pestaña ${ct.label}`}
+                        onClick={() => handleDeleteCustomTab(ct.id)}
+                        className={`pr-1.5 pl-0.5 py-1.5 text-xs ${
+                          isActive
+                            ? 'text-slate-300 hover:text-white'
+                            : 'text-slate-400 hover:text-rose-600'
+                        }`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {creatingDocTab && (
+                <form
+                  onSubmit={handleCreateDocTabSubmit}
+                  className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNewTabMode('existing')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded border ${
+                        newTabMode === 'existing'
+                          ? 'bg-white border-indigo-600 text-indigo-800'
+                          : 'bg-transparent border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      Agrupar días existentes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewTabMode('new_day')}
+                      className={`px-2.5 py-1 text-xs font-medium rounded border ${
+                        newTabMode === 'new_day'
+                          ? 'bg-white border-indigo-600 text-indigo-800'
+                          : 'bg-transparent border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      Añadir fecha / solemnidad nueva
+                    </button>
+                  </div>
+
+                  {newTabMode === 'existing' ? (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={newTabLabel}
+                          onChange={(e) => setNewTabLabel(e.target.value)}
+                          placeholder="Nombre de la pestaña (ej. Nochebuena, Octava...)"
+                          maxLength={45}
+                          className="bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-600"
+                        />
+                        <input
+                          type="text"
+                          value={newTabSubtitle}
+                          onChange={(e) => setNewTabSubtitle(e.target.value)}
+                          placeholder="Subtítulo opcional al imprimir"
+                          maxLength={80}
+                          className="bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-600"
+                        />
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                        {activeSchedule.days.map((d) => {
+                          const checked = newTabDayIsos.includes(d.isoDate);
+                          return (
+                            <label
+                              key={`pick-${d.isoDate}`}
+                              className={`inline-flex items-center gap-1 px-2 py-1 text-[11px] rounded border cursor-pointer select-none tabular-nums ${
+                                checked
+                                  ? 'bg-indigo-50 border-indigo-400 text-indigo-900 font-medium'
+                                  : 'bg-white border-slate-200 text-slate-700'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() =>
+                                  setNewTabDayIsos((prev) =>
+                                    prev.includes(d.isoDate)
+                                      ? prev.filter((x) => x !== d.isoDate)
+                                      : [...prev, d.isoDate],
+                                  )
+                                }
+                                className="rounded border-slate-300 text-indigo-700"
+                              />
+                              {formatDayTabShortLabel(d)}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-0.5">
+                          Fecha
+                        </label>
+                        <input
+                          type="date"
+                          required
+                          value={newDayIso}
+                          onChange={(e) => setNewDayIso(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded px-2 py-1.5 text-xs font-mono tabular-nums"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-0.5">
+                          Grupo de acólitos
+                        </label>
+                        <select
+                          aria-label="Grupo para nueva fecha"
+                          value={newDayGroupId || activeSchedule.groups[0]?.id || ''}
+                          onChange={(e) => setNewDayGroupId(e.target.value)}
+                          className="w-full bg-white border border-slate-200 rounded px-2 py-1.5 text-xs"
+                        >
+                          {activeSchedule.groups.map((g) => (
+                            <option key={g.id} value={g.id}>
+                              {g.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <input
+                        type="text"
+                        value={newDayFeast}
+                        onChange={(e) => setNewDayFeast(e.target.value)}
+                        placeholder="Fiesta / Solemnidad (opcional)"
+                        className="bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-600"
+                      />
+                      <input
+                        type="text"
+                        value={newTabLabel}
+                        onChange={(e) => setNewTabLabel(e.target.value)}
+                        placeholder="Etiqueta de pestaña (opcional)"
+                        className="bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-600"
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCreatingDocTab(false)}
+                      className="px-2.5 py-1 text-xs text-slate-600 hover:text-slate-900"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-3 py-1 text-xs font-medium text-white bg-indigo-700 rounded hover:bg-indigo-800"
+                    >
+                      Crear pestaña
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
             {/* Top Controls (no-print) */}
             <div className="no-print bg-white border border-slate-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
-                {hasChristmasOctaveWindow && (
+                {effectiveDocTabId === 'general' && hasChristmasOctaveWindow && (
                   <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-md">
                     <button
                       type="button"
@@ -896,15 +1453,23 @@ export function SpecialMassesView({
                   </div>
                 )}
 
-                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none px-2">
-                  <input
-                    type="checkbox"
-                    checked={showDailyMatrix}
-                    onChange={(e) => setShowDailyMatrix(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
-                  />
-                  Tabla diaria completa
-                </label>
+                {!isSingleDayView && (
+                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none px-2">
+                    <input
+                      type="checkbox"
+                      checked={showDailyMatrix}
+                      onChange={(e) => setShowDailyMatrix(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
+                    />
+                    Tabla diaria completa
+                  </label>
+                )}
+
+                {isSingleDayView && focusedDay && (
+                  <span className="text-xs font-medium text-indigo-800">
+                    Publicando día individual: {focusedDay.weekdayLabel} {focusedDay.dayNumber}
+                  </span>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -928,6 +1493,7 @@ export function SpecialMassesView({
                       brothers,
                       visibleDays,
                       focusedDay,
+                      currentExportOptions,
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap shrink-0"
@@ -943,6 +1509,7 @@ export function SpecialMassesView({
                       brothers,
                       visibleDays,
                       focusedDay,
+                      currentExportOptions,
                     )
                   }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
@@ -1022,65 +1589,30 @@ export function SpecialMassesView({
                       />
                     </svg>
                   </div>
-                  <input
-                    type="text"
-                    aria-label="Special Liturgy Subtitle"
-                    value={activeSchedule.subtitle}
-                    onChange={(e) =>
-                      onSaveSchedule({
-                        ...activeSchedule,
-                        subtitle: e.target.value,
-                        updatedAtIso: new Date().toISOString(),
-                      })
-                    }
-                    className="print:hidden w-full text-center text-[15px] italic text-slate-700 bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none"
-                  />
-                  <p className="hidden print:block w-full text-center text-[15px] italic text-slate-700">
-                    {activeSchedule.subtitle}
-                  </p>
-                </div>
-
-                {/* Mass Schedule (NO Oratories — Acolyte Groups for Community Mass) */}
-                <div className="pt-1 space-y-2">
-                  <div className="text-center text-[17px] font-bold underline underline-offset-4 decoration-[1.25px]">
-                    Mass Schedule
-                  </div>
-
-                  {/* Compact Groups Summary replacing Oratories */}
-                  <div className="grid grid-cols-2 gap-6 pt-1 text-[14px]">
-                    {(['humanist', 'novice'] as const).map((cohort) => {
-                      const cohortGroups = activeSchedule.groups.filter(
-                        (g) => g.cohort === cohort,
-                      );
-                      return (
-                        <div key={cohort} className="space-y-0.5">
-                          <div className="font-bold text-[15px] underline underline-offset-2 decoration-[1px] pb-0.5">
-                            {cohort === 'humanist'
-                              ? 'Acolyte Groups · Humanistas'
-                              : 'Acolyte Groups · Novicios'}
-                          </div>
-                          {cohortGroups.map((g) => (
-                            <div
-                              key={g.id}
-                              className="flex items-baseline justify-between gap-2 leading-snug"
-                            >
-                              <span className="font-bold shrink-0">{g.code}:</span>
-                              <span className="flex-1 text-right">
-                                {g.acolytes
-                                  .filter(Boolean)
-                                  .map((a) =>
-                                    formatSheetName(
-                                      resolveCanonicalBrotherName(a, brothers) ?? a,
-                                    ),
-                                  )
-                                  .join(' · ') || '—'}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      );
-                    })}
-                  </div>
+                  {effectiveDocTabId === 'general' ? (
+                    <>
+                      <input
+                        type="text"
+                        aria-label="Special Liturgy Subtitle"
+                        value={activeSchedule.subtitle}
+                        onChange={(e) =>
+                          onSaveSchedule({
+                            ...activeSchedule,
+                            subtitle: e.target.value,
+                            updatedAtIso: new Date().toISOString(),
+                          })
+                        }
+                        className="print:hidden w-full text-center text-[15px] italic text-slate-700 bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none"
+                      />
+                      <p className="hidden print:block w-full text-center text-[15px] italic text-slate-700">
+                        {activeSchedule.subtitle}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="w-full text-center text-[15px] italic text-slate-700">
+                      {displayedSubtitle}
+                    </p>
+                  )}
                 </div>
 
                 {/* Main 2-Column Layout matching Christmas_octave_47af1239.pdf */}
@@ -1088,7 +1620,13 @@ export function SpecialMassesView({
                   {/* Left Column: Homily, Altar Servers (Community), Gifts */}
                   <div className="col-span-5 space-y-6">
                     {/* Homily */}
-                    <div className="space-y-1 text-[16px]">
+                    <div
+                      className={`space-y-1 text-[16px] ${
+                        isSingleDayView && displayedHomilies.length === 0
+                          ? 'print:hidden'
+                          : ''
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-2 pb-1">
                         <span className="text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]">
                           Homily
@@ -1117,12 +1655,14 @@ export function SpecialMassesView({
                         </button>
                       </div>
 
-                      {activeSchedule.homilies.length === 0 ? (
-                        <div className="text-[14px] italic text-slate-400">
-                          Sin homilías programadas
+                      {displayedHomilies.length === 0 ? (
+                        <div className="print:hidden text-[14px] italic text-slate-400">
+                          {isSingleDayView
+                            ? 'Sin homilía este día'
+                            : 'Sin homilías programadas'}
                         </div>
                       ) : (
-                        activeSchedule.homilies.map((h) => (
+                        displayedHomilies.map((h) => (
                           <div
                             key={h.id}
                             className="group flex items-center justify-between gap-2 text-[15px]"
@@ -1557,7 +2097,7 @@ export function SpecialMassesView({
                 </div>
 
                 {/* Daily Group Matrix (Acolytes, Readers, Gifts, Cross/Thurifer per day — zero Oratories) */}
-                {showDailyMatrix && (
+                {!isSingleDayView && showDailyMatrix && (
                   <div className="pt-4 border-t border-slate-200 space-y-2">
                     <div className="text-[15px] font-bold text-center underline underline-offset-4 decoration-[1px]">
                       Daily Assignments by Group (Acolytes, Readers &amp; Gifts)
