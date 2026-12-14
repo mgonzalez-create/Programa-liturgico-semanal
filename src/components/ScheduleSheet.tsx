@@ -484,7 +484,7 @@ export function ScheduleSheet({
                           value={row.priest}
                           disabled={readOnly}
                           onChange={(e) => onChangeMassPriest(row.slotId, e.target.value)}
-                          className={`w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black text-center [text-align-last:center] focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black text-center [text-align-last:center] focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           {!isMain && <option value="Open">Open</option>}
                           {priestOptions.map((pName) => (
@@ -493,28 +493,36 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
+                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black text-center">
+                          {row.priest}
+                        </span>
                       </td>
                       <td className="py-[1px] pl-2 text-left">
                         {shouldLeaveBlank ? (
                           <div className="h-7 w-full" />
                         ) : (
-                          <select
-                            aria-label={`Acolyte for ${row.place.trim() || 'Oratory'} ${row.priest}`}
-                            value={row.acolyte}
-                            disabled={readOnly}
-                            onChange={(e) => onChangeAcolyte(row.slotId, e.target.value)}
-                            className={`w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
-                          >
-                            <option value=""> </option>
-                            {!hasCurrentInOptions && (
-                              <option value={row.acolyte}>{formatSheetName(row.acolyte)}</option>
-                            )}
-                            {massAcolyteOptions.map((opt) => (
-                              <option key={opt.brother.id} value={opt.brother.name}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
+                          <>
+                            <select
+                              aria-label={`Acolyte for ${row.place.trim() || 'Oratory'} ${row.priest}`}
+                              value={row.acolyte}
+                              disabled={readOnly}
+                              onChange={(e) => onChangeAcolyte(row.slotId, e.target.value)}
+                              className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                            >
+                              <option value=""> </option>
+                              {!hasCurrentInOptions && (
+                                <option value={row.acolyte}>{formatSheetName(row.acolyte)}</option>
+                              )}
+                              {massAcolyteOptions.map((opt) => (
+                                <option key={opt.brother.id} value={opt.brother.name}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                              {row.acolyte.trim() ? formatSheetName(row.acolyte) : ''}
+                            </span>
+                          </>
                         )}
                       </td>
                     </tr>
@@ -591,7 +599,7 @@ export function ScheduleSheet({
                             value={h.priest}
                             disabled={readOnly}
                             onChange={(e) => onChangeHomilyPriest(h.id, e.target.value)}
-                            className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                           >
                             <option value=""> </option>
                             {opts.map((p) => (
@@ -601,6 +609,9 @@ export function ScheduleSheet({
                             ))}
                             <option value="T.B.D.">T.B.D.</option>
                           </select>
+                          <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                            {h.priest}
+                          </span>
                           {!readOnly && onRemoveHomily && (
                             <button
                               type="button"
@@ -643,7 +654,7 @@ export function ScheduleSheet({
                           value={item.value}
                           disabled={readOnly}
                           onChange={(e) => onChangeAltarServer(item.key, e.target.value)}
-                          className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {getDropdownOptions(activeBrothers, item.value, {
@@ -655,6 +666,9 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
+                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                          {item.value.trim() ? formatSheetName(item.value) : ''}
+                        </span>
                       </div>
                     </div>
                   ))}
@@ -673,7 +687,7 @@ export function ScheduleSheet({
                       value={schedule.gifts[0]}
                       disabled={readOnly}
                       onChange={(e) => onChangeGift(0, e.target.value)}
-                      className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                      className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                     >
                       <option value=""> </option>
                       {getDropdownOptions(activeBrothers, schedule.gifts[0], {
@@ -685,6 +699,9 @@ export function ScheduleSheet({
                         </option>
                       ))}
                     </select>
+                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                      {schedule.gifts[0]?.trim() ? formatSheetName(schedule.gifts[0]) : ''}
+                    </span>
                   </div>
                 </div>
                 <div className="grid grid-cols-12 items-center">
@@ -695,7 +712,7 @@ export function ScheduleSheet({
                       value={schedule.gifts[1]}
                       disabled={readOnly}
                       onChange={(e) => onChangeGift(1, e.target.value)}
-                      className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                      className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                     >
                       <option value=""> </option>
                       {getDropdownOptions(activeBrothers, schedule.gifts[1], {
@@ -707,6 +724,9 @@ export function ScheduleSheet({
                         </option>
                       ))}
                     </select>
+                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                      {schedule.gifts[1]?.trim() ? formatSheetName(schedule.gifts[1]) : ''}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -751,7 +771,7 @@ export function ScheduleSheet({
                           value={val}
                           disabled={readOnly}
                           onChange={(e) => onChangeCrossBearer(idx as 0 | 1, e.target.value)}
-                          className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {opts.map((b) => (
@@ -760,6 +780,9 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
+                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                          {val.trim() ? formatSheetName(val) : ''}
+                        </span>
                       </div>
                     </div>
                   );
@@ -809,7 +832,7 @@ export function ScheduleSheet({
                           onChange={(e) =>
                             onChangeExtraCrossBearerBrother?.(entry.id, e.target.value)
                           }
-                          className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {opts.map((b) => (
@@ -818,6 +841,9 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
+                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                          {entry.brother.trim() ? formatSheetName(entry.brother) : ''}
+                        </span>
                         {!readOnly && onRemoveExtraCrossBearer && (
                           <button
                             type="button"
@@ -871,7 +897,7 @@ export function ScheduleSheet({
                           onChange={(e) =>
                             onChangeEucharisticHour(idx as 0 | 1, e.target.value)
                           }
-                          className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
+                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
                             isCustomLabel ? 'font-bold italic' : ''
                           }`}
                         >
@@ -884,6 +910,17 @@ export function ScheduleSheet({
                           ))}
                           <option value="T.B.D.">T.B.D.</option>
                         </select>
+                        <span
+                          className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black ${
+                            isCustomLabel ? 'font-bold italic' : ''
+                          }`}
+                        >
+                          {val.trim()
+                            ? isCustomLabel || val === 'T.B.D.'
+                              ? val
+                              : formatSheetName(val)
+                            : ''}
+                        </span>
                       </div>
                     </div>
                   );
@@ -931,7 +968,7 @@ export function ScheduleSheet({
                             value={val}
                             disabled={readOnly}
                             onChange={(e) => onChangeReader(idx, e.target.value)}
-                            className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
                               val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
                             }`}
                           >
@@ -945,6 +982,13 @@ export function ScheduleSheet({
                               </option>
                             ))}
                           </select>
+                          <span
+                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black ${
+                              val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
+                            }`}
+                          >
+                            {val.trim() ? formatReaderDisplayLabel(formatSheetName(val), idx) : ''}
+                          </span>
                         </div>
                       </div>
                       {idx === 6 && (
@@ -958,7 +1002,7 @@ export function ScheduleSheet({
                               value={val2}
                               disabled={readOnly}
                               onChange={(e) => onChangeReader(7, e.target.value)}
-                              className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
                               {val2.trim() && !opts2.some((opt) => opt.brother.name === val2) && (
@@ -970,6 +1014,9 @@ export function ScheduleSheet({
                                 </option>
                               ))}
                             </select>
+                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                              {val2.trim() ? formatSheetName(val2) : ''}
+                            </span>
                             {!readOnly && !val2 && (
                               <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
                                 Sunday 2nd
@@ -1020,7 +1067,7 @@ export function ScheduleSheet({
                             value={val}
                             disabled={readOnly}
                             onChange={(e) => onChangePrayersOfTheFaithful(idx, e.target.value)}
-                            className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
                               val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
                             }`}
                           >
@@ -1034,6 +1081,13 @@ export function ScheduleSheet({
                               </option>
                             ))}
                           </select>
+                          <span
+                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black ${
+                              val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
+                            }`}
+                          >
+                            {val.trim() ? formatReaderDisplayLabel(formatSheetName(val), idx) : ''}
+                          </span>
                         </div>
                       </div>
                       {idx === 6 && (
@@ -1047,7 +1101,7 @@ export function ScheduleSheet({
                               value={week2SundaySecondVal}
                               disabled={readOnly}
                               onChange={(e) => onChangePrayersOfTheFaithful(7, e.target.value)}
-                              className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
                               {week2SundaySecondVal.trim() &&
@@ -1064,6 +1118,9 @@ export function ScheduleSheet({
                                 </option>
                               ))}
                             </select>
+                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                              {week2SundaySecondVal.trim() ? formatSheetName(week2SundaySecondVal) : ''}
+                            </span>
                             {!readOnly && !week2SundaySecondVal && (
                               <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
                                 Sunday 2nd
@@ -1099,10 +1156,13 @@ export function ScheduleSheet({
               value={schedule.notes}
               readOnly={readOnly}
               onChange={(e) => onChangeNotes(e.target.value)}
-              className={`w-full text-center text-[17px] leading-relaxed text-black bg-transparent border border-transparent focus:outline-none resize-none ${
+              className={`print:hidden w-full text-center text-[17px] leading-relaxed text-black bg-transparent border border-transparent focus:outline-none resize-none ${
                 readOnly ? 'cursor-default' : 'hover:border-slate-200 focus:border-slate-400'
               }`}
             />
+            <div className="hidden print:block w-full text-center text-[17px] leading-relaxed text-black whitespace-pre-wrap">
+              {schedule.notes}
+            </div>
             <p className="text-[14px] font-bold pt-2">
               Through the Kingdom of Christ to the Glory of God!
             </p>

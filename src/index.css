@@ -22,7 +22,13 @@
   body {
     background: #ffffff !important;
   }
-  .no-print {
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .no-print,
+  .print-sheet button,
+  .print-sheet [role="button"] {
     display: none !important;
   }
   .print-sheet {
@@ -32,5 +38,17 @@
     padding: 0 !important;
     max-width: 100% !important;
     width: 100% !important;
+    overflow: visible !important;
+  }
+  .print-sheet input,
+  .print-sheet select,
+  .print-sheet textarea {
+    border: none !important;
+    outline: none !important;
+    box-shadow: none !important;
+    background: transparent !important;
+    appearance: none !important;
+    -webkit-appearance: none !important;
+    -moz-appearance: none !important;
   }
 }

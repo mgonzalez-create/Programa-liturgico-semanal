@@ -1,7 +1,13 @@
 import { strToU8, zipSync } from 'fflate';
-import { WeeklySchedule } from '../types/liturgy';
+import {
+  Brother,
+  SpecialMassDay,
+  SpecialMassSchedule,
+  WeeklySchedule,
+} from '../types/liturgy';
 import { formatHomilyDateLabel, getLiturgicalWeekInfo } from './liturgicalCalendar';
 import { formatSheetName } from './schedulerEngine';
+import { resolveCanonicalBrotherName } from './serviceStats';
 
 function isStrayWeekday(text: string): boolean {
   return /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b/i.test(
@@ -379,12 +385,10 @@ function colLetter(col0: number): string {
   return String.fromCharCode(65 + col0);
 }
 
-/**
- * Generates an authentic .xlsx workbook preserving the Sorts Mill Goudy typography,
- * underlines, column widths, merged cells, alignments, and tab name ("Calendario semanal").
- */
-export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
-  const layout = buildSheetLayout(schedule);
+function buildXlsxBlobFromLayout(
+  layout: SheetBuildResult,
+  sheetTitle: string,
+): Blob {
   const { matrix, styles, intCells, merges, headerRowIdx, notesBodyRows } = layout;
 
   const rowXmlParts: string[] = [];
@@ -429,11 +433,13 @@ export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
     `<col min="5" max="5" width="26.57" customWidth="1"/>` +
     `<col min="6" max="6" width="8.14" customWidth="1"/>` +
     `<col min="7" max="7" width="28.5" customWidth="1"/>` +
-    `<col min="8" max="8" width="6.57" customWidth="1"/>` +
-    `<col min="9" max="9" width="7.0" customWidth="1"/>` +
+    `<col min="8" max="8" width="18.0" customWidth="1"/>` +
+    `<col min="9" max="9" width="18.0" customWidth="1"/>` +
     `</cols>` +
     `<sheetData>${rowXmlParts.join('')}</sheetData>` +
-    `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>` +
+    (merges.length > 0
+      ? `<mergeCells count="${merges.length}">${merges.map((m) => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
+      : '') +
     `</worksheet>`;
 
   const stylesXml =
@@ -469,10 +475,11 @@ export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
     `</cellXfs>` +
     `</styleSheet>`;
 
+  const safeSheetName = escXml(sheetTitle.replace(/[:\\/?*[\]]/g, '').slice(0, 31) || 'Ordo');
   const workbookXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-    `<sheets><sheet name="Calendario semanal" sheetId="1" r:id="rId1"/></sheets>` +
+    `<sheets><sheet name="${safeSheetName}" sheetId="1" r:id="rId1"/></sheets>` +
     `</workbook>`;
 
   const workbookRelsXml =
@@ -507,10 +514,276 @@ export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
     'xl/worksheets/sheet1.xml': strToU8(sheetXml),
   });
 
-  const blob = new Blob([new Uint8Array(zipBytes)], {
+  return new Blob([new Uint8Array(zipBytes)], {
     type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   });
+}
+
+/**
+ * Generates an authentic .xlsx workbook preserving the Sorts Mill Goudy typography,
+ * underlines, column widths, merged cells, alignments, and tab name ("Calendario semanal").
+ */
+export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
+  const layout = buildSheetLayout(schedule);
+  const blob = buildXlsxBlobFromLayout(layout, 'Calendario semanal');
   triggerDownload(blob, `calendario-liturgico-${schedule.startDate}.xlsx`);
+}
+
+function getSpecialDayIndex(weekdayLabel: string): number {
+  const lower = weekdayLabel.trim().toLowerCase();
+  if (lower.startsWith('mon')) return 0;
+  if (lower.startsWith('tue')) return 1;
+  if (lower.startsWith('wed')) return 2;
+  if (lower.startsWith('thu')) return 3;
+  if (lower.startsWith('fri')) return 4;
+  if (lower.startsWith('sat')) return 5;
+  return 6;
+}
+
+function buildSpecialMassLayout(
+  schedule: SpecialMassSchedule,
+  brothers: Brother[],
+  daysSubset?: SpecialMassDay[],
+  focusedDay?: SpecialMassDay | null,
+): SheetBuildResult {
+  const days = daysSubset && daysSubset.length > 0 ? daysSubset : schedule.days;
+  const activeDay = focusedDay ?? days[0] ?? null;
+  const groupById = new Map(schedule.groups.map((g) => [g.id, g]));
+  const activeGroup = activeDay ? groupById.get(activeDay.groupId) : undefined;
+  const noteLines = getNoteLines(schedule.notes);
+
+  const fmtBro = (raw: string) => {
+    if (!raw.trim()) return '';
+    return formatSheetName(resolveCanonicalBrotherName(raw, brothers) ?? raw);
+  };
+
+  const cells = new Map<string, string>();
+  const styles = new Map<string, number>();
+  const intCells = new Set<string>();
+  const merges: string[] = [];
+  const notesBodyRows = new Set<number>();
+  let maxRow = 1;
+
+  const setCell = (r1: number, c0: number, val: string, styleId = 0, isInt = false) => {
+    const key = `${r1}:${c0}`;
+    if (val !== '') cells.set(key, val);
+    styles.set(key, styleId);
+    if (isInt) intCells.add(key);
+    if (r1 > maxRow) maxRow = r1;
+  };
+
+  // Header
+  setCell(2, 1, 'Thy Kingdom Come!', 1);
+  merges.push('B2:I2');
+  setCell(3, 1, schedule.title, 2);
+  merges.push('B3:I3');
+  setCell(4, 1, schedule.subtitle, 3);
+  merges.push('B4:I4');
+
+  // Mass Schedule -> Acolyte Groups (no Oratories)
+  setCell(6, 1, 'Mass Schedule', 10);
+  merges.push('B6:I6');
+
+  setCell(7, 1, 'Acolyte Groups · Humanistas', 8);
+  merges.push('B7:D7');
+  setCell(7, 4, 'Acolyte Groups · Novicios', 8);
+  merges.push('E7:H7');
+
+  const humGroups = schedule.groups.filter((g) => g.cohort === 'humanist');
+  const novGroups = schedule.groups.filter((g) => g.cohort === 'novice');
+  const grpRows = Math.max(humGroups.length, novGroups.length);
+
+  for (let i = 0; i < grpRows; i++) {
+    const r = 8 + i;
+    const hg = humGroups[i];
+    if (hg) {
+      setCell(r, 1, hg.code, 5);
+      setCell(r, 2, hg.acolytes.map(fmtBro).filter(Boolean).join(' · '), 0);
+      merges.push(`C${r}:D${r}`);
+    }
+    const ng = novGroups[i];
+    if (ng) {
+      setCell(r, 4, ng.code, 5);
+      setCell(r, 5, ng.acolytes.map(fmtBro).filter(Boolean).join(' · '), 0);
+      merges.push(`F${r}:H${r}`);
+    }
+  }
+
+  const bodyStartRow = 8 + grpRows + 2;
+
+  // Left Column: Homily, Altar Servers (Community), Gifts
+  let rLeft = bodyStartRow;
+  setCell(rLeft, 1, 'Homily', 8);
+  merges.push(`B${rLeft}:C${rLeft}`);
+  rLeft += 1;
+  if (schedule.homilies.length === 0) {
+    rLeft += 1;
+  } else {
+    for (const h of schedule.homilies) {
+      setCell(rLeft, 1, formatHomilyDateLabel(h.date), 5);
+      setCell(rLeft, 2, h.priest, 0);
+      merges.push(`C${rLeft}:D${rLeft}`);
+      rLeft += 1;
+    }
+  }
+  rLeft += 1;
+
+  setCell(rLeft, 1, 'Altar Servers', 8);
+  merges.push(`B${rLeft}:C${rLeft}`);
+  rLeft += 2;
+  setCell(rLeft, 1, 'Community', 8);
+  merges.push(`B${rLeft}:C${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, 'Cross-Bearer', 5);
+  setCell(rLeft, 2, activeDay ? fmtBro(activeDay.crossBearer) : '', 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, 'Altar Server', 5);
+  setCell(rLeft, 2, fmtBro(activeGroup?.acolytes[0] ?? ''), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, 'Altar Server', 5);
+  setCell(rLeft, 2, fmtBro(activeGroup?.acolytes[1] ?? ''), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, 'Thurifer', 5);
+  setCell(rLeft, 2, activeDay ? fmtBro(activeDay.thurifer) : '', 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 2;
+
+  setCell(rLeft, 1, 'Gifts', 8);
+  setCell(rLeft, 2, activeDay ? fmtBro(activeDay.gifts[0]) : '', 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+  setCell(rLeft, 2, activeDay ? fmtBro(activeDay.gifts[1]) : '', 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  // Right Column: Readers
+  let rRight = bodyStartRow;
+  setCell(rRight, 4, 'Readers', 8);
+  merges.push(`E${rRight}:F${rRight}`);
+  rRight += 2;
+
+  for (const d of days) {
+    if (d.feastLabel) {
+      setCell(rRight, 6, d.feastLabel, 3);
+      rRight += 1;
+    }
+    if (d.feastSubLabel) {
+      setCell(rRight, 6, d.feastSubLabel, 3);
+      rRight += 1;
+    }
+    setCell(rRight, 4, d.weekdayLabel, 5);
+    setCell(rRight, 5, String(d.dayNumber), 4, true);
+    const idx = getSpecialDayIndex(d.weekdayLabel);
+    if (d.reader1.trim()) {
+      setCell(rRight, 6, formatReaderExportName(fmtBro(d.reader1), idx), 0);
+    }
+    rRight += 1;
+    if (d.reader2 !== undefined && d.reader2.trim()) {
+      setCell(rRight, 6, fmtBro(d.reader2), 0);
+      rRight += 1;
+    }
+  }
+
+  // Daily Assignments by Group (clean table — no UI labels or controls)
+  let rTable = Math.max(rLeft, rRight) + 2;
+  setCell(rTable, 1, 'Daily Assignments by Group', 10);
+  merges.push(`B${rTable}:I${rTable}`);
+  rTable += 1;
+
+  const matrixHeaderRow = rTable;
+  setCell(rTable, 1, 'Day', 4);
+  setCell(rTable, 2, 'Group', 4);
+  setCell(rTable, 3, 'Acolyte 1', 4);
+  setCell(rTable, 4, 'Acolyte 2', 4);
+  setCell(rTable, 5, 'Gifts 1', 4);
+  setCell(rTable, 6, 'Gifts 2', 4);
+  setCell(rTable, 7, 'Cross-Bearer', 4);
+  setCell(rTable, 8, 'Thurifer', 4);
+  rTable += 1;
+
+  for (const d of days) {
+    const g = groupById.get(d.groupId);
+    setCell(rTable, 1, `${d.weekdayLabel.slice(0, 3)} ${d.dayNumber}`, 5);
+    setCell(rTable, 2, g?.label ?? '', 0);
+    setCell(rTable, 3, fmtBro(g?.acolytes[0] ?? ''), 0);
+    setCell(rTable, 4, fmtBro(g?.acolytes[1] ?? ''), 0);
+    setCell(rTable, 5, fmtBro(d.gifts[0]), 0);
+    setCell(rTable, 6, fmtBro(d.gifts[1]), 0);
+    setCell(rTable, 7, fmtBro(d.crossBearer), 0);
+    setCell(rTable, 8, fmtBro(d.thurifer), 0);
+    rTable += 1;
+  }
+
+  // Footer: Notes + Closing
+  let rFooter = rTable + 1;
+  setCell(rFooter, 1, 'Notes', 7);
+  merges.push(`B${rFooter}:I${rFooter}`);
+  rFooter += 1;
+
+  for (const line of noteLines) {
+    setCell(rFooter, 1, line, 9);
+    merges.push(`B${rFooter}:I${rFooter}`);
+    notesBodyRows.add(rFooter);
+    rFooter += 1;
+  }
+
+  rFooter += 1;
+  setCell(rFooter, 1, 'Through the Kingdom of Christ to the Glory of God!', 1);
+  merges.push(`B${rFooter}:I${rFooter}`);
+
+  const matrix: string[][] = Array.from({ length: maxRow }, () => Array(9).fill(''));
+  for (const [key, val] of cells.entries()) {
+    const [rStr, cStr] = key.split(':');
+    matrix[Number(rStr) - 1][Number(cStr)] = val;
+  }
+
+  return {
+    matrix,
+    styles,
+    intCells,
+    merges,
+    headerRowIdx: matrixHeaderRow,
+    notesBodyRows,
+  };
+}
+
+export function buildSpecialMassMatrix(
+  schedule: SpecialMassSchedule,
+  brothers: Brother[],
+  daysSubset?: SpecialMassDay[],
+  focusedDay?: SpecialMassDay | null,
+): string[][] {
+  return buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay).matrix;
+}
+
+export function downloadSpecialMassCsv(
+  schedule: SpecialMassSchedule,
+  brothers: Brother[],
+  daysSubset?: SpecialMassDay[],
+  focusedDay?: SpecialMassDay | null,
+): void {
+  const matrix = buildSpecialMassMatrix(schedule, brothers, daysSubset, focusedDay);
+  const csv = matrixToCsv(matrix);
+  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+  triggerDownload(blob, `misas-especiales-${schedule.startDate}.csv`);
+}
+
+export function downloadSpecialMassXlsx(
+  schedule: SpecialMassSchedule,
+  brothers: Brother[],
+  daysSubset?: SpecialMassDay[],
+  focusedDay?: SpecialMassDay | null,
+): void {
+  const layout = buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay);
+  const blob = buildXlsxBlobFromLayout(layout, schedule.title || 'Misas especiales');
+  triggerDownload(blob, `misas-especiales-${schedule.startDate}.xlsx`);
 }
 
 function triggerDownload(blob: Blob, filename: string): void {

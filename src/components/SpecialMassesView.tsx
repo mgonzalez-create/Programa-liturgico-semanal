@@ -2,6 +2,8 @@ import {
   CalendarPlus,
   Check,
   Copy,
+  Download,
+  FileSpreadsheet,
   Folder,
   FolderPlus,
   Pencil,
@@ -26,7 +28,6 @@ import { formatSheetName } from '../utils/schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from '../utils/serviceStats';
 import {
   buildSpecialMassDaysRange,
-  buildSpecialMassTsv,
   createDefaultSpecialMassGroups,
   findSpecialGroupAcolyteConflict,
   findSpecialMassDayConflict,
@@ -37,6 +38,12 @@ import {
   SpecialDayRoleTarget,
   validateSpecialMassSchedule,
 } from '../utils/specialMassEngine';
+import {
+  buildSpecialMassMatrix,
+  downloadSpecialMassCsv,
+  downloadSpecialMassXlsx,
+  matrixToTsv,
+} from '../utils/spreadsheetExport';
 import { formatReaderDisplayLabel } from './ScheduleSheet';
 
 interface SpecialMassesViewProps {
@@ -362,12 +369,14 @@ export function SpecialMassesView({
 
   const handleCopyTsv = async () => {
     if (!activeSchedule) return;
-    const tsv = buildSpecialMassTsv(activeSchedule, brothers);
+    const tsv = matrixToTsv(
+      buildSpecialMassMatrix(activeSchedule, brothers, visibleDays, focusedDay),
+    );
     try {
       await navigator.clipboard.writeText(tsv);
       setCopiedTsv(true);
       setTimeout(() => setCopiedTsv(false), 2200);
-      onNotify?.('Copiado al portapapeles para pegar en Google Sheets.');
+      onNotify?.('Copiado al portapapeles (versión limpia para Sheets / Excel).');
     } catch {
       onNotify?.('No se pudo copiar automáticamente al portapapeles.');
     }
@@ -913,6 +922,36 @@ export function SpecialMassesView({
                 </button>
                 <button
                   type="button"
+                  onClick={() =>
+                    downloadSpecialMassXlsx(
+                      activeSchedule,
+                      brothers,
+                      visibleDays,
+                      focusedDay,
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap shrink-0"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  Excel (.xlsx)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    downloadSpecialMassCsv(
+                      activeSchedule,
+                      brothers,
+                      visibleDays,
+                      focusedDay,
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  CSV
+                </button>
+                <button
+                  type="button"
                   onClick={() => window.print()}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
                 >
@@ -942,10 +981,17 @@ export function SpecialMassesView({
                         updatedAtIso: new Date().toISOString(),
                       })
                     }
-                    className={`w-full text-center text-[25px] md:text-[28px] font-normal tracking-wide uppercase bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none ${
+                    className={`print:hidden w-full text-center text-[25px] md:text-[28px] font-normal tracking-wide uppercase bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none ${
                       ACCENT_TITLE_COLORS[activeSchedule.accentColor]
                     }`}
                   />
+                  <h2
+                    className={`hidden print:block w-full text-center text-[27px] font-normal tracking-wide uppercase ${
+                      ACCENT_TITLE_COLORS[activeSchedule.accentColor]
+                    }`}
+                  >
+                    {activeSchedule.title}
+                  </h2>
                   {/* Ornamental Divider Flourish */}
                   <div className="flex justify-center pt-0.5 pb-1" aria-hidden="true">
                     <svg
@@ -987,8 +1033,11 @@ export function SpecialMassesView({
                         updatedAtIso: new Date().toISOString(),
                       })
                     }
-                    className="w-full text-center text-[15px] italic text-slate-700 bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none"
+                    className="print:hidden w-full text-center text-[15px] italic text-slate-700 bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none"
                   />
+                  <p className="hidden print:block w-full text-center text-[15px] italic text-slate-700">
+                    {activeSchedule.subtitle}
+                  </p>
                 </div>
 
                 {/* Mass Schedule (NO Oratories — Acolyte Groups for Community Mass) */}
@@ -1117,7 +1166,7 @@ export function SpecialMassesView({
                                     updatedAtIso: new Date().toISOString(),
                                   })
                                 }
-                                className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
                               >
                                 <option value="T.B.D.">T.B.D.</option>
                                 {h.priest &&
@@ -1131,6 +1180,9 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
+                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                                {h.priest}
+                              </span>
                               <button
                                 type="button"
                                 aria-label="Eliminar homilía"
@@ -1185,7 +1237,7 @@ export function SpecialMassesView({
                                     e.target.value,
                                   )
                                 }
-                                className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
                               >
                                 <option value=""> </option>
                                 {getEligibleOptionsForDay(
@@ -1199,6 +1251,16 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
+                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                                {focusedDay.crossBearer.trim()
+                                  ? formatSheetName(
+                                      resolveCanonicalBrotherName(
+                                        focusedDay.crossBearer,
+                                        brothers,
+                                      ) ?? focusedDay.crossBearer,
+                                    )
+                                  : ''}
+                              </span>
                             </div>
                           </div>
 
@@ -1244,7 +1306,7 @@ export function SpecialMassesView({
                                     e.target.value,
                                   )
                                 }
-                                className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
                               >
                                 <option value=""> </option>
                                 {getEligibleOptionsForDay(
@@ -1258,6 +1320,16 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
+                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                                {focusedDay.thurifer.trim()
+                                  ? formatSheetName(
+                                      resolveCanonicalBrotherName(
+                                        focusedDay.thurifer,
+                                        brothers,
+                                      ) ?? focusedDay.thurifer,
+                                    )
+                                  : ''}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -1277,7 +1349,7 @@ export function SpecialMassesView({
                                 onChange={(e) =>
                                   handleAssignDayRole(focusedDay, 'gift0', e.target.value)
                                 }
-                                className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
                               >
                                 <option value=""> </option>
                                 {getEligibleOptionsForDay(
@@ -1291,6 +1363,16 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
+                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                                {focusedDay.gifts[0]?.trim()
+                                  ? formatSheetName(
+                                      resolveCanonicalBrotherName(
+                                        focusedDay.gifts[0],
+                                        brothers,
+                                      ) ?? focusedDay.gifts[0],
+                                    )
+                                  : ''}
+                              </span>
                             </div>
                           </div>
                           <div className="grid grid-cols-12 items-center">
@@ -1302,7 +1384,7 @@ export function SpecialMassesView({
                                 onChange={(e) =>
                                   handleAssignDayRole(focusedDay, 'gift1', e.target.value)
                                 }
-                                className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
                               >
                                 <option value=""> </option>
                                 {getEligibleOptionsForDay(
@@ -1316,6 +1398,16 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
+                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                                {focusedDay.gifts[1]?.trim()
+                                  ? formatSheetName(
+                                      resolveCanonicalBrotherName(
+                                        focusedDay.gifts[1],
+                                        brothers,
+                                      ) ?? focusedDay.gifts[1],
+                                    )
+                                  : ''}
+                              </span>
                             </div>
                           </div>
                         </div>
@@ -1331,7 +1423,6 @@ export function SpecialMassesView({
 
                     <div className="space-y-1 text-[15px]">
                       {visibleDays.map((day) => {
-                        const grp = groupById.get(day.groupId);
                         const isFocused = focusedDay?.isoDate === day.isoDate;
                         const markerIdx = getDayIndexForMarker(day.weekdayLabel);
                         const opts1 = getEligibleOptionsForDay(
@@ -1384,7 +1475,7 @@ export function SpecialMassesView({
                                     onChange={(e) =>
                                       handleAssignDayRole(day, 'reader1', e.target.value)
                                     }
-                                    className="flex-1 min-w-0 bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                    className="print:hidden flex-1 min-w-0 bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
                                   >
                                     <option value=""> </option>
                                     {opts1.map((opt) => (
@@ -1396,6 +1487,19 @@ export function SpecialMassesView({
                                       </option>
                                     ))}
                                   </select>
+                                  <span className="hidden print:inline-block flex-1 min-w-0 px-1 py-0.5 text-[15px] text-black">
+                                    {day.reader1.trim()
+                                      ? formatReaderDisplayLabel(
+                                          formatSheetName(
+                                            resolveCanonicalBrotherName(
+                                              day.reader1,
+                                              brothers,
+                                            ) ?? day.reader1,
+                                          ),
+                                          markerIdx,
+                                        )
+                                      : ''}
+                                  </span>
                                   <select
                                     aria-label={`Grupo ${day.weekdayLabel} ${day.dayNumber}`}
                                     value={day.groupId}
@@ -1410,29 +1514,38 @@ export function SpecialMassesView({
                                       </option>
                                     ))}
                                   </select>
-                                  <span className="hidden print:inline text-[12px] italic text-slate-600 shrink-0">
-                                    ({grp?.label ?? ''})
-                                  </span>
                                 </div>
                                 {day.reader2 !== undefined && (
-                                  <select
-                                    aria-label={`Reader 2 ${day.weekdayLabel} ${day.dayNumber}`}
-                                    value={day.reader2}
-                                    onChange={(e) =>
-                                      handleAssignDayRole(day, 'reader2', e.target.value)
-                                    }
-                                    className="w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
-                                  >
-                                    <option value=""> </option>
-                                    {opts2.map((opt) => (
-                                      <option
-                                        key={opt.brother.id}
-                                        value={opt.brother.name}
-                                      >
-                                        {opt.label}
-                                      </option>
-                                    ))}
-                                  </select>
+                                  <>
+                                    <select
+                                      aria-label={`Reader 2 ${day.weekdayLabel} ${day.dayNumber}`}
+                                      value={day.reader2}
+                                      onChange={(e) =>
+                                        handleAssignDayRole(day, 'reader2', e.target.value)
+                                      }
+                                      className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                    >
+                                      <option value=""> </option>
+                                      {opts2.map((opt) => (
+                                        <option
+                                          key={opt.brother.id}
+                                          value={opt.brother.name}
+                                        >
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                                      {day.reader2.trim()
+                                        ? formatSheetName(
+                                            resolveCanonicalBrotherName(
+                                              day.reader2,
+                                              brothers,
+                                            ) ?? day.reader2,
+                                          )
+                                        : ''}
+                                    </span>
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -1462,6 +1575,12 @@ export function SpecialMassesView({
                       <tbody className="divide-y divide-slate-200/70">
                         {visibleDays.map((day) => {
                           const grp = groupById.get(day.groupId);
+                          const fmtDayBro = (raw: string) =>
+                            raw.trim()
+                              ? formatSheetName(
+                                  resolveCanonicalBrotherName(raw, brothers) ?? raw,
+                                )
+                              : '';
                           const g0Opts = getEligibleOptionsForDay(
                             activeSchedule,
                             day,
@@ -1519,7 +1638,7 @@ export function SpecialMassesView({
                                   .join(' · ') || '—'}
                               </td>
                               <td className="py-1 px-2">
-                                <div className="space-y-0.5">
+                                <div className="print:hidden space-y-0.5">
                                   <select
                                     aria-label={`Gifts 1 ${day.isoDate}`}
                                     value={day.gifts[0]}
@@ -1557,9 +1676,13 @@ export function SpecialMassesView({
                                     ))}
                                   </select>
                                 </div>
+                                <div className="hidden print:block space-y-0.5 text-[12.5px]">
+                                  <div>{fmtDayBro(day.gifts[0])}</div>
+                                  <div>{fmtDayBro(day.gifts[1])}</div>
+                                </div>
                               </td>
                               <td className="py-1 pl-2">
-                                <div className="space-y-0.5">
+                                <div className="print:hidden space-y-0.5">
                                   <select
                                     aria-label={`Cross-Bearer ${day.isoDate}`}
                                     value={day.crossBearer}
@@ -1605,6 +1728,14 @@ export function SpecialMassesView({
                                     ))}
                                   </select>
                                 </div>
+                                <div className="hidden print:block space-y-0.5 text-[12.5px]">
+                                  {day.crossBearer.trim() && (
+                                    <div>CB: {fmtDayBro(day.crossBearer)}</div>
+                                  )}
+                                  {day.thurifer.trim() && (
+                                    <div>Th: {fmtDayBro(day.thurifer)}</div>
+                                  )}
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1628,8 +1759,11 @@ export function SpecialMassesView({
                         updatedAtIso: new Date().toISOString(),
                       })
                     }
-                    className="w-full text-center text-[16px] leading-relaxed text-black bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none resize-none"
+                    className="print:hidden w-full text-center text-[16px] leading-relaxed text-black bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none resize-none"
                   />
+                  <div className="hidden print:block w-full text-center text-[16px] leading-relaxed text-black whitespace-pre-wrap">
+                    {activeSchedule.notes}
+                  </div>
                   <p className="text-[14px] font-bold pt-1">
                     Through the Kingdom of Christ to the Glory of God!
                   </p>
