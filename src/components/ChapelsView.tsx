@@ -91,9 +91,7 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
                     </select>
                   </td>
                   <td className="py-2 px-4 text-right">
-                    {slot.isRcmcChapel ? (
-                      <span className="text-xs text-slate-400 italic">Blank by rule</span>
-                    ) : slot.isMainChapel ? (
+                    {slot.isMainChapel ? (
                       <span className="inline-block px-3 py-1 text-xs font-medium rounded border bg-indigo-50 text-indigo-800 border-indigo-200">
                         Always assigns
                       </span>

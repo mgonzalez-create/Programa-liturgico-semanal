@@ -167,3 +167,58 @@ export interface RuleViolation {
   section: string;
   message: string;
 }
+
+export interface SpecialMassFolder {
+  id: string;
+  name: string;
+  description?: string;
+  isBuiltIn?: boolean;
+  createdAtIso: string;
+}
+
+export interface SpecialMassGroup {
+  id: string;
+  code: string;
+  label: string;
+  cohort: BrotherGroup;
+  acolytes: [string, string];
+}
+
+export interface SpecialMassDay {
+  isoDate: string;
+  dayNumber: number;
+  weekdayLabel: string;
+  feastLabel?: string;
+  feastSubLabel?: string;
+  groupId: string;
+  reader1: string;
+  reader2?: string;
+  gifts: [string, string];
+  crossBearer: string;
+  thurifer: string;
+}
+
+export interface SpecialMassSchedule {
+  id: string;
+  folderId: string;
+  title: string;
+  subtitle: string;
+  startDate: string;
+  endDate: string;
+  hideOratories: boolean;
+  accentColor: 'crimson' | 'indigo' | 'emerald';
+  groups: SpecialMassGroup[];
+  days: SpecialMassDay[];
+  homilies: HomilyAssignment[];
+  notes: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
+export interface SpecialMassViolation {
+  id: string;
+  severity: 'error' | 'warning';
+  dayIso?: string;
+  message: string;
+}
+

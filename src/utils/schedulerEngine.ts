@@ -443,6 +443,21 @@ export function checkBrotherNextWeekReaderEligibility(
   } else if (!options.allowNoviceFallback && !canBrotherRead(b)) {
     return `No permitido: ${b.name} está desactivado para leer.`;
   }
+
+  if (dayIndex === 7) {
+    const hasAnySingersInGroup = allBrothers.some(
+      (x) =>
+        x.active &&
+        x.group === nextWeekGroup &&
+        (!excludedNames.has(x.name) || Boolean(x.canRead)) &&
+        (nextWeekGroup === 'novice'
+          ? Boolean(x.canSing) && (canBrotherRead(x) || Boolean(options.allowNoviceFallback))
+          : canBrotherRead(x) && Boolean(x.canSing)),
+    );
+    if (hasAnySingersInGroup && !b.canSing) {
+      return `No permitido: el segundo lector del domingo (*) de la segunda parte debe tener marcado "Aleluya on Sundays" (en Readers).`;
+    }
+  }
   return null;
 }
 
@@ -628,7 +643,12 @@ export function findAssignmentConflict(
   if (!clean) return null;
 
   const norm = normalizeText(clean);
-  const selectedBrother = brothers.find((b) => normalizeText(b.name) === norm);
+  const canonicalName = resolveCanonicalBrotherName(clean, brothers);
+  const selectedBrother =
+    brothers.find((b) => normalizeText(b.name) === norm) ??
+    (canonicalName
+      ? brothers.find((b) => normalizeText(b.name) === normalizeText(canonicalName))
+      : undefined);
 
   let targetPriestObj: Priest | undefined;
   let isOrdinaryForTargetPriest = false;
@@ -637,10 +657,16 @@ export function findAssignmentConflict(
     const row = schedule.massSchedule.find((m) => m.slotId === target.slotId);
     const rowPriest = row?.priest ?? slot?.priest ?? '';
     targetPriestObj = priests.find((p) => normalizeText(p.name) === normalizeText(rowPriest));
+    if (targetPriestObj && targetPriestObj.needsAcolyte === false && !allowOverride) {
+      return `No permitido: ${targetPriestObj.name} está configurado en Priests como "Blank" (sin acólito).`;
+    }
     if (selectedBrother) {
       isOrdinaryForTargetPriest = isBrotherOrdinaryForPriest(selectedBrother.name, targetPriestObj);
     }
   }
+  const allowsAnyActiveGroupForPriest = Boolean(
+    targetPriestObj?.ordinaryAcolytes?.length && targetPriestObj.allowOtherAcolytes,
+  );
 
   if (selectedBrother) {
     const excludedNames = getExcludedNames(brothers, rules);
@@ -718,10 +744,13 @@ export function findAssignmentConflict(
         const rowPriest = row?.priest ?? slot.priest;
         const rowPriestLower = rowPriest.trim().toLowerCase();
         const rowPriestMissing = !rowPriestLower || rowPriestLower === 'open';
-        const effectiveNeedsAcolyte = slot.isMainChapel
-          ? true
-          : !rowPriestMissing &&
-            (slot.priest.trim().toLowerCase() === 'open' ? true : slot.needsAcolyte);
+        const effectiveNeedsAcolyte =
+          !rowPriestMissing &&
+          (slot.isMainChapel
+            ? true
+            : slot.priest.trim().toLowerCase() === 'open'
+              ? true
+              : slot.needsAcolyte);
         const policy = resolveSlotPolicy(
           { ...slot, priest: rowPriest, needsAcolyte: effectiveNeedsAcolyte },
           rules,
@@ -735,9 +764,14 @@ export function findAssignmentConflict(
           !allowOverride &&
           !isOrdinaryForTargetPriest
         ) {
-          return `No permitido: ${targetPriestObj.name} usa sus acólitos ordinarios (activa "Permitir otro hermano" en Priests → Acolyte o Override Rules).`;
+          return `No permitido: ${targetPriestObj.name} usa sus acólitos ordinarios (usa el cuadro de "Elegir otro hermano" o activa "Elegir otro hermano").`;
         }
-        if (!isOrdinaryForTargetPriest && policy.requiredGroup && selectedBrother.group !== policy.requiredGroup) {
+        if (
+          !isOrdinaryForTargetPriest &&
+          !allowsAnyActiveGroupForPriest &&
+          policy.requiredGroup &&
+          selectedBrother.group !== policy.requiredGroup
+        ) {
           const expectedLabel = policy.requiredGroup === 'novice' ? 'novicios' : 'humanistas';
           const actualLabel = selectedBrother.group === 'novice' ? 'novicio' : 'humanista';
           return `No permitido: ${slot.place.trim() || 'Oratory'} requiere acólito de ${expectedLabel} (${clean} es ${actualLabel}).`;
@@ -1386,6 +1420,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     const isOpenOrEmpty = !slot.priest.trim() || slot.priest.trim().toLowerCase() === 'open';
     if (slot.isMainChapel) {
       const effectivePriest = isPriestInactive || isOpenOrEmpty ? defaultMainPriest : slot.priest;
+      if (noAcolytePriests.has(normalizeText(effectivePriest))) {
+        return {
+          kind: 'no_acolyte' as const,
+          effectivePriest,
+          policy: { leaveBlank: true, requiredGroup: null },
+        };
+      }
       const effectiveSlot: ChapelSlot = { ...slot, priest: effectivePriest, needsAcolyte: true };
       const policy = resolveSlotPolicy(effectiveSlot, rules);
       if (policy.pinnedBrother && !isBlockedService(policy.pinnedBrother)) {
@@ -1616,12 +1657,11 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
           (b) => !usedThisWeek.has(b.name) && ordNormSet.has(normalizeText(b.name)),
         );
       } else {
-        // Expanded mode: both ordinary acolytes (bypassing sacristan exclusion) and other eligible brothers matching chapel rules
+        // Expanded mode: both ordinary acolytes (bypassing sacristan exclusion) and any other active non-excluded brothers (Humanist or Novice)
         pool = activeBrothers.filter((b) => {
           if (usedThisWeek.has(b.name)) return false;
           if (ordNormSet.has(normalizeText(b.name))) return true;
           if (isExcludedName(b.name)) return false;
-          if (policy.requiredGroup && b.group !== policy.requiredGroup) return false;
           if (policy.requiredYear && b.year !== policy.requiredYear) return false;
           if (policy.requiredSize !== undefined && b.size !== policy.requiredSize) return false;
           return true;
@@ -1874,13 +1914,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     if (n) usedReadersNorm.add(n);
   });
 
-  // 5. Assign Next Week Readers ("segunda parte", prayersOfTheFaithful[0..6])
+  // 5. Assign Next Week Readers ("segunda parte", prayersOfTheFaithful[0..7])
   // Novices week -> Humanists; Humanists week -> Novices
   const finalNextWeekReaders: string[] = [...sanitizedPrayers];
   const usedNextWeekNorm = new Set<string>(
     finalNextWeekReaders.map((r) => normalizeText(r)).filter(Boolean),
   );
-  const nextWeekOrder = [1, 2, 3, 5, 6, 0, 4];
+  const nextWeekOrder = [1, 7, 2, 3, 5, 6, 0, 4];
   const week1BusyNorm = new Set<string>([
     ...Array.from(usedThisWeekNorm),
     ...Array.from(usedReadersNorm),
@@ -1888,9 +1928,12 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
 
   for (const dayIdx of nextWeekOrder) {
     if (finalNextWeekReaders[dayIdx]?.trim()) continue;
+    const sundayConflict = (bNorm: string) =>
+      (dayIdx === 7 && finalNextWeekReaders[6]?.trim() && normalizeText(finalNextWeekReaders[6]) === bNorm) ||
+      (dayIdx === 6 && finalNextWeekReaders[7]?.trim() && normalizeText(finalNextWeekReaders[7]) === bNorm);
     const strictPool = activeBrothers.filter((b) => {
       const bNorm = normalizeText(b.name);
-      if (usedNextWeekNorm.has(bNorm)) return false;
+      if (usedNextWeekNorm.has(bNorm) || sundayConflict(bNorm)) return false;
       return (
         checkBrotherNextWeekReaderEligibility(b, dayIdx, weekType, rules, brothers, {
           allowNoviceFallback: false,
@@ -2030,6 +2073,9 @@ export function reconcileScheduleWithRoster(
     const slot = chapelById.get(row.slotId);
     const priestObj = priestsByNorm.get(normalizeText(row.priest));
     const isOrdinary = isBrotherOrdinaryForPriest(row.acolyte, priestObj);
+    const allowsAnyActiveGroup = Boolean(
+      priestObj?.ordinaryAcolytes?.length && priestObj.allowOtherAcolytes,
+    );
 
     let invalid = br ? !br.active : false;
     if (!invalid && !isOrdinary && excludedNorm.has(normalizeText(row.acolyte))) {
@@ -2049,8 +2095,12 @@ export function reconcileScheduleWithRoster(
       );
       if (
         policy.leaveBlank ||
-        (!slot.isMainChapel && noAcolytePriests.has(normalizeText(row.priest))) ||
-        (!isOrdinary && policy.requiredGroup && br && br.group !== policy.requiredGroup) ||
+        noAcolytePriests.has(normalizeText(row.priest)) ||
+        (!isOrdinary &&
+          !allowsAnyActiveGroup &&
+          policy.requiredGroup &&
+          br &&
+          br.group !== policy.requiredGroup) ||
         (resolveContradictions &&
           priestObj?.ordinaryAcolytes?.length &&
           !priestObj.allowOtherAcolytes &&
@@ -2222,11 +2272,11 @@ export function reconcileScheduleWithRoster(
   }
 
   const origPrayers = Array.from({ length: 8 }, (_, i) => schedule.prayersOfTheFaithful?.[i] ?? '');
-  if (!schedule.prayersOfTheFaithful || schedule.prayersOfTheFaithful.length < 7) {
+  if (!schedule.prayersOfTheFaithful || schedule.prayersOfTheFaithful.length < 8) {
     changed = true;
   }
   const nextPrayers = [...origPrayers];
-  const nextWeekReplaceOrder = [1, 2, 3, 5, 6, 0, 4];
+  const nextWeekReplaceOrder = [1, 7, 2, 3, 5, 6, 0, 4];
   const seenNextWeekNorm = new Set<string>();
   for (const idx of nextWeekReplaceOrder) {
     const clean = nextPrayers[idx].trim();
@@ -2267,6 +2317,15 @@ export function reconcileScheduleWithRoster(
     isBlockedService(rawCross[0]) ? ((changed = true), '') : rawCross[0],
     isBlockedService(rawCross[1]) ? ((changed = true), '') : rawCross[1],
   ];
+  const nextExtraCrossBearers = schedule.extraCrossBearers
+    ? schedule.extraCrossBearers.map((c) => {
+        if (c.brother.trim() && isBlockedService(c.brother)) {
+          changed = true;
+          return { ...c, brother: '' };
+        }
+        return c;
+      })
+    : undefined;
 
   const rawEh: [string, string] = [
     schedule.eucharisticHour?.[0] ?? '',
@@ -2288,7 +2347,7 @@ export function reconcileScheduleWithRoster(
 
   const hasEmptyReaderToFill =
     fillEmptyReaders &&
-    (nextReaders.some((r) => !r.trim()) || nextPrayers.slice(0, 7).some((r) => !r.trim()));
+    (nextReaders.some((r) => !r.trim()) || nextPrayers.slice(0, 8).some((r) => !r.trim()));
 
   if (!changed && !hasEmptyReaderToFill) {
     return schedule;
@@ -2337,7 +2396,7 @@ export function reconcileScheduleWithRoster(
     if (!slot) continue;
     const rowPriestLower = row.priest.trim().toLowerCase();
     const rowPriestMissing = !rowPriestLower || rowPriestLower === 'open';
-    if (!slot.isMainChapel && (rowPriestMissing || noAcolytePriests.has(normalizeText(row.priest)))) {
+    if (rowPriestMissing || noAcolytePriests.has(normalizeText(row.priest))) {
       continue;
     }
     const effectiveNeedsAcolyte = slot.isMainChapel
@@ -2363,7 +2422,6 @@ export function reconcileScheduleWithRoster(
             if (!b.active || usedNorm.has(normalizeText(b.name))) return false;
             if (ordNormSet.has(normalizeText(b.name))) return true;
             if (excludedNorm.has(normalizeText(b.name))) return false;
-            if (policy.requiredGroup && b.group !== policy.requiredGroup) return false;
             return true;
           })
         : brothers.filter(
@@ -2629,6 +2687,7 @@ export function reconcileScheduleWithRoster(
     gifts: nextGifts,
     readers: nextReaders,
     crossBearer: nextCrossBearer,
+    ...(nextExtraCrossBearers ? { extraCrossBearers: nextExtraCrossBearers } : {}),
     prayersOfTheFaithful: nextPrayers,
     eucharisticHour: nextEucharisticHour,
   };
@@ -2642,9 +2701,18 @@ export function validateSchedule(
   priests: Priest[] = [],
 ): RuleViolation[] {
   const violations: RuleViolation[] = [];
-  const byName = new Map(brothers.map((b) => [b.name, b]));
+  const byNorm = new Map(brothers.map((b) => [normalizeText(b.name), b]));
+  const resolveBrother = (rawName: string): Brother | undefined => {
+    const clean = rawName.trim();
+    if (!clean) return undefined;
+    const direct = byNorm.get(normalizeText(clean));
+    if (direct) return direct;
+    const canonical = resolveCanonicalBrotherName(clean, brothers);
+    return canonical ? byNorm.get(normalizeText(canonical)) : undefined;
+  };
   const chapelById = new Map(chapels.map((c) => [c.id, c]));
   const excludedAcolytes = getExcludedNames(brothers, rules);
+  const excludedNorm = new Set(Array.from(excludedAcolytes).map(normalizeText));
   const inactivePriests = new Set(
     priests.filter((p) => !p.active).map((p) => normalizeText(p.name)),
   );
@@ -2652,12 +2720,16 @@ export function validateSchedule(
     priests.filter((p) => p.active && p.needsAcolyte === false).map((p) => normalizeText(p.name)),
   );
 
-  const seenAssignments = new Map<string, string[]>();
+  const seenAssignments = new Map<string, { displayName: string; roles: string[] }>();
   const track = (name: string, role: string) => {
-    if (!name.trim()) return;
-    const arr = seenAssignments.get(name) ?? [];
-    arr.push(role);
-    seenAssignments.set(name, arr);
+    const clean = name.trim();
+    if (!clean) return;
+    const br = resolveBrother(clean);
+    const displayName = br?.name ?? clean;
+    const key = normalizeText(displayName);
+    const entry = seenAssignments.get(key) ?? { displayName, roles: [] };
+    entry.roles.push(role);
+    seenAssignments.set(key, entry);
   };
 
   // Validate Mass Schedule
@@ -2701,7 +2773,7 @@ export function validateSchedule(
       continue;
     }
 
-    if (!slot.isMainChapel && noAcolytePriests.has(normalizeText(row.priest))) {
+    if (noAcolytePriests.has(normalizeText(row.priest))) {
       if (ac) {
         violations.push({
           id: `v-priest-no-acolyte-${row.slotId}`,
@@ -2734,15 +2806,19 @@ export function validateSchedule(
 
     if (ac) {
       track(ac, label);
-      const br = byName.get(ac);
+      const br = resolveBrother(ac);
+      const canonicalAc = br?.name ?? ac;
       const priestObj = priestMapByNorm.get(normalizeText(row.priest));
-      const isOrdinary = isBrotherOrdinaryForPriest(ac, priestObj);
-      if (excludedAcolytes.has(ac) && !isOrdinary) {
+      const isOrdinary = isBrotherOrdinaryForPriest(canonicalAc, priestObj);
+      const allowsAnyActiveGroup = Boolean(
+        priestObj?.ordinaryAcolytes?.length && priestObj.allowOtherAcolytes,
+      );
+      if (excludedNorm.has(normalizeText(canonicalAc)) && !isOrdinary) {
         violations.push({
           id: `v-excl-${row.slotId}`,
           severity: 'error',
           section: 'Mass Schedule',
-          message: `${ac} está excluido de la columna Acolyte salvo petición expresa (${label}).`,
+          message: `${canonicalAc} está excluido de la columna Acolyte salvo petición expresa (${label}).`,
         });
       }
       if (
@@ -2755,19 +2831,25 @@ export function validateSchedule(
           id: `v-ord-${row.slotId}`,
           severity: 'warning',
           section: 'Mass Schedule',
-          message: `${ac} no figura en los acólitos ordinarios de ${priestObj.name} (${label}).`,
+          message: `${canonicalAc} no figura en los acólitos ordinarios de ${priestObj.name} (${label}).`,
         });
       }
-      if (!isOrdinary && br && policy.requiredGroup && br.group !== policy.requiredGroup) {
+      if (
+        !isOrdinary &&
+        !allowsAnyActiveGroup &&
+        br &&
+        policy.requiredGroup &&
+        br.group !== policy.requiredGroup
+      ) {
         const expectedLabel = policy.requiredGroup === 'novice' ? 'novicios' : 'humanistas';
         violations.push({
           id: `v-grp-${row.slotId}`,
           severity: 'error',
           section: 'Mass Schedule',
-          message: `${label} requiere acólito del grupo de ${expectedLabel} (${ac} es ${br.group === 'novice' ? 'novicio' : 'humanista'}).`,
+          message: `${label} requiere acólito del grupo de ${expectedLabel} (${canonicalAc} es ${br.group === 'novice' ? 'novicio' : 'humanista'}).`,
         });
       }
-      if (policy.pinnedBrother && ac !== policy.pinnedBrother) {
+      if (policy.pinnedBrother && normalizeText(canonicalAc) !== normalizeText(policy.pinnedBrother)) {
         violations.push({
           id: `v-pin-${row.slotId}`,
           severity: 'warning',
@@ -2798,16 +2880,17 @@ export function validateSchedule(
       });
       continue;
     }
-    track(item.name, item.role);
-    if (excludedAcolytes.has(item.name)) {
+    const br = resolveBrother(item.name);
+    const canonicalName = br?.name ?? item.name;
+    track(canonicalName, item.role);
+    if (excludedNorm.has(normalizeText(canonicalName))) {
       violations.push({
         id: `v-altar-excl-${item.role}`,
         severity: 'error',
         section: 'Altar Servers',
-        message: `${item.name} solo puede asignarse si lo pides expresamente.`,
+        message: `${canonicalName} solo puede asignarse si lo pides expresamente.`,
       });
     }
-    const br = byName.get(item.name);
     if (br) {
       altarBros.push(br);
       if (br.group !== expectedWeekGroup) {
@@ -2860,16 +2943,17 @@ export function validateSchedule(
       });
       return;
     }
-    track(name, role);
-    if (excludedAcolytes.has(name)) {
+    const br = resolveBrother(name);
+    const canonicalName = br?.name ?? name;
+    track(canonicalName, role);
+    if (excludedNorm.has(normalizeText(canonicalName))) {
       violations.push({
         id: `v-gifts-excl-${idx}`,
         severity: 'error',
         section: 'Gifts',
-        message: `${name} solo puede asignarse si lo pides expresamente.`,
+        message: `${canonicalName} solo puede asignarse si lo pides expresamente.`,
       });
     }
-    const br = byName.get(name);
     if (br && br.group !== expectedWeekGroup) {
       violations.push({
         id: `v-gifts-grp-${idx}`,
@@ -2922,21 +3006,22 @@ export function validateSchedule(
     schedule.eucharisticHour.forEach((name, idx) => {
       const clean = name.trim();
       if (!clean) return;
-      if (excludedAcolytes.has(clean)) {
+      const br = resolveBrother(clean);
+      const canonical = br?.name ?? clean;
+      if (excludedNorm.has(normalizeText(canonical))) {
         violations.push({
           id: `v-eh-excl-${idx}`,
           severity: 'error',
           section: 'Eucharistic Hour',
-          message: `${clean} está excluido y no puede realizar ningún acto litúrgico.`,
+          message: `${canonical} está excluido y no puede realizar ningún acto litúrgico.`,
         });
       }
-      const br = byName.get(clean);
       if (ehHumanistsOnly && br && br.group !== 'humanist') {
         violations.push({
           id: `v-eh-group-${idx}`,
           severity: 'error',
           section: 'Eucharistic Hour',
-          message: `Solo los humanistas pueden predicar la Hora Eucarística (${clean} es novicio).`,
+          message: `Solo los humanistas pueden predicar la Hora Eucarística (${canonical} es novicio).`,
         });
       }
     });
@@ -2957,16 +3042,32 @@ export function validateSchedule(
     }
   }
 
-  // Validate Cross-Bearer & Prayers of the Faithful exclusions / Leer status
+  // Validate Cross-Bearer & Extra Cross-Bearers exclusions
   (schedule.crossBearer ?? []).forEach((name, idx) => {
     const clean = name.trim();
     if (!clean) return;
-    if (excludedAcolytes.has(clean)) {
+    const br = resolveBrother(clean);
+    const canonical = br?.name ?? clean;
+    if (excludedNorm.has(normalizeText(canonical))) {
       violations.push({
         id: `v-cross-excl-${idx}`,
         severity: 'error',
         section: 'Cross-Bearer',
-        message: `${clean} está excluido y no puede hacer ningún acto litúrgico.`,
+        message: `${canonical} está excluido y no puede hacer ningún acto litúrgico.`,
+      });
+    }
+  });
+  (schedule.extraCrossBearers ?? []).forEach((entry, idx) => {
+    const clean = entry.brother.trim();
+    if (!clean) return;
+    const br = resolveBrother(clean);
+    const canonical = br?.name ?? clean;
+    if (excludedNorm.has(normalizeText(canonical))) {
+      violations.push({
+        id: `v-extra-cross-excl-${entry.id || idx}`,
+        severity: 'error',
+        section: 'Cross-Bearer',
+        message: `${canonical} está excluido y no puede hacer ningún acto litúrgico.`,
       });
     }
   });
@@ -2974,8 +3075,8 @@ export function validateSchedule(
   const noContradictions =
     rules.find((r) => r.id === 'rule-no-contradictory-roles')?.enabled ?? true;
 
-  const nextWeekSeen = new Map<string, string[]>();
-  Array.from({ length: 7 }, (_, i) => schedule.prayersOfTheFaithful?.[i] ?? '').forEach(
+  const nextWeekSeen = new Map<string, { displayName: string; days: string[] }>();
+  Array.from({ length: 8 }, (_, i) => schedule.prayersOfTheFaithful?.[i] ?? '').forEach(
     (name, idx) => {
       const clean = name.trim();
       const label = READER_DAY_LABELS[idx] ?? `Día ${idx + 1}`;
@@ -2988,7 +3089,7 @@ export function validateSchedule(
         });
         return;
       }
-      const br = byName.get(clean);
+      const br = resolveBrother(clean);
       if (br) {
         const err = checkBrotherNextWeekReaderEligibility(
           br,
@@ -3007,19 +3108,33 @@ export function validateSchedule(
           });
         }
       }
-      const arr = nextWeekSeen.get(clean) ?? [];
-      arr.push(label);
-      nextWeekSeen.set(clean, arr);
+      const displayName = br?.name ?? clean;
+      const key = normalizeText(displayName);
+      const entry = nextWeekSeen.get(key) ?? { displayName, days: [] };
+      entry.days.push(label);
+      nextWeekSeen.set(key, entry);
     },
   );
+  if (
+    schedule.prayersOfTheFaithful?.[6]?.trim() &&
+    schedule.prayersOfTheFaithful?.[7]?.trim() &&
+    normalizeText(schedule.prayersOfTheFaithful[6]) === normalizeText(schedule.prayersOfTheFaithful[7])
+  ) {
+    violations.push({
+      id: 'v-next-reader-sunday-same',
+      severity: 'error',
+      section: 'Readers (2nd Section)',
+      message: `${schedule.prayersOfTheFaithful[6]} aparece como primer y segundo lector (*) el mismo domingo en la segunda parte.`,
+    });
+  }
   if (noContradictions) {
-    for (const [name, days] of nextWeekSeen.entries()) {
+    for (const { displayName, days } of nextWeekSeen.values()) {
       if (days.length > 1) {
         violations.push({
-          id: `v-next-reader-dup-${name}`,
+          id: `v-next-reader-dup-${displayName}`,
           severity: 'error',
           section: 'Readers (2nd Section)',
-          message: `${name} aparece repetido en la segunda parte de lectores (${days.join(', ')}).`,
+          message: `${displayName} aparece repetido en la segunda parte de lectores (${days.join(', ')}).`,
         });
       }
     }
@@ -3028,7 +3143,7 @@ export function validateSchedule(
   // Validate Readers vs Acolytes, weekType group, language rules, H2 novice Tuesday rule, Sunday 2nd reader (*) & singing
 
   const readersList = Array.from({ length: 8 }, (_, i) => schedule.readers?.[i] ?? '');
-  const readerSeen = new Map<string, string[]>();
+  const readerSeen = new Map<string, { displayName: string; days: string[] }>();
   readersList.forEach((name, idx) => {
     const clean = name.trim();
     const label = READER_DAY_LABELS[idx] ?? `Día ${idx + 1}`;
@@ -3041,7 +3156,7 @@ export function validateSchedule(
       });
       return;
     }
-    const br = byName.get(clean);
+    const br = resolveBrother(clean);
     if (br) {
       const eligibilityErr = checkBrotherReaderEligibility(
         br,
@@ -3060,9 +3175,11 @@ export function validateSchedule(
         });
       }
     }
-    const arr = readerSeen.get(clean) ?? [];
-    arr.push(label);
-    readerSeen.set(clean, arr);
+    const displayName = br?.name ?? clean;
+    const key = normalizeText(displayName);
+    const entry = readerSeen.get(key) ?? { displayName, days: [] };
+    entry.days.push(label);
+    readerSeen.set(key, entry);
   });
 
   if (
@@ -3079,27 +3196,27 @@ export function validateSchedule(
   }
 
   if (noContradictions) {
-    for (const [readerName, days] of readerSeen.entries()) {
-      const acolyteRoles = seenAssignments.get(readerName);
-      if (acolyteRoles && acolyteRoles.length > 0) {
+    for (const [key, { displayName, days }] of readerSeen.entries()) {
+      const acolyteEntry = seenAssignments.get(key);
+      if (acolyteEntry && acolyteEntry.roles.length > 0) {
         violations.push({
-          id: `v-contradiction-reader-${readerName}`,
+          id: `v-contradiction-reader-${displayName}`,
           severity: 'error',
           section: 'Contradiction: Reader / Acolyte',
-          message: `${readerName} no puede ser lector (${days.join(', ')}) y acólito (${acolyteRoles.join(', ')}) al mismo tiempo.`,
+          message: `${displayName} no puede ser lector (${days.join(', ')}) y acólito (${acolyteEntry.roles.join(', ')}) al mismo tiempo.`,
         });
       }
     }
   }
 
   // Check contradictory duplicate assignments across Mass Schedule Acolyte, Altar Servers & Gifts
-  for (const [name, roles] of seenAssignments.entries()) {
+  for (const { displayName, roles } of seenAssignments.values()) {
     if (roles.length > 1) {
       violations.push({
-        id: `v-dup-${name}`,
+        id: `v-dup-${displayName}`,
         severity: noContradictions ? 'error' : 'warning',
         section: 'Weekly Rotation',
-        message: `${name} aparece asignado ${roles.length} veces en roles de acólito incompatibles (${roles.join(' y ')}).`,
+        message: `${displayName} aparece asignado ${roles.length} veces en roles de acólito incompatibles (${roles.join(' y ')}).`,
       });
     }
   }

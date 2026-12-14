@@ -138,7 +138,7 @@ const SEEDS: HistoricalWeekSeed[] = [
       thurifer: 'Br. Joseph Lazzuri',
     },
     gifts: ['Br. Julian Coronado', 'Br. Bryan Bedolla'],
-    crossBearer: ['Br. Luca Giacometti', ''],
+    crossBearer: ['', 'Br. Luca Giacometti'],
     eucharisticHour: ['Br. Luke Sell', ''],
     readers: [
       'Br. Samuel Botero Marin',

@@ -10,7 +10,13 @@ import { ReadersView } from './components/ReadersView';
 import { RosterView } from './components/RosterView';
 import { RulesView } from './components/RulesView';
 import { ScheduleSheet } from './components/ScheduleSheet';
+import { SpecialMassesView } from './components/SpecialMassesView';
 import { StatisticsView } from './components/StatisticsView';
+import {
+  CHRISTMAS_SCHEDULE_ID,
+  createInitialChristmasSchedule,
+  DEFAULT_SPECIAL_FOLDERS,
+} from './data/christmasSpecialData';
 import { LC_CALENDAR_PDF_PATH } from './data/lcCalendar2027';
 import { OFFICIAL_HISTORICAL_SCHEDULES_2026 } from './data/historicalSchedules2026';
 import {
@@ -41,6 +47,8 @@ import {
   Priest,
   ServiceAdjustment,
   ServiceCategoryKey,
+  SpecialMassFolder,
+  SpecialMassSchedule,
   WeekType,
   WeeklySchedule,
 } from './types/liturgy';
@@ -50,13 +58,24 @@ import {
   findAssignmentConflict,
   generateWeeklySchedule,
   getExcludedNames,
+  isBrotherOrdinaryForPriest,
   reconcileScheduleWithRoster,
   resolveSlotPolicy,
   sortHumanistsForEucharisticHour,
   validateSchedule,
 } from './utils/schedulerEngine';
+import { generateSpecialMassSchedule } from './utils/specialMassEngine';
 
-type NavTab = 'calendar' | 'lc_calendar' | 'readers' | 'rules' | 'roster' | 'priests' | 'chapels' | 'statistics';
+type NavTab =
+  | 'calendar'
+  | 'special_masses'
+  | 'lc_calendar'
+  | 'readers'
+  | 'rules'
+  | 'roster'
+  | 'priests'
+  | 'chapels'
+  | 'statistics';
 
 const DEFAULT_TARGET_WEEK = '2026-12-14'; // Lunes 14 al domingo 20 de diciembre de 2026 (III Semana de Adviento)
 
@@ -68,11 +87,14 @@ const LS_KEYS = {
   schedules: 'ordo_schedules_v1',
   roleGroups: 'ordo_role_groups_v1',
   serviceAdjustments: 'ordo_service_adjustments_v1',
+  specialFolders: 'ordo_special_folders_v1',
+  specialMasses: 'ordo_special_masses_v1',
   freeEntry: 'ordo_free_entry_v1',
   rememberedDevice: 'ordo_remembered_device_v1',
 };
 
 const ANDREAS_ORDINARIES_MIGRATION_KEY = 'ordo_migrated_andreas_ordinaries_v1';
+const SPECIAL_XMAS_MIXED_MIGRATION_KEY = 'ordo_migrated_special_xmas_mixed_v1';
 
 type RoleGroupKey = 'sacristans' | 'organists' | 'chantDirectors';
 
@@ -472,7 +494,22 @@ function migrateScheduleOrder(
       'All readings and the sung Alleluia verse should be practiced beforehand.\n' +
       'Please be sure ask Br. Luca Giacometti if you have any doubts.';
   }
-  return { ...s, massSchedule: rows, homilies: rescuedHomilies, notes: cleanedNotes };
+  let patchedCrossBearer = s.crossBearer;
+  if (
+    s.id === '2026-12-21' &&
+    s.isHistorical &&
+    s.crossBearer?.[0] === 'Br. Luca Giacometti' &&
+    !s.crossBearer?.[1]
+  ) {
+    patchedCrossBearer = ['', 'Br. Luca Giacometti'];
+  }
+  return {
+    ...s,
+    massSchedule: rows,
+    homilies: rescuedHomilies,
+    crossBearer: patchedCrossBearer,
+    notes: cleanedNotes,
+  };
 }
 
 const INITIAL_PREACHED_EUCHARISTIC_IDS = new Set([
@@ -622,6 +659,55 @@ export default function App() {
     migratePriests(loadLocal(LS_KEYS.priests, OFFICIAL_PRIESTS)),
   );
 
+  const [specialFolders, setSpecialFolders] = useState<SpecialMassFolder[]>(() => {
+    const stored = loadLocal<SpecialMassFolder[]>(LS_KEYS.specialFolders, []);
+    if (Array.isArray(stored) && stored.length > 0) return stored;
+    return DEFAULT_SPECIAL_FOLDERS;
+  });
+
+  const [specialMasses, setSpecialMasses] = useState<SpecialMassSchedule[]>(() => {
+    const stored = loadLocal<SpecialMassSchedule[]>(LS_KEYS.specialMasses, []);
+    if (!Array.isArray(stored) || stored.length === 0) {
+      return [createInitialChristmasSchedule(brothers, rules)];
+    }
+    let needsMixedMigration = false;
+    try {
+      needsMixedMigration = localStorage.getItem(SPECIAL_XMAS_MIXED_MIGRATION_KEY) !== 'true';
+    } catch {
+      needsMixedMigration = false;
+    }
+    if (!needsMixedMigration) return stored;
+    return stored.map((s) =>
+      s.id === CHRISTMAS_SCHEDULE_ID
+        ? generateSpecialMassSchedule(s, brothers, rules, 0, false)
+        : s,
+    );
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(SPECIAL_XMAS_MIXED_MIGRATION_KEY, 'true');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_KEYS.specialFolders, JSON.stringify(specialFolders));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [specialFolders]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_KEYS.specialMasses, JSON.stringify(specialMasses));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [specialMasses]);
+
   useEffect(() => {
     if (!needsAndreasMigration) return;
     try {
@@ -679,8 +765,16 @@ export default function App() {
   };
 
   const [savedSchedules, setSavedSchedules] = useState<WeeklySchedule[]>(() => {
-    const initialChapels = migrateChapels(loadLocal(LS_KEYS.chapels, OFFICIAL_CHAPEL_SLOTS));
-    const initialRules = migrateRules(loadLocal(LS_KEYS.rules, OFFICIAL_RULES));
+    const rawChapels = migrateChapels(loadLocal(LS_KEYS.chapels, OFFICIAL_CHAPEL_SLOTS));
+    const initialChapels = needsAndreasMigration
+      ? rawChapels.map((c) =>
+          c.id === 'rcmc-chapel-635' || c.isRcmcChapel ? { ...c, needsAcolyte: true } : c,
+        )
+      : rawChapels;
+    const rawRules = migrateRules(loadLocal(LS_KEYS.rules, OFFICIAL_RULES));
+    const initialRules = needsAndreasMigration
+      ? rawRules.map((r) => (r.id === 'rule-rcmc-blank' ? { ...r, enabled: false } : r))
+      : rawRules;
     const initialBrothers = migrateBrothers(loadLocal(LS_KEYS.brothers, OFFICIAL_BROTHERS));
     const initialPriests = migratePriests(loadLocal(LS_KEYS.priests, OFFICIAL_PRIESTS));
     const existing = getSeededStoredSchedules();
@@ -710,6 +804,7 @@ export default function App() {
           initialPriests,
           existing,
           { fillEmptyReaders: true, resolveContradictions: true },
+          serviceAdjustments,
         );
       });
     }
@@ -717,8 +812,16 @@ export default function App() {
   });
 
   const [activeSchedule, setActiveSchedule] = useState<WeeklySchedule>(() => {
-    const initialChapels = migrateChapels(loadLocal(LS_KEYS.chapels, OFFICIAL_CHAPEL_SLOTS));
-    const initialRules = migrateRules(loadLocal(LS_KEYS.rules, OFFICIAL_RULES));
+    const rawChapels = migrateChapels(loadLocal(LS_KEYS.chapels, OFFICIAL_CHAPEL_SLOTS));
+    const initialChapels = needsAndreasMigration
+      ? rawChapels.map((c) =>
+          c.id === 'rcmc-chapel-635' || c.isRcmcChapel ? { ...c, needsAcolyte: true } : c,
+        )
+      : rawChapels;
+    const rawRules = migrateRules(loadLocal(LS_KEYS.rules, OFFICIAL_RULES));
+    const initialRules = needsAndreasMigration
+      ? rawRules.map((r) => (r.id === 'rule-rcmc-blank' ? { ...r, enabled: false } : r))
+      : rawRules;
     const initialBrothers = migrateBrothers(loadLocal(LS_KEYS.brothers, OFFICIAL_BROTHERS));
     const initialPriests = migratePriests(loadLocal(LS_KEYS.priests, OFFICIAL_PRIESTS));
     const existing = getSeededStoredSchedules();
@@ -737,6 +840,7 @@ export default function App() {
           initialPriests,
           existing,
           { fillEmptyReaders: true, resolveContradictions: true },
+          serviceAdjustments,
         );
       }
     }
@@ -749,6 +853,7 @@ export default function App() {
       priests: initialPriests,
       history: existing,
       seedOffset: 0,
+      serviceAdjustments,
     });
   });
 
@@ -1501,6 +1606,24 @@ export default function App() {
   const updatePriests = (next: Priest[]) => {
     setPriests(next);
     void persistConfig('priests', next);
+    setActiveSchedule((prev) => {
+      if (prev.isHistorical || (savedSchedules.some((s) => s.id === prev.id) && !isEditUnlocked)) {
+        return prev;
+      }
+      return reconcileScheduleWithRoster(
+        prev,
+        brothers,
+        chapels,
+        rules,
+        next,
+        savedSchedules,
+        {
+          fillEmptyReaders: true,
+          resolveContradictions: !allowManualOverride,
+        },
+        serviceAdjustments,
+      );
+    });
   };
 
   const handleChangeMassAcolyte = (slotId: string, acolyteName: string) => {
@@ -1544,6 +1667,60 @@ export default function App() {
         r.slotId === slotId ? { ...r, acolyte: acolyteName } : r,
       ),
     }));
+  };
+
+  const handleSelectOtherAcolyteForPriest = (
+    priestId: string,
+    slotId: string,
+    acolyteName: string,
+  ) => {
+    if (isReadOnlySchedule) {
+      showToast('Documento en solo lectura. Pulsa "Editar" para modificar.');
+      return;
+    }
+    const targetPriest = priests.find((p) => p.id === priestId);
+    const needsEnableOpenMode =
+      Boolean(acolyteName.trim()) &&
+      Boolean(targetPriest?.ordinaryAcolytes?.length) &&
+      !targetPriest?.allowOtherAcolytes &&
+      !isBrotherOrdinaryForPriest(acolyteName, targetPriest);
+
+    const effectivePriests = needsEnableOpenMode
+      ? priests.map((p) =>
+          p.id === priestId ? { ...p, allowOtherAcolytes: true } : p,
+        )
+      : priests;
+
+    const conflict = findAssignmentConflict(
+      activeSchedule,
+      { section: 'acolyte', slotId },
+      acolyteName,
+      rules,
+      brothers,
+      chapels,
+      false,
+      effectivePriests,
+    );
+    if (conflict) {
+      setSyncError(conflict);
+      return;
+    }
+
+    if (needsEnableOpenMode) {
+      setPriests(effectivePriests);
+      void persistConfig('priests', effectivePriests);
+    }
+
+    setSyncError(null);
+    setActiveSchedule((prev) => ({
+      ...prev,
+      massSchedule: prev.massSchedule.map((r) =>
+        r.slotId === slotId ? { ...r, acolyte: acolyteName } : r,
+      ),
+    }));
+    if (acolyteName.trim()) {
+      showToast(`${acolyteName} asignado a ${targetPriest?.name ?? 'sacerdote'}`);
+    }
   };
 
   const handleAddServiceAdjustment = (
@@ -1674,6 +1851,7 @@ export default function App() {
             {(
               [
                 { id: 'calendar', label: 'Schedule' },
+                { id: 'special_masses', label: 'Misas especiales' },
                 { id: 'lc_calendar', label: 'LC Calendar' },
                 { id: 'readers', label: 'Readers' },
                 { id: 'rules', label: 'Rules' },
@@ -2646,8 +2824,7 @@ export default function App() {
                     s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLowerCase();
                   const selectedPriestObj = priests.find((p) => norm(p.name) === norm(cleanPriest));
                   const priestNoAcolyte =
-                    !slot?.isMainChapel &&
-                    selectedPriestObj?.active &&
+                    Boolean(selectedPriestObj?.active) &&
                     selectedPriestObj?.needsAcolyte === false;
 
                   const effectiveSlot: ChapelSlot = slot
@@ -2693,12 +2870,24 @@ export default function App() {
                         }
                       }
                       const curBro = brothers.find((b) => b.name === r.acolyte);
+                      const allowsAnyActiveForPriest = Boolean(
+                        selectedPriestObj?.ordinaryAcolytes?.length &&
+                          selectedPriestObj.allowOtherAcolytes,
+                      );
                       const curValid =
                         Boolean(r.acolyte.trim()) &&
                         Boolean(curBro?.active) &&
-                        !excluded.has(r.acolyte) &&
-                        (!policy.requiredGroup || curBro?.group === policy.requiredGroup);
-                      if (curValid && (!selectedPriestObj?.ordinaryAcolytes?.length || selectedPriestObj.allowOtherAcolytes)) {
+                        (!excluded.has(r.acolyte) ||
+                          isBrotherOrdinaryForPriest(r.acolyte, selectedPriestObj)) &&
+                        (allowsAnyActiveForPriest ||
+                          !policy.requiredGroup ||
+                          curBro?.group === policy.requiredGroup);
+                      if (
+                        curValid &&
+                        (!selectedPriestObj?.ordinaryAcolytes?.length ||
+                          selectedPriestObj.allowOtherAcolytes ||
+                          isBrotherOrdinaryForPriest(r.acolyte, selectedPriestObj))
+                      ) {
                         return { ...r, priest: cleanPriest };
                       }
                       const replacement = brothers.find(
@@ -2963,6 +3152,7 @@ export default function App() {
               showToast('Official priests list restored');
             }}
             onChangeMassAcolyte={handleChangeMassAcolyte}
+            onSelectOtherAcolyteForPriest={handleSelectOtherAcolyteForPriest}
             onUpdatePriestOrdinaryAcolytes={(priestId, nextOrdinaries) => {
               const next = priests.map((p) =>
                 p.id === priestId ? { ...p, ordinaryAcolytes: nextOrdinaries } : p,
@@ -3007,6 +3197,53 @@ export default function App() {
               updateChapels(OFFICIAL_CHAPEL_SLOTS);
               showToast('Chapels restored to base template');
             }}
+          />
+        )}
+
+        {activeTab === 'special_masses' && (
+          <SpecialMassesView
+            folders={specialFolders}
+            schedules={specialMasses}
+            brothers={brothers}
+            priests={priests}
+            rules={rules}
+            onCreateFolder={(name, description) => {
+              const id = `folder-${Date.now()}`;
+              const created: SpecialMassFolder = {
+                id,
+                name,
+                description,
+                createdAtIso: new Date().toISOString(),
+              };
+              setSpecialFolders((prev) => [...prev, created]);
+              showToast(`Carpeta "${name}" creada`);
+              return id;
+            }}
+            onRenameFolder={(folderId, name) => {
+              setSpecialFolders((prev) =>
+                prev.map((f) => (f.id === folderId ? { ...f, name } : f)),
+              );
+              showToast('Carpeta renombrada');
+            }}
+            onDeleteFolder={(folderId) => {
+              setSpecialFolders((prev) => prev.filter((f) => f.id !== folderId));
+              setSpecialMasses((prev) => prev.filter((s) => s.folderId !== folderId));
+              showToast('Carpeta eliminada');
+            }}
+            onSaveSchedule={(updated) => {
+              setSpecialMasses((prev) =>
+                prev.map((s) => (s.id === updated.id ? updated : s)),
+              );
+            }}
+            onCreateSchedule={(created) => {
+              setSpecialMasses((prev) => [created, ...prev]);
+              showToast(`Programa "${created.title}" creado`);
+            }}
+            onDeleteSchedule={(scheduleId) => {
+              setSpecialMasses((prev) => prev.filter((s) => s.id !== scheduleId));
+              showToast('Programa eliminado');
+            }}
+            onNotify={(msg) => showToast(msg)}
           />
         )}
 

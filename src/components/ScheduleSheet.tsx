@@ -446,7 +446,7 @@ export function ScheduleSheet({
                       )
                     : { leaveBlank: false, requiredGroup: null };
                   const shouldLeaveBlank =
-                    slotPolicy.leaveBlank || (!isMain && (isOpen || isNoAcolytePriest));
+                    slotPolicy.leaveBlank || isNoAcolytePriest || (!isMain && isOpen);
 
                   const priestNames = activePriests.map((p) => p.name);
                   const priestOptions =
@@ -961,6 +961,9 @@ export function ScheduleSheet({
                               className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
+                              {val2.trim() && !opts2.some((opt) => opt.brother.name === val2) && (
+                                <option value={val2}>{formatSheetName(val2)}</option>
+                              )}
                               {opts2.map((opt) => (
                                 <option key={opt.brother.id} value={opt.brother.name}>
                                   {opt.label}
@@ -1047,6 +1050,14 @@ export function ScheduleSheet({
                               className={`w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
+                              {week2SundaySecondVal.trim() &&
+                                !week2SundaySecondOpts.some(
+                                  (opt) => opt.brother.name === week2SundaySecondVal,
+                                ) && (
+                                  <option value={week2SundaySecondVal}>
+                                    {formatSheetName(week2SundaySecondVal)}
+                                  </option>
+                                )}
                               {week2SundaySecondOpts.map((opt) => (
                                 <option key={opt.brother.id} value={opt.brother.name}>
                                   {opt.label}
