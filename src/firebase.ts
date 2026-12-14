@@ -26,10 +26,22 @@ import firebaseConfig from '../firebase-applet-config.json';
 import { Brother, ChapelSlot, LiturgicalRule, Priest, WeeklySchedule } from './types/liturgy';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const dbId = (firebaseConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId;
+export const hasFirestoreConfigured = Boolean(dbId);
+export const db = dbId ? getFirestore(app, dbId) : getFirestore(app);
 export const auth = getAuth(app);
 
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/spreadsheets.readonly',
+] as const;
+
 const googleProvider = new GoogleAuthProvider();
+WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
+
+// In-memory only cache for Google Workspace OAuth access token (never stored in localStorage/sessionStorage)
+let cachedWorkspaceAccessToken: string | null = null;
+let isSigningInWorkspace = false;
 
 export enum OperationType {
   CREATE = 'create',
@@ -84,6 +96,7 @@ export function handleFirestoreError(
 }
 
 export async function testConnection(): Promise<void> {
+  if (!hasFirestoreConfigured) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -94,20 +107,60 @@ export async function testConnection(): Promise<void> {
 }
 
 export function subscribeToAuth(callback: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, callback);
+  return onAuthStateChanged(auth, (user) => {
+    if (!user && !isSigningInWorkspace) {
+      cachedWorkspaceAccessToken = null;
+    }
+    callback(user);
+  });
+}
+
+export function getWorkspaceAccessToken(): string | null {
+  return cachedWorkspaceAccessToken;
+}
+
+export function clearWorkspaceAccessToken(): void {
+  cachedWorkspaceAccessToken = null;
 }
 
 export async function googleSignIn(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  await ensureUserWorkspace(result.user);
-  return result.user;
+  try {
+    isSigningInWorkspace = true;
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedWorkspaceAccessToken = credential.accessToken;
+    }
+    await ensureUserWorkspace(result.user);
+    return result.user;
+  } finally {
+    isSigningInWorkspace = false;
+  }
+}
+
+export async function signInWithGoogleWorkspace(): Promise<{ user: User; accessToken: string }> {
+  try {
+    isSigningInWorkspace = true;
+    const result = await signInWithPopup(auth, googleProvider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Could not obtain Google Drive / Sheets access token.');
+    }
+    cachedWorkspaceAccessToken = credential.accessToken;
+    await ensureUserWorkspace(result.user);
+    return { user: result.user, accessToken: credential.accessToken };
+  } finally {
+    isSigningInWorkspace = false;
+  }
 }
 
 export async function logoutUser(): Promise<void> {
+  cachedWorkspaceAccessToken = null;
   await signOut(auth);
 }
 
 export async function ensureUserWorkspace(user: User): Promise<void> {
+  if (!hasFirestoreConfigured) return;
   const userPath = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
   try {
@@ -132,6 +185,7 @@ export async function saveCloudConfig(
   configType: ConfigType,
   items: Brother[] | LiturgicalRule[] | ChapelSlot[] | Priest[],
 ): Promise<void> {
+  if (!hasFirestoreConfigured) return;
   const path = `users/${uid}/configs/${configType}`;
   const ref = doc(db, 'users', uid, 'configs', configType);
   try {
@@ -162,6 +216,7 @@ export async function saveCloudConfig(
 }
 
 export async function saveCloudSchedule(uid: string, schedule: WeeklySchedule): Promise<void> {
+  if (!hasFirestoreConfigured) return;
   const path = `users/${uid}/schedules/${schedule.id}`;
   const ref = doc(db, 'users', uid, 'schedules', schedule.id);
   try {
@@ -206,6 +261,7 @@ export async function saveCloudSchedule(uid: string, schedule: WeeklySchedule): 
 }
 
 export async function deleteCloudSchedule(uid: string, scheduleId: string): Promise<void> {
+  if (!hasFirestoreConfigured) return;
   const path = `users/${uid}/schedules/${scheduleId}`;
   try {
     await deleteDoc(doc(db, 'users', uid, 'schedules', scheduleId));
@@ -223,6 +279,9 @@ export interface LoadedWorkspace {
 }
 
 export async function loadCloudWorkspace(uid: string): Promise<LoadedWorkspace> {
+  if (!hasFirestoreConfigured) {
+    return { brothers: null, rules: null, chapels: null, priests: null, schedules: [] };
+  }
   const configsPath = `users/${uid}/configs`;
   const schedulesPath = `users/${uid}/schedules`;
 
@@ -259,7 +318,7 @@ export async function loadCloudWorkspace(uid: string): Promise<LoadedWorkspace> 
     const schedQuery = query(
       collection(db, 'users', uid, 'schedules'),
       where('ownerId', '==', uid),
-      limit(30),
+      limit(100),
     );
     const schedSnap = await getDocs(schedQuery);
     schedSnap.forEach((d) => {
@@ -279,8 +338,8 @@ export async function loadCloudWorkspace(uid: string): Promise<LoadedWorkspace> 
         gifts: [data.gifts?.[0] ?? '', data.gifts?.[1] ?? ''],
         homilies: Array.isArray(data.homilies) ? data.homilies : [],
         readers: Array.isArray(data.readers)
-          ? Array.from({ length: 7 }, (_, i) => data.readers[i] ?? '')
-          : ['', '', '', '', '', '', ''],
+          ? Array.from({ length: 8 }, (_, i) => data.readers[i] ?? '')
+          : ['', '', '', '', '', '', '', ''],
         crossBearer: [data.crossBearer?.[0] ?? '', data.crossBearer?.[1] ?? ''],
         prayersOfTheFaithful: Array.isArray(data.prayersOfTheFaithful)
           ? Array.from({ length: 7 }, (_, i) => data.prayersOfTheFaithful[i] ?? '')

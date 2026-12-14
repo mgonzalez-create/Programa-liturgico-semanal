@@ -607,6 +607,20 @@ export function findAssignmentConflict(
         { allowNoviceFallback: target.dayIndex !== 1 },
       );
       if (nextErr) return nextErr;
+      if (
+        target.dayIndex === 7 &&
+        schedule.prayersOfTheFaithful?.[6]?.trim() &&
+        normalizeText(schedule.prayersOfTheFaithful[6]) === norm
+      ) {
+        return `No permitido: ${clean} ya es el primer lector del domingo de la segunda semana.`;
+      }
+      if (
+        target.dayIndex === 6 &&
+        schedule.prayersOfTheFaithful?.[7]?.trim() &&
+        normalizeText(schedule.prayersOfTheFaithful[7]) === norm
+      ) {
+        return `No permitido: ${clean} ya es el segundo lector del domingo de la segunda semana.`;
+      }
     } else if (isExcluded) {
       return `No permitido: ${clean} está excluido y no puede hacer ningún acto litúrgico.`;
     }
@@ -682,6 +696,7 @@ export function findAssignmentConflict(
   }
 
   if (target.section === 'eucharisticHour') {
+    if (norm === 't.b.d.') return null;
     const otherIdx = target.index === 0 ? 1 : 0;
     const otherVal = schedule.eucharisticHour?.[otherIdx] ?? '';
     if (otherVal.trim() && normalizeText(otherVal) === norm) {
@@ -1209,7 +1224,7 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
         isBlockedService(existingCrossBearer[1] ?? '') ? '' : (existingCrossBearer[1] ?? ''),
       ]
     : ['', ''];
-  const sanitizedPrayers: string[] = Array.from({ length: 7 }, (_, idx) => {
+  const sanitizedPrayers: string[] = Array.from({ length: 8 }, (_, idx) => {
     const v = existingPrayersOfTheFaithful?.[idx] ?? '';
     const br = v.trim() ? brothersByNorm.get(normalizeText(v)) : undefined;
     if (!br) return '';
@@ -2032,7 +2047,7 @@ export function reconcileScheduleWithRoster(
     }
   }
 
-  const origPrayers = Array.from({ length: 7 }, (_, i) => schedule.prayersOfTheFaithful?.[i] ?? '');
+  const origPrayers = Array.from({ length: 8 }, (_, i) => schedule.prayersOfTheFaithful?.[i] ?? '');
   if (!schedule.prayersOfTheFaithful || schedule.prayersOfTheFaithful.length < 7) {
     changed = true;
   }
@@ -2060,6 +2075,14 @@ export function reconcileScheduleWithRoster(
     } else {
       seenNextWeekNorm.add(norm);
     }
+  }
+  if (
+    nextPrayers[6]?.trim() &&
+    nextPrayers[7]?.trim() &&
+    normalizeText(nextPrayers[6]) === normalizeText(nextPrayers[7])
+  ) {
+    nextPrayers[7] = '';
+    changed = true;
   }
 
   const rawCross: [string, string] = [
@@ -2091,7 +2114,7 @@ export function reconcileScheduleWithRoster(
 
   const hasEmptyReaderToFill =
     fillEmptyReaders &&
-    (nextReaders.some((r) => !r.trim()) || nextPrayers.some((r) => !r.trim()));
+    (nextReaders.some((r) => !r.trim()) || nextPrayers.slice(0, 7).some((r) => !r.trim()));
 
   if (!changed && !hasEmptyReaderToFill) {
     return schedule;
@@ -2697,7 +2720,12 @@ export function validateSchedule(
     });
     const eh0 = schedule.eucharisticHour[0]?.trim();
     const eh1 = schedule.eucharisticHour[1]?.trim();
-    if (eh0 && eh1 && normalizeText(eh0) === normalizeText(eh1)) {
+    if (
+      eh0 &&
+      eh1 &&
+      normalizeText(eh0) !== 't.b.d.' &&
+      normalizeText(eh0) === normalizeText(eh1)
+    ) {
       violations.push({
         id: 'v-eh-dup',
         severity: 'warning',

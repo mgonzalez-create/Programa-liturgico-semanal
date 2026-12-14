@@ -97,6 +97,12 @@ export interface HomilyAssignment {
   priest: string;
 }
 
+export interface CrossBearerEntry {
+  id: string;
+  date: string; // YYYY-MM-DD or short date label
+  brother: string;
+}
+
 export type AssignmentTarget =
   | { section: 'acolyte'; slotId: string }
   | { section: 'altarServer'; field: 'server1' | 'server2' | 'thurifer' }
@@ -120,10 +126,13 @@ export interface WeeklySchedule {
   altarServers: AltarServersAssignment;
   gifts: [string, string];
   homilies?: HomilyAssignment[];
-  readers?: string[]; // 0..6 Mon..Sun 1st reader, 7 = Sunday 2nd reader (*)
+  readers?: string[]; // 0..6 Mon..Sun 1st reader, 7 = Sunday 2nd reader
   crossBearer?: [string, string]; // 2 upcoming Sundays
-  prayersOfTheFaithful?: string[]; // 7 days Mon..Sun next week
+  extraCrossBearers?: CrossBearerEntry[]; // additional feastday Cross-Bearer rows
+  prayersOfTheFaithful?: string[]; // 0..6 Mon..Sun next week 1st reader, 7 = next week Sun 2nd reader
   eucharisticHour?: [string, string];
+  readerDayLabels?: Record<number, string>; // custom feastday display labels for week 1 (0..6)
+  nextReaderDayLabels?: Record<number, string>; // custom feastday display labels for week 2 (0..6)
   notes: string;
   updatedAtIso: string;
 }

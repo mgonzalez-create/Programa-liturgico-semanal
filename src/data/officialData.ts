@@ -346,6 +346,6 @@ export const OFFICIAL_RULES: LiturgicalRule[] = [
 ];
 
 export const DEFAULT_TEMPLATE_NOTES =
-  '*All readings and the sung Alleluia verse should be practiced beforehand. Novices with your assistant.\n' +
-  '*There will be acolyte practice on Sunday after lunch or dinner.\n' +
-  'Please be sure ask Br. José Luis Laporta if you have any doubts.';
+  'Readings: Latin* / *Spanish\n' +
+  'All readings and the sung Alleluia verse should be practiced beforehand.\n' +
+  'Please be sure ask Br. Luca Giacometti if you have any doubts.';

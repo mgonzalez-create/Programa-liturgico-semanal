@@ -1,8 +1,9 @@
 import { User } from 'firebase/auth';
-import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, LogOut, RefreshCw, Save, Trash2, AlertTriangle } from 'lucide-react';
+import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, LogOut, RefreshCw, Save, Trash2, Upload, AlertTriangle } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
 import { CongregationCalendarView } from './components/CongregationCalendarView';
+import { ImportSchedulesModal } from './components/ImportSchedulesModal';
 import { LoginScreen } from './components/LoginScreen';
 import { PriestsView } from './components/PriestsView';
 import { ReadersView } from './components/ReadersView';
@@ -20,6 +21,7 @@ import {
   deleteCloudSchedule,
   ensureUserWorkspace,
   googleSignIn,
+  hasFirestoreConfigured,
   loadCloudWorkspace,
   logoutUser,
   saveCloudConfig,
@@ -27,7 +29,7 @@ import {
   subscribeToAuth,
   testConnection,
 } from './firebase';
-import { Brother, ChapelSlot, HomilyAssignment, LiturgicalRule, Priest, WeekType, WeeklySchedule } from './types/liturgy';
+import { Brother, ChapelSlot, CrossBearerEntry, HomilyAssignment, LiturgicalRule, Priest, WeekType, WeeklySchedule } from './types/liturgy';
 import { addDays, formatHomilyDateLabel, formatIsoDate, getLiturgicalWeekInfo, getMondayOfWeek, parseIsoDate } from './utils/liturgicalCalendar';
 import {
   canBrotherRead,
@@ -57,15 +59,40 @@ const LS_KEYS = {
 const SESSION_AUTH_KEY = 'ordo_sacristy_session_v1';
 const SACRISTY_PASSWORD = 'LCsacristy';
 
+function isStrayDateOrWeekday(text: string): boolean {
+  const n = text.trim().toLowerCase();
+  if (!n) return false;
+  if (/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b/.test(n)) {
+    return true;
+  }
+  if (/^(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b.*\d/.test(n)) {
+    return true;
+  }
+  return false;
+}
+
+function isBogusMassPlace(place: string): boolean {
+  const n = place.trim().toLowerCase();
+  if (!n) return false;
+  if (/^(homil|altar\s*server|community$|gifts$|readers$|cross[\s-]*bearer|eucharistic|prayers|notes$|latin|through the kingdom)/.test(n)) {
+    return true;
+  }
+  if (isStrayDateOrWeekday(n)) return true;
+  if (/^(t\.?b\.?d\.?|open|deacon|\d{1,2}:\d{2})$/.test(n)) return true;
+  if (/^(fr\.|br\.)\s*/.test(n)) return true;
+  return false;
+}
+
 function migrateChapels(list: ChapelSlot[]): ChapelSlot[] {
+  const sanitizedList = list.filter((c) => !isBogusMassPlace(c.place));
   const novicesSlot =
-    list.find((c) => c.id === 'novices-chapel-730') ??
+    sanitizedList.find((c) => c.id === 'novices-chapel-730') ??
     OFFICIAL_CHAPEL_SLOTS.find((c) => c.id === 'novices-chapel-730');
 
   // Remove Fr. Matthew Schneider & Fr. Miguel de la Torre, and ensure Fr. John Studer & Fr. Santiago Villafaña are placed
-  const hasStuder = list.some((c) => c.priest.toLowerCase().includes('studer'));
-  const hasVillafana = list.some((c) => c.priest.toLowerCase().includes('villaf'));
-  let updated = list.map((c) => {
+  const hasStuder = sanitizedList.some((c) => c.priest.toLowerCase().includes('studer'));
+  const hasVillafana = sanitizedList.some((c) => c.priest.toLowerCase().includes('villaf'));
+  let updated = sanitizedList.map((c) => {
     const pLower = c.priest.toLowerCase();
     if (pLower.includes('matthew') || pLower.includes('schneider')) {
       return {
@@ -170,7 +197,74 @@ function migrateScheduleOrder(
   s: WeeklySchedule,
   brotherList: Brother[] = OFFICIAL_BROTHERS,
 ): WeeklySchedule {
-  let rows = [...s.massSchedule];
+  const resolveRescuedHomilyDate = (rawDate: string): string => {
+    const clean = rawDate.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+    const months = [
+      'january', 'february', 'march', 'april', 'may', 'june',
+      'july', 'august', 'september', 'october', 'november', 'december',
+    ];
+    const m = clean.match(/\b([a-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/i);
+    if (m) {
+      const mIdx = months.findIndex((name) => name.startsWith(m[1].toLowerCase().slice(0, 3)));
+      const day = Number(m[2]);
+      if (mIdx >= 0 && day >= 1 && day <= 31) {
+        const base = parseIsoDate(s.startDate);
+        let yr = base.getUTCFullYear();
+        if (base.getUTCMonth() === 11 && mIdx === 0) yr += 1;
+        if (base.getUTCMonth() === 0 && mIdx === 11) yr -= 1;
+        return formatIsoDate(new Date(Date.UTC(yr, mIdx, day)));
+      }
+    }
+    return clean;
+  };
+
+  const rescuedHomilies: HomilyAssignment[] = [...(s.homilies ?? [])].filter((h) => {
+    const p = h.priest.trim();
+    return (
+      p &&
+      !isStrayDateOrWeekday(h.date) &&
+      !isStrayDateOrWeekday(p) &&
+      !/^(open|\d{1,2}:\d{2})$/i.test(p)
+    );
+  });
+
+  for (const r of s.massSchedule) {
+    if (isStrayDateOrWeekday(r.place) && !/^(monday|tuesday|wednesday|thursday|friday|saturday|sunday)/i.test(r.place.trim())) {
+      const pClean = r.priest.trim();
+      const tClean = r.time.trim();
+      const candPriest =
+        pClean && pClean.toLowerCase() !== 'open' && !/^\d{1,2}:\d{2}$/.test(pClean)
+          ? pClean
+          : tClean && !/^\d{1,2}:\d{2}$/.test(tClean) && tClean.toLowerCase() !== 'open'
+            ? tClean
+            : '';
+      if (candPriest && !isStrayDateOrWeekday(candPriest)) {
+        const normalizedDate = resolveRescuedHomilyDate(r.place);
+        const label = formatHomilyDateLabel(normalizedDate);
+        const alreadyExists = rescuedHomilies.some(
+          (h) =>
+            formatHomilyDateLabel(h.date).toLowerCase() === label.toLowerCase() &&
+            h.priest.trim().toLowerCase() === candPriest.toLowerCase(),
+        );
+        if (!alreadyExists) {
+          rescuedHomilies.push({
+            id: `rescued-${r.slotId}-${Math.random().toString(36).slice(2, 6)}`,
+            date: normalizedDate,
+            priest: candPriest,
+          });
+        }
+      }
+    }
+  }
+
+  let rows = s.massSchedule.filter((r) => {
+    if (isBogusMassPlace(r.place)) return false;
+    if (r.slotId.startsWith('imported-') && (!r.place.trim() || (!r.acolyte.trim() && r.priest.trim().toLowerCase() === 'open'))) {
+      return false;
+    }
+    return true;
+  });
   const hasStuder = rows.some((m) => m.priest.toLowerCase().includes('studer'));
   const hasVillafana = rows.some((m) => m.priest.toLowerCase().includes('villaf'));
 
@@ -248,8 +342,17 @@ function migrateScheduleOrder(
     rows = reordered;
   }
 
-  const cleanedNotes = s.notes.replace(/\s*Humanists with Fr\. Miguel\./gi, '');
-  return { ...s, massSchedule: rows, notes: cleanedNotes };
+  let cleanedNotes = s.notes.replace(/\s*Humanists with Fr\. Miguel\./gi, '');
+  if (
+    cleanedNotes.includes('Br. José Luis Laporta') &&
+    cleanedNotes.includes('acolyte practice on Sunday')
+  ) {
+    cleanedNotes =
+      'Readings: Latin* / *Spanish\n' +
+      'All readings and the sung Alleluia verse should be practiced beforehand.\n' +
+      'Please be sure ask Br. Luca Giacometti if you have any doubts.';
+  }
+  return { ...s, massSchedule: rows, homilies: rescuedHomilies, notes: cleanedNotes };
 }
 
 const INITIAL_PREACHED_EUCHARISTIC_IDS = new Set([
@@ -465,6 +568,12 @@ export default function App() {
   const [homiliesBoxOpen, setHomiliesBoxOpen] = useState(false);
   const [homilyDraftDate, setHomilyDraftDate] = useState('');
   const [lcDirectivesOpen, setLcDirectivesOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+
+  const savedScheduleIds = useMemo(
+    () => new Set(savedSchedules.map((s) => s.id)),
+    [savedSchedules],
+  );
 
   const savedCopyForActive = useMemo(
     () => savedSchedules.find((s) => s.id === activeSchedule.id),
@@ -694,6 +803,47 @@ export default function App() {
     });
   };
 
+  const handleAddExtraCrossBearer = (date: string, brotherName: string) => {
+    const cleanDate = date.trim();
+    if (!cleanDate) return;
+    const entry: CrossBearerEntry = {
+      id: `cb-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      date: cleanDate,
+      brother: brotherName.trim(),
+    };
+    setActiveSchedule((prev) => ({
+      ...prev,
+      extraCrossBearers: [...(prev.extraCrossBearers ?? []), entry].sort((a, b) =>
+        a.date.localeCompare(b.date),
+      ),
+    }));
+  };
+
+  const handleChangeExtraCrossBearerDate = (entryId: string, date: string) => {
+    setActiveSchedule((prev) => ({
+      ...prev,
+      extraCrossBearers: (prev.extraCrossBearers ?? [])
+        .map((c) => (c.id === entryId ? { ...c, date } : c))
+        .sort((a, b) => a.date.localeCompare(b.date)),
+    }));
+  };
+
+  const handleChangeExtraCrossBearerBrother = (entryId: string, brotherName: string) => {
+    setActiveSchedule((prev) => ({
+      ...prev,
+      extraCrossBearers: (prev.extraCrossBearers ?? []).map((c) =>
+        c.id === entryId ? { ...c, brother: brotherName } : c,
+      ),
+    }));
+  };
+
+  const handleRemoveExtraCrossBearer = (entryId: string) => {
+    setActiveSchedule((prev) => ({
+      ...prev,
+      extraCrossBearers: (prev.extraCrossBearers ?? []).filter((c) => c.id !== entryId),
+    }));
+  };
+
   const handleChangePrayersOfTheFaithful = (dayIndex: number, brotherName: string) => {
     const conflict = findAssignmentConflict(
       activeSchedule,
@@ -724,10 +874,10 @@ export default function App() {
     }
     setSyncError(null);
     setActiveSchedule((prev) => {
-      const base =
-        prev.prayersOfTheFaithful && prev.prayersOfTheFaithful.length === 7
-          ? [...prev.prayersOfTheFaithful]
-          : Array(7).fill('');
+      const base = Array.from(
+        { length: 8 },
+        (_, i) => prev.prayersOfTheFaithful?.[i] ?? '',
+      );
       base[dayIndex] = brotherName;
       return { ...prev, prayersOfTheFaithful: base };
     });
@@ -770,6 +920,15 @@ export default function App() {
       homilies: (prev.homilies ?? []).map((h) =>
         h.id === homilyId ? { ...h, priest: priestName } : h,
       ),
+    }));
+  };
+
+  const handleChangeHomilyDate = (homilyId: string, date: string) => {
+    setActiveSchedule((prev) => ({
+      ...prev,
+      homilies: (prev.homilies ?? [])
+        .map((h) => (h.id === homilyId ? { ...h, date } : h))
+        .sort((a, b) => a.date.localeCompare(b.date)),
     }));
   };
 
@@ -841,7 +1000,12 @@ export default function App() {
       existingHomilies: activeSchedule.homilies,
       existingEucharisticHour: activeSchedule.eucharisticHour,
     });
-    setActiveSchedule(regenerated);
+    setActiveSchedule({
+      ...regenerated,
+      ...(activeSchedule.extraCrossBearers?.length
+        ? { extraCrossBearers: activeSchedule.extraCrossBearers }
+        : {}),
+    });
   };
 
   const handleSaveSchedule = async () => {
@@ -860,7 +1024,7 @@ export default function App() {
     setActiveSchedule(toSave);
 
     try {
-      if (user) {
+      if (user && hasFirestoreConfigured) {
         await saveCloudSchedule(user.uid, toSave);
         showToast(
           wasAlreadySaved
@@ -893,6 +1057,45 @@ export default function App() {
         setSyncError(err instanceof Error ? err.message : 'Error deleting from Firestore.');
       }
     }
+  };
+
+  const handleImportWeeks = async (incoming: WeeklySchedule[]) => {
+    if (incoming.length === 0) return;
+    setSyncError(null);
+    const cleanedIncoming = incoming.map((imp) => ({
+      ...migrateScheduleOrder(imp, brothers),
+      updatedAtIso: new Date().toISOString(),
+    }));
+    const byId = new Map<string, WeeklySchedule>();
+    for (const s of savedSchedules) byId.set(s.id, s);
+    for (const imp of cleanedIncoming) {
+      byId.set(imp.id, imp);
+    }
+    const nextSaved = Array.from(byId.values()).sort((a, b) =>
+      b.startDate.localeCompare(a.startDate),
+    );
+    setSavedSchedules(nextSaved);
+    localStorage.setItem(LS_KEYS.schedules, JSON.stringify(nextSaved));
+
+    // If active week was imported, update it on screen too
+    const updatedActive = cleanedIncoming.find((s) => s.id === activeSchedule.id);
+    if (updatedActive) {
+      setActiveSchedule(updatedActive);
+    }
+
+    if (user && hasFirestoreConfigured) {
+      try {
+        for (const imp of cleanedIncoming) {
+          await saveCloudSchedule(user.uid, imp);
+        }
+      } catch (err) {
+        setSyncError(err instanceof Error ? err.message : 'Error syncing imported weeks to cloud.');
+      }
+    }
+
+    showToast(
+      `Imported ${incoming.length} ${incoming.length === 1 ? 'week' : 'weeks'} into rotation history`,
+    );
   };
 
   // Config mutators with optional cloud persistence
@@ -1266,6 +1469,14 @@ export default function App() {
                             : 'Saved in History'}
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => setImportModalOpen(true)}
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5 text-indigo-700" />
+                    Import Past Weeks (Drive / Excel / Device)
+                  </button>
                   <p className="text-[11px] text-slate-500">
                     {!savedCopyForActive
                       ? 'Save this week to include it in the varied rotation history.'
@@ -1819,7 +2030,14 @@ export default function App() {
                   <h2 className="text-sm font-semibold text-slate-900">
                     Saved Weeks History ({savedSchedules.length})
                   </h2>
-                  <span className="text-xs text-slate-500">Rotation basis</span>
+                  <button
+                    type="button"
+                    onClick={() => setImportModalOpen(true)}
+                    className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
+                  >
+                    <Upload className="w-3 h-3" />
+                    Import
+                  </button>
                 </div>
                 {savedSchedules.length === 0 ? (
                   <div className="px-5 py-4 text-xs text-slate-500">
@@ -1855,7 +2073,7 @@ export default function App() {
                               setSyncError(null);
                               setActiveSchedule(
                                 reconcileScheduleWithRoster(
-                                  s,
+                                  migrateScheduleOrder(s, brothers),
                                   brothers,
                                   chapels,
                                   rules,
@@ -1903,7 +2121,11 @@ export default function App() {
                 )}
                 <div className="px-5 py-2.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-500">
-                    {user ? `Cloud: ${user.displayName?.split(' ')[0] || 'Google'}` : 'Saved locally'}
+                    {user
+                      ? hasFirestoreConfigured
+                        ? `Cloud: ${user.displayName?.split(' ')[0] || 'Google'}`
+                        : `Google: ${user.displayName?.split(' ')[0] || 'Connected'} · Local`
+                      : 'Saved locally'}
                   </span>
                   <button
                     type="button"
@@ -1911,7 +2133,11 @@ export default function App() {
                     onClick={handleAuthAction}
                     className="text-[11px] font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
                   >
-                    {user ? 'Disconnect Google' : 'Sync with Google'}
+                    {user
+                      ? 'Disconnect Google'
+                      : hasFirestoreConfigured
+                        ? 'Sync with Google'
+                        : 'Connect Google Drive'}
                   </button>
                 </div>
               </div>
@@ -2123,8 +2349,15 @@ export default function App() {
                   });
                 }}
                 onChangeHomilyPriest={handleChangeHomilyPriest}
+                onChangeHomilyDate={handleChangeHomilyDate}
+                onAddHomily={handleAddHomily}
+                onRemoveHomily={handleRemoveHomily}
                 onChangeReader={handleChangeReader}
                 onChangeCrossBearer={handleChangeCrossBearer}
+                onAddExtraCrossBearer={handleAddExtraCrossBearer}
+                onChangeExtraCrossBearerDate={handleChangeExtraCrossBearerDate}
+                onChangeExtraCrossBearerBrother={handleChangeExtraCrossBearerBrother}
+                onRemoveExtraCrossBearer={handleRemoveExtraCrossBearer}
                 onChangePrayersOfTheFaithful={handleChangePrayersOfTheFaithful}
                 onChangeEucharisticHour={handleChangeEucharisticHour}
                 onChangeNotes={(notes) => {
@@ -2296,6 +2529,16 @@ export default function App() {
           />
         )}
       </main>
+
+      <ImportSchedulesModal
+        isOpen={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        brothers={brothers}
+        chapels={chapels}
+        priests={priests}
+        existingScheduleIds={savedScheduleIds}
+        onImportWeeks={handleImportWeeks}
+      />
     </div>
   );
 }

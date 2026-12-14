@@ -3,135 +3,333 @@ import { WeeklySchedule } from '../types/liturgy';
 import { formatHomilyDateLabel, getLiturgicalWeekInfo } from './liturgicalCalendar';
 import { formatSheetName } from './schedulerEngine';
 
+function isStrayWeekday(text: string): boolean {
+  return /^(monday|tuesday|wednesday|thursday|friday|saturday|sunday|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b/i.test(
+    text.trim(),
+  );
+}
+
 function getSortedHomilies(schedule: WeeklySchedule) {
   return [...(schedule.homilies ?? [])]
-    .filter((h) => h.date.trim() || h.priest.trim())
+    .filter(
+      (h) =>
+        (h.date.trim() || h.priest.trim()) &&
+        !isStrayWeekday(h.date) &&
+        !isStrayWeekday(h.priest) &&
+        !/^(open|\d{1,2}:\d{2})$/i.test(h.priest.trim()),
+    )
     .sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/**
- * Generates a 9-column matrix (A..I) matching the Google Sheet template
- * (https://docs.google.com/spreadsheets/d/12IyPrqGyaf_S9EsESVM3vvXiTccQHEOngFrivboKuuo/edit)
- * Dynamically accommodates additional Mass Schedule rows and Homilies rows below Gifts.
- */
-export function buildTemplateMatrix(schedule: WeeklySchedule): string[][] {
-  const lit = getLiturgicalWeekInfo(schedule.startDate);
-  const massRowsCount = schedule.massSchedule.length;
-  const offset = Math.max(0, massRowsCount - 14);
-  const homilies = getSortedHomilies(schedule);
-  const homilyDataRows = Math.max(1, homilies.length);
-  const homilyShift = 2 + homilyDataRows; // 1 header ('Homilies') + data rows + 1 blank separator
-  const totalRows = 57 + offset + homilyShift;
-  const rows: string[][] = Array.from({ length: totalRows }, () => Array(9).fill(''));
+function getSortedExtraCrossBearers(schedule: WeeklySchedule) {
+  return [...(schedule.extraCrossBearers ?? [])]
+    .filter((c) => c.date.trim() || c.brother.trim())
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
 
-  const set = (r1Indexed: number, col0Indexed: number, value: string) => {
-    rows[r1Indexed - 1][col0Indexed] = value;
+function isStrayNonMassPlace(place: string): boolean {
+  const n = place.trim().toLowerCase();
+  if (!n) return false;
+  if (/^(homil|altar\s*server|community$|gifts$|readers$|cross[\s-]*bearer|eucharistic|prayers|notes$|latin|through the kingdom)/.test(n)) {
+    return true;
+  }
+  if (isStrayWeekday(n)) return true;
+  if (/^(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\b.*\d/.test(n)) {
+    return true;
+  }
+  if (/^(t\.?b\.?d\.?|open|deacon|\d{1,2}:\d{2})$/.test(n)) return true;
+  if (/^(fr\.|br\.)\s*/.test(n)) return true;
+  return false;
+}
+
+function getCleanMassSchedule(schedule: WeeklySchedule) {
+  return schedule.massSchedule.filter((row) => {
+    if (isStrayNonMassPlace(row.place)) return false;
+    if (row.slotId.startsWith('imported-') && !row.place.trim()) return false;
+    return true;
+  });
+}
+
+function getNoteLines(notes: string): string[] {
+  return notes.split('\n').filter((line) => line.trim().length > 0);
+}
+
+function formatReaderExportName(rawName: string, dayIndex: number): string {
+  const clean = formatSheetName(rawName).trim();
+  if (!clean) return '';
+  if (dayIndex === 0 || dayIndex === 4) {
+    return clean.endsWith('*') ? clean : `${clean}*`;
+  }
+  if (dayIndex === 1) {
+    return clean.startsWith('*') ? clean : `*${clean}`;
+  }
+  return clean;
+}
+
+function formatSpecialOrName(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return '';
+  if (clean === 'T.B.D.' || !/^br\.\s*/i.test(clean)) {
+    return clean === 'T.B.D.' ? clean : formatSheetName(clean);
+  }
+  return formatSheetName(clean);
+}
+
+// Style IDs in stylesXml:
+// 0: Normal 14pt left
+// 1: Bold 12pt center (Thy Kingdom Come! / Closing)
+// 2: Normal 18pt center underlined (Liturgical Week Heading)
+// 3: Italic 16pt center (Date Range)
+// 4: Bold 14pt center
+// 5: Bold 14pt left
+// 6: Normal 14pt center
+// 7: Bold 16pt center (Notes heading)
+// 8: Bold 16pt left underlined (Section headings: Homily, Altar Servers, Community, Gifts, Cross-Bearer, Eucharistic Hour, Readers)
+// 9: Normal 15pt center wrap (Notes body)
+// 10: Bold 15pt center underlined (Mass Schedule, Place, Time, Priest, Acolyte)
+
+interface SheetBuildResult {
+  matrix: string[][];
+  styles: Map<string, number>;
+  intCells: Set<string>;
+  merges: string[];
+  headerRowIdx: number;
+  notesBodyRows: Set<number>;
+}
+
+function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
+  const lit = getLiturgicalWeekInfo(schedule.startDate);
+  const cleanMass = getCleanMassSchedule(schedule);
+  const homilies = getSortedHomilies(schedule);
+  const extraCross = getSortedExtraCrossBearers(schedule);
+  const noteLines = getNoteLines(schedule.notes);
+
+  const cells = new Map<string, string>();
+  const styles = new Map<string, number>();
+  const intCells = new Set<string>();
+  const merges: string[] = [];
+  const notesBodyRows = new Set<number>();
+
+  let maxRow = 1;
+
+  const setCell = (r1: number, c0: number, val: string, styleId = 0, isInt = false) => {
+    const key = `${r1}:${c0}`;
+    if (val !== '') {
+      cells.set(key, val);
+    }
+    styles.set(key, styleId);
+    if (isInt) intCells.add(key);
+    if (r1 > maxRow) maxRow = r1;
   };
 
-  set(3, 1, 'Thy Kingdom Come!');
-  set(4, 1, schedule.liturgicalWeekEn);
-  set(5, 1, schedule.dateRangeLabel);
-  set(7, 2, 'Mass Schedule');
+  // R3-R5: Header block
+  setCell(3, 1, 'Thy Kingdom Come!', 1);
+  merges.push('B3:I3');
 
-  // Row 9 headers
-  set(9, 1, 'Place');
-  set(9, 2, '  Time');
-  set(9, 3, 'Priest ');
-  set(9, 5, 'Acolyte');
+  setCell(4, 1, schedule.liturgicalWeekEn, 2);
+  merges.push('B4:I4');
 
-  // Rows 10..(23+offset) Mass Schedule
-  schedule.massSchedule.forEach((slot, idx) => {
+  setCell(5, 1, schedule.dateRangeLabel, 3);
+  merges.push('B5:I5');
+
+  // R7: Mass Schedule
+  setCell(7, 2, 'Mass Schedule', 10);
+  merges.push('C7:G7');
+
+  // R9: Column headers
+  setCell(9, 1, 'Place', 10);
+  setCell(9, 2, '  Time', 10);
+  setCell(9, 3, 'Priest ', 10);
+  merges.push('D9:E9');
+  setCell(9, 5, 'Acolyte', 10);
+  merges.push('F9:G9');
+
+  // R10.. Mass Schedule rows
+  cleanMass.forEach((slot, idx) => {
     const r = 10 + idx;
-    if (slot.place) set(r, 1, slot.place);
-    set(
+    if (slot.place) setCell(r, 1, slot.place, 5);
+    setCell(
       r,
       2,
       slot.time.startsWith(' ') || (slot.time === '6:35' && slot.place === 'RCMC Chapel')
         ? slot.time
         : `  ${slot.time}`,
+      6,
     );
-    set(r, 3, slot.priest);
-    if (slot.acolyte) set(r, 5, formatSheetName(slot.acolyte));
+    if (slot.priest) setCell(r, 3, slot.priest, 6);
+    merges.push(`D${r}:E${r}`, `F${r}:G${r}`);
+    if (slot.acolyte) setCell(r, 5, formatSheetName(slot.acolyte), 0);
   });
 
-  const s = (baseRow: number) => baseRow + offset;
-  const l = (baseRow: number) => baseRow + offset + homilyShift;
+  const bodyStartRow = 10 + cleanMass.length + 1;
 
-  // Section headers
-  set(s(25), 1, 'Altar Servers');
-  set(s(25), 4, 'Readers');
+  // Left Column: Homily -> Altar Servers -> Community -> Gifts -> Cross-Bearer -> Eucharistic Hour
+  let rLeft = bodyStartRow;
+  setCell(rLeft, 1, 'Homily', 8);
+  merges.push(`B${rLeft}:C${rLeft}`);
+  rLeft += 1;
 
-  // Altar Servers & Gifts (left) + Readers (right)
-  set(s(27), 1, 'Community');
-  set(s(28), 1, 'Altar Server:');
-  set(s(28), 2, formatSheetName(schedule.altarServers.server1));
-  set(s(29), 1, 'Altar Server:');
-  set(s(29), 2, formatSheetName(schedule.altarServers.server2));
-  set(s(30), 1, 'Thurifer:');
-  set(s(30), 2, formatSheetName(schedule.altarServers.thurifer));
+  if (homilies.length === 0) {
+    rLeft += 1;
+  } else {
+    homilies.forEach((h) => {
+      setCell(rLeft, 1, formatHomilyDateLabel(h.date), 5);
+      setCell(rLeft, 2, h.priest, 0);
+      merges.push(`C${rLeft}:D${rLeft}`);
+      rLeft += 1;
+    });
+  }
+  rLeft += 1; // blank separator
 
-  set(s(32), 1, 'Gifts');
-  set(s(32), 2, formatSheetName(schedule.gifts[0] ?? ''));
-  set(s(33), 2, formatSheetName(schedule.gifts[1] ?? ''));
+  setCell(rLeft, 1, 'Altar Servers', 8);
+  merges.push(`B${rLeft}:C${rLeft}`);
+  rLeft += 2; // blank row before Community
+
+  setCell(rLeft, 1, 'Community', 8);
+  merges.push(`B${rLeft}:C${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, 'Altar Server', 5);
+  setCell(rLeft, 2, formatSheetName(schedule.altarServers.server1), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, 'Altar Server', 5);
+  setCell(rLeft, 2, formatSheetName(schedule.altarServers.server2), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, 'Thurifer', 5);
+  setCell(rLeft, 2, formatSheetName(schedule.altarServers.thurifer), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 2; // blank row before Gifts
+
+  setCell(rLeft, 1, 'Gifts', 8);
+  setCell(rLeft, 2, formatSheetName(schedule.gifts[0] ?? ''), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+  setCell(rLeft, 2, formatSheetName(schedule.gifts[1] ?? ''), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 2; // blank row before Cross-Bearer
+
+  setCell(rLeft, 1, 'Cross-Bearer', 8);
+  merges.push(`B${rLeft}:C${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, lit.upcomingSundays[0] ?? '', 5);
+  setCell(rLeft, 2, formatSheetName(schedule.crossBearer?.[0] ?? ''), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, lit.upcomingSundays[1] ?? '', 5);
+  setCell(rLeft, 2, formatSheetName(schedule.crossBearer?.[1] ?? ''), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  extraCross.forEach((entry) => {
+    setCell(rLeft, 1, formatHomilyDateLabel(entry.date), 5);
+    setCell(rLeft, 2, formatSheetName(entry.brother), 0);
+    merges.push(`C${rLeft}:D${rLeft}`);
+    rLeft += 1;
+  });
+  rLeft += 1; // blank row before Eucharistic Hour
+
+  setCell(rLeft, 1, 'Eucharistic Hour', 8);
+  merges.push(`B${rLeft}:C${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, lit.upcomingThursdays[0] ?? '', 5);
+  setCell(rLeft, 2, formatSpecialOrName(schedule.eucharisticHour?.[0] ?? ''), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  setCell(rLeft, 1, lit.upcomingThursdays[1] ?? '', 5);
+  setCell(rLeft, 2, formatSpecialOrName(schedule.eucharisticHour?.[1] ?? ''), 0);
+  merges.push(`C${rLeft}:D${rLeft}`);
+  rLeft += 1;
+
+  // Right Column: Readers (Week 1 -> Prayers -> Week 2 -> Prayers)
+  let rRight = bodyStartRow;
+  setCell(rRight, 4, 'Readers', 8);
+  merges.push(`E${rRight}:F${rRight}`);
+  rRight += 2; // 1 blank line after Readers
 
   lit.currentWeekDays.forEach((d, idx) => {
-    const r = s(27) + idx;
-    set(r, 4, d.dayNameEn);
-    set(r, 5, String(d.dayNumber));
-    const readerName = schedule.readers?.[idx] ?? '';
-    if (readerName) set(r, 6, formatSheetName(readerName));
+    const label = schedule.readerDayLabels?.[idx]?.trim() || d.dayNameEn;
+    setCell(rRight, 4, label, 5);
+    setCell(rRight, 5, String(d.dayNumber), 4, true);
+    const rName = schedule.readers?.[idx] ?? '';
+    if (rName) setCell(rRight, 6, formatReaderExportName(rName, idx), 0);
+    rRight += 1;
   });
-  const sundaySecondReader = schedule.readers?.[7]?.trim() ?? '';
-  if (sundaySecondReader) {
-    set(s(34), 6, `*${formatSheetName(sundaySecondReader)}`);
+
+  const week1Sun2 = schedule.readers?.[7]?.trim() ?? '';
+  if (week1Sun2) {
+    setCell(rRight, 6, formatSheetName(week1Sun2), 0);
   }
+  rRight += 2; // blank row before Prayers of the Faithful
 
-  // Homilies directly below Gifts
-  set(s(35), 1, 'Homilies');
-  homilies.forEach((h, idx) => {
-    const r = s(36) + idx;
-    set(r, 1, formatHomilyDateLabel(h.date));
-    set(r, 2, h.priest);
-  });
-
-  // Cross-Bearer & Eucharistic Hour (left) + Prayers of the Faithful & Next-Week Readers (right)
-  set(l(36), 1, 'Cross-Bearer');
-  set(l(36), 4, 'Prayers of the Faithful');
-  set(l(36), 6, sundaySecondReader ? formatSheetName(sundaySecondReader) : 'Deacon');
-
-  set(l(37), 1, lit.upcomingSundays[0] ?? '');
-  if (schedule.crossBearer?.[0]) set(l(37), 2, formatSheetName(schedule.crossBearer[0]));
-  set(l(38), 1, lit.upcomingSundays[1] ?? '');
-  if (schedule.crossBearer?.[1]) set(l(38), 2, formatSheetName(schedule.crossBearer[1]));
+  setCell(rRight, 4, 'Prayers of the Faithful', 5);
+  if (week1Sun2) setCell(rRight, 6, formatSheetName(week1Sun2), 0);
+  rRight += 2; // blank row before Week 2
 
   lit.nextWeekDays.forEach((d, idx) => {
-    const r = l(38) + idx;
-    set(r, 4, d.dayNameEn);
-    set(r, 5, String(d.dayNumber));
-    const prayerName = schedule.prayersOfTheFaithful?.[idx] ?? '';
-    if (prayerName) set(r, 6, formatSheetName(prayerName));
+    const label = schedule.nextReaderDayLabels?.[idx]?.trim() || d.dayNameEn;
+    setCell(rRight, 4, label, 5);
+    setCell(rRight, 5, String(d.dayNumber), 4, true);
+    const pName = schedule.prayersOfTheFaithful?.[idx] ?? '';
+    if (pName) setCell(rRight, 6, formatReaderExportName(pName, idx), 0);
+    rRight += 1;
   });
 
-  set(l(41), 1, 'Eucharistic Hour ');
-  set(l(42), 1, lit.upcomingThursdays[0] ?? '');
-  set(l(42), 2, formatSheetName(schedule.eucharisticHour?.[0] ?? ''));
-  set(l(43), 1, lit.upcomingThursdays[1] ?? '');
-  set(l(43), 2, formatSheetName(schedule.eucharisticHour?.[1] ?? ''));
+  const week2Sun2 = schedule.prayersOfTheFaithful?.[7]?.trim() ?? '';
+  if (week2Sun2) {
+    setCell(rRight, 6, formatSheetName(week2Sun2), 0);
+  }
+  rRight += 2; // blank row before Week 2 Prayers of the Faithful
 
-  // Secondary Prayers / Deacon / Language label
-  set(l(47), 4, 'Prayers of the Faithful');
-  set(l(47), 6, 'Deacon');
-  set(l(49), 2, '*Latin - Spanish*-');
+  setCell(rRight, 4, 'Prayers of the Faithful', 5);
+  if (week2Sun2) setCell(rRight, 6, formatSheetName(week2Sun2), 0);
+  rRight += 1;
 
-  // Notes
-  set(l(52), 1, 'Notes');
-  const noteLines = schedule.notes.split('\n').filter((line) => line.trim().length > 0);
-  noteLines.slice(0, 3).forEach((line, idx) => {
-    set(l(53) + idx, 1, line);
+  // Footer: Notes + Closing (no *Latin - Spanish*-)
+  let rFooter = Math.max(rLeft, rRight) + 1;
+  setCell(rFooter, 1, 'Notes', 7);
+  merges.push(`B${rFooter}:I${rFooter}`);
+  rFooter += 1;
+
+  noteLines.forEach((line) => {
+    setCell(rFooter, 1, line, 9);
+    merges.push(`B${rFooter}:I${rFooter}`);
+    notesBodyRows.add(rFooter);
+    rFooter += 1;
   });
-  set(l(57), 1, 'Through the Kingdom of Christ to the Glory of God! ');
 
-  return rows;
+  rFooter += 1;
+  setCell(rFooter, 1, 'Through the Kingdom of Christ to the Glory of God!', 1);
+  merges.push(`B${rFooter}:I${rFooter}`);
+
+  const matrix: string[][] = Array.from({ length: maxRow }, () => Array(9).fill(''));
+  for (const [key, val] of cells.entries()) {
+    const [rStr, cStr] = key.split(':');
+    matrix[Number(rStr) - 1][Number(cStr)] = val;
+  }
+
+  return {
+    matrix,
+    styles,
+    intCells,
+    merges,
+    headerRowIdx: 9,
+    notesBodyRows,
+  };
+}
+
+/**
+ * Generates a 9-column matrix (A..I) matching the updated 2026 weekly schedule format.
+ */
+export function buildTemplateMatrix(schedule: WeeklySchedule): string[][] {
+  return buildSheetLayout(schedule).matrix;
 }
 
 export function matrixToCsv(matrix: string[][]): string {
@@ -176,70 +374,25 @@ function colLetter(col0: number): string {
 }
 
 /**
- * Generates an authentic .xlsx workbook preserving the exact Sorts Mill Goudy typography,
- * column widths, merged cells, alignments, and tab name ("Calendario semanal") of the original sheet.
+ * Generates an authentic .xlsx workbook preserving the Sorts Mill Goudy typography,
+ * underlines, column widths, merged cells, alignments, and tab name ("Calendario semanal").
  */
 export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
-  const matrix = buildTemplateMatrix(schedule);
-  const massCount = schedule.massSchedule.length;
-  const offset = Math.max(0, massCount - 14);
-  const massEndRow = 10 + massCount - 1;
-  const homilies = getSortedHomilies(schedule);
-  const homilyDataRows = Math.max(1, homilies.length);
-  const homilyShift = 2 + homilyDataRows;
-  const homilyHeaderRow = 35 + offset;
-  const homilyStartRow = 36 + offset;
-  const homilyEndRow = homilyStartRow + homilyDataRows - 1;
-
-  const getStyleIndex = (r1: number, c0: number): number => {
-    const b = r1 - offset;
-    const l = r1 - offset - homilyShift;
-    if (r1 === 3 || l === 57) return 1;
-    if (r1 === 4) return 2;
-    if (r1 === 5) return 3;
-    if (r1 === 7 || r1 === 9) return 4;
-    if (r1 >= 10 && r1 <= massEndRow) {
-      if (c0 === 1) return 5;
-      if (c0 === 2 || c0 === 3) return 6;
-      return 0;
-    }
-    if (b === 25 || l === 52) return 7;
-    if ((b === 27 || b === 32) && c0 === 1) return 8;
-    if ((b === 28 || b === 29 || b === 30) && c0 === 1) return 4;
-    if (b >= 27 && b <= 33 && c0 === 4) return 5;
-    if (b >= 27 && b <= 33 && c0 === 5) return 4;
-
-    if (r1 === homilyHeaderRow && c0 === 1) return 8;
-    if (r1 >= homilyStartRow && r1 <= homilyEndRow && c0 === 1) return 4;
-
-    if ((l === 36 || l === 41) && c0 === 1) return 8;
-    if ((l === 37 || l === 38 || l === 42 || l === 43) && c0 === 1) return 4;
-    if ((l === 36 || l === 47) && c0 === 4) return 5;
-    if ((l === 36 || l === 47) && c0 === 6) return 0;
-    if (l >= 38 && l <= 44 && c0 === 4) return 5;
-    if (l >= 38 && l <= 44 && c0 === 5) return 4;
-    if (l === 49) return 6;
-    if (l >= 53 && l <= 55) return 9;
-    return 0;
-  };
+  const layout = buildSheetLayout(schedule);
+  const { matrix, styles, intCells, merges, headerRowIdx, notesBodyRows } = layout;
 
   const rowXmlParts: string[] = [];
   for (let rIdx = 0; rIdx < matrix.length; rIdx++) {
     const r1 = rIdx + 1;
-    const l = r1 - offset - homilyShift;
     const rowCells = matrix[rIdx];
     const cellXml: string[] = [];
     for (let c0 = 0; c0 < rowCells.length; c0++) {
       const val = rowCells[c0];
       if (!val) continue;
+      const key = `${r1}:${c0}`;
       const ref = `${colLetter(c0)}${r1}`;
-      const styleId = getStyleIndex(r1, c0);
-      const b = r1 - offset;
-      const isInt =
-        /^\d+$/.test(val.trim()) &&
-        c0 === 5 &&
-        ((b >= 27 && b <= 33) || (l >= 38 && l <= 44));
-      if (isInt) {
+      const styleId = styles.get(key) ?? 0;
+      if (intCells.has(key) && /^\d+$/.test(val.trim())) {
         cellXml.push(`<c r="${ref}" s="${styleId}"><v>${val.trim()}</v></c>`);
       } else {
         cellXml.push(
@@ -248,57 +401,15 @@ export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
       }
     }
     const htAttr =
-      r1 === 9
-        ? ' ht="37.5" customHeight="1"'
-        : l === 53
-        ? ' ht="48" customHeight="1"'
-        : ' ht="20" customHeight="1"';
+      r1 === headerRowIdx
+        ? ' ht="34" customHeight="1"'
+        : notesBodyRows.has(r1)
+          ? ' ht="24" customHeight="1"'
+          : ' ht="20" customHeight="1"';
     if (cellXml.length > 0) {
       rowXmlParts.push(`<row r="${r1}"${htAttr}>${cellXml.join('')}</row>`);
     }
   }
-
-  const s = (r: number) => r + offset;
-  const l = (r: number) => r + offset + homilyShift;
-  const merges: string[] = [
-    'B3:I3',
-    'B4:I4',
-    'B5:I5',
-    'C7:G7',
-    'D9:E9',
-    'F9:G9',
-  ];
-  for (let r = 10; r <= massEndRow; r++) {
-    merges.push(`D${r}:E${r}`);
-    merges.push(`F${r}:G${r}`);
-  }
-  merges.push(
-    `B${s(25)}:C${s(25)}`,
-    `E${s(25)}:I${s(25)}`,
-    `B${s(27)}:C${s(27)}`,
-    `C${s(28)}:D${s(28)}`,
-    `C${s(29)}:D${s(29)}`,
-    `C${s(30)}:D${s(30)}`,
-    `C${s(32)}:D${s(32)}`,
-    `C${s(33)}:D${s(33)}`,
-    `B${homilyHeaderRow}:C${homilyHeaderRow}`,
-  );
-  for (let r = homilyStartRow; r <= homilyEndRow; r++) {
-    merges.push(`C${r}:D${r}`);
-  }
-  merges.push(
-    `C${l(37)}:D${l(37)}`,
-    `C${l(38)}:D${l(38)}`,
-    `B${l(41)}:C${l(41)}`,
-    `C${l(42)}:D${l(42)}`,
-    `C${l(43)}:D${l(43)}`,
-    `C${l(49)}:G${l(49)}`,
-    `B${l(52)}:I${l(52)}`,
-    `B${l(53)}:G${l(53)}`,
-    `B${l(54)}:I${l(54)}`,
-    `B${l(55)}:I${l(55)}`,
-    `B${l(57)}:I${l(57)}`,
-  );
 
   const sheetXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
@@ -322,29 +433,33 @@ export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
   const stylesXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<fonts count="7">` +
+    `<fonts count="10">` +
     `<font><sz val="14"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
     `<font><b/><sz val="12"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><sz val="18"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
+    `<font><u/><sz val="18"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
     `<font><i/><sz val="16"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
     `<font><b/><sz val="14"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
     `<font><b/><sz val="16"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><sz val="16"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
+    `<font><sz val="15"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
+    `<font><b/><u/><sz val="16"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
+    `<font><b/><u/><sz val="15"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
+    `<font><sz val="14"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
     `</fonts>` +
     `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
     `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
     `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-    `<cellXfs count="10">` +
+    `<cellXfs count="11">` +
     `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` +
     `<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
     `<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
     `<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>` +
-    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
+    `<xf numFmtId="0" fontId="9" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>` +
     `<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
-    `<xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>` +
+    `<xf numFmtId="0" fontId="7" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>` +
     `<xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="top" wrapText="1"/></xf>` +
+    `<xf numFmtId="0" fontId="8" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>` +
     `</cellXfs>` +
     `</styleSheet>`;
 
