@@ -3,6 +3,7 @@ import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRigh
 import { useEffect, useMemo, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
 import { CongregationCalendarView } from './components/CongregationCalendarView';
+import { ExemptionGroupsPanel } from './components/ExemptionGroupsPanel';
 import { ImportSchedulesModal } from './components/ImportSchedulesModal';
 import { LoginScreen } from './components/LoginScreen';
 import { PriestsView } from './components/PriestsView';
@@ -10,6 +11,7 @@ import { ReadersView } from './components/ReadersView';
 import { RosterView } from './components/RosterView';
 import { RulesView } from './components/RulesView';
 import { ScheduleSheet } from './components/ScheduleSheet';
+import { ScopedRulesPanel } from './components/ScopedRulesPanel';
 import { SpecialMassesView } from './components/SpecialMassesView';
 import { StatisticsView } from './components/StatisticsView';
 import {
@@ -42,6 +44,7 @@ import {
   Brother,
   ChapelSlot,
   CrossBearerEntry,
+  ExemptionGroup,
   HomilyAssignment,
   LiturgicalRule,
   Priest,
@@ -52,6 +55,11 @@ import {
   WeekType,
   WeeklySchedule,
 } from './types/liturgy';
+import {
+  migrateExemptionGroups,
+  resolveEffectiveBrothers,
+  resolveEffectiveRules,
+} from './utils/exemptionAndRuleUtils';
 import { addDays, formatHomilyDateLabel, formatIsoDate, getLiturgicalWeekInfo, getMondayOfWeek, parseIsoDate } from './utils/liturgicalCalendar';
 import {
   canBrotherRead,
@@ -86,6 +94,7 @@ const LS_KEYS = {
   priests: 'ordo_priests_v1',
   schedules: 'ordo_schedules_v1',
   roleGroups: 'ordo_role_groups_v1',
+  exemptionGroups: 'ordo_exemption_groups_v1',
   serviceAdjustments: 'ordo_service_adjustments_v1',
   specialFolders: 'ordo_special_folders_v1',
   specialMasses: 'ordo_special_masses_v1',
@@ -96,33 +105,6 @@ const LS_KEYS = {
 const ANDREAS_ORDINARIES_MIGRATION_KEY = 'ordo_migrated_andreas_ordinaries_v1';
 const SPECIAL_XMAS_MIXED_MIGRATION_KEY = 'ordo_migrated_special_xmas_mixed_v1';
 const SPECIAL_XMAS_G1_SA_KEY = 'ordo_migrated_special_xmas_g1_sa_v1';
-
-type RoleGroupKey = 'sacristans' | 'organists' | 'chantDirectors';
-
-type RoleGroupsState = Record<RoleGroupKey, string[]>;
-
-const DEFAULT_ROLE_GROUPS: RoleGroupsState = {
-  sacristans: [
-    'hum-s2-luca-giacometti',
-    'hum-s1-mateo-gonzalez',
-    'hum-s1-diego-arriaga',
-    'hum-s3-marceli-cempla',
-  ],
-  organists: [
-    'nov-h1-julian-coronado',
-    'hum-s2-julian-herrera',
-    'hum-s2-paul-seo',
-    'hum-s15-andre-martins',
-    'hum-s3-erick-meier',
-    'nov-h2-elijah-kehn',
-    'nov-h1-nicholas-reddy',
-  ],
-  chantDirectors: [
-    'hum-s2-zachary-le-leux',
-    'hum-s3-marceli-cempla',
-    'hum-s2-danann-obrien',
-  ],
-};
 
 const SESSION_AUTH_KEY = 'ordo_sacristy_session_v1';
 const SACRISTY_PASSWORD = 'LCsacristy';
@@ -892,43 +874,63 @@ export default function App() {
   const [homilyDraftDate, setHomilyDraftDate] = useState('');
   const [lcDirectivesOpen, setLcDirectivesOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [roleGroups, setRoleGroups] = useState<RoleGroupsState>(() => {
-    const saved = loadLocal<Partial<RoleGroupsState>>(LS_KEYS.roleGroups, {});
-    return {
-      sacristans: Array.isArray(saved.sacristans) ? saved.sacristans : DEFAULT_ROLE_GROUPS.sacristans,
-      organists: Array.isArray(saved.organists) ? saved.organists : DEFAULT_ROLE_GROUPS.organists,
-      chantDirectors: Array.isArray(saved.chantDirectors)
-        ? saved.chantDirectors
-        : DEFAULT_ROLE_GROUPS.chantDirectors,
-    };
+  const [exemptionGroups, setExemptionGroups] = useState<ExemptionGroup[]>(() => {
+    const stored = loadLocal<ExemptionGroup[] | null>(LS_KEYS.exemptionGroups, null);
+    const legacy = loadLocal<
+      Partial<Record<'sacristans' | 'organists' | 'chantDirectors', string[]>>
+    >(LS_KEYS.roleGroups, {});
+    return migrateExemptionGroups(stored, legacy);
   });
-  const [addingRoleGroupKey, setAddingRoleGroupKey] = useState<RoleGroupKey | null>(null);
 
   useEffect(() => {
     try {
-      localStorage.setItem(LS_KEYS.roleGroups, JSON.stringify(roleGroups));
+      localStorage.setItem(LS_KEYS.exemptionGroups, JSON.stringify(exemptionGroups));
     } catch {
       // Ignore storage errors
     }
-  }, [roleGroups]);
+  }, [exemptionGroups]);
 
-  const handleAddRoleGroupMember = (groupKey: RoleGroupKey, brotherId: string) => {
-    if (!brotherId) return;
-    setRoleGroups((prev) => {
-      if (prev[groupKey].includes(brotherId)) return prev;
-      return {
-        ...prev,
-        [groupKey]: [...prev[groupKey], brotherId],
-      };
-    });
-    setAddingRoleGroupKey(null);
+  const handleCreateExemptionGroup = (
+    title: string,
+    description: string | undefined,
+    defaultActive: boolean,
+  ) => {
+    const created: ExemptionGroup = {
+      id: `exempt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      title,
+      description,
+      memberIds: [],
+      builtIn: false,
+      defaultActive,
+    };
+    setExemptionGroups((prev) => [...prev, created]);
+    showToast(`Grupo "${title}" creado`);
   };
 
-  const handleRemoveRoleGroupMember = (groupKey: RoleGroupKey, brotherId: string) => {
-    setRoleGroups((prev) => ({
-      ...prev,
-      [groupKey]: prev[groupKey].filter((id) => id !== brotherId),
-    }));
+  const handleDeleteExemptionGroup = (groupId: string) => {
+    setExemptionGroups((prev) => prev.filter((g) => g.id !== groupId || g.builtIn));
+    showToast('Grupo de exentos eliminado');
+  };
+
+  const handleAddExemptionMember = (groupId: string, brotherId: string) => {
+    if (!brotherId) return;
+    setExemptionGroups((prev) =>
+      prev.map((g) =>
+        g.id === groupId && !g.memberIds.includes(brotherId)
+          ? { ...g, memberIds: [...g.memberIds, brotherId] }
+          : g,
+      ),
+    );
+  };
+
+  const handleRemoveExemptionMember = (groupId: string, brotherId: string) => {
+    setExemptionGroups((prev) =>
+      prev.map((g) =>
+        g.id === groupId
+          ? { ...g, memberIds: g.memberIds.filter((id) => id !== brotherId) }
+          : g,
+      ),
+    );
   };
 
   const savedScheduleIds = useMemo(
@@ -1078,10 +1080,27 @@ export default function App() {
     }
   };
 
-  // Live validation of the active schedule against current rules
+  const effectiveActiveRules = useMemo(
+    () => resolveEffectiveRules(rules, [activeSchedule]),
+    [rules, activeSchedule],
+  );
+
+  const effectiveActiveBrothers = useMemo(
+    () => resolveEffectiveBrothers(brothers, exemptionGroups, [activeSchedule]),
+    [brothers, exemptionGroups, activeSchedule],
+  );
+
+  // Live validation of the active schedule against effective scoped rules and exemption groups
   const violations = useMemo(
-    () => validateSchedule(activeSchedule, brothers, chapels, rules, priests),
-    [activeSchedule, brothers, chapels, rules, priests],
+    () =>
+      validateSchedule(
+        activeSchedule,
+        effectiveActiveBrothers,
+        chapels,
+        effectiveActiveRules,
+        priests,
+      ),
+    [activeSchedule, effectiveActiveBrothers, chapels, effectiveActiveRules, priests],
   );
 
   const litInfo = useMemo(
@@ -1092,9 +1111,9 @@ export default function App() {
   const eucharisticCandidates = useMemo(
     () =>
       sortHumanistsForEucharisticHour(
-        brothers.filter((b) => b.active && !b.preachedEucharisticHour),
+        effectiveActiveBrothers.filter((b) => b.active && !b.preachedEucharisticHour),
       ),
-    [brothers],
+    [effectiveActiveBrothers],
   );
 
   const handleChangeEucharisticHour = (index: 0 | 1, brotherName: string) => {
@@ -1106,8 +1125,8 @@ export default function App() {
       activeSchedule,
       { section: 'eucharisticHour', index },
       brotherName,
-      rules,
-      brothers,
+      effectiveActiveRules,
+      effectiveActiveBrothers,
       chapels,
       allowManualOverride,
     );
@@ -1132,8 +1151,8 @@ export default function App() {
       activeSchedule,
       { section: 'reader', dayIndex },
       brotherName,
-      rules,
-      brothers,
+      effectiveActiveRules,
+      effectiveActiveBrothers,
       chapels,
       allowManualOverride,
     );
@@ -1146,8 +1165,8 @@ export default function App() {
         activeSchedule,
         { section: 'reader', dayIndex },
         brotherName,
-        rules,
-        brothers,
+        effectiveActiveRules,
+        effectiveActiveBrothers,
         chapels,
         false,
       );
@@ -1169,8 +1188,8 @@ export default function App() {
       activeSchedule,
       { section: 'crossBearer', index },
       brotherName,
-      rules,
-      brothers,
+      effectiveActiveRules,
+      effectiveActiveBrothers,
       chapels,
     );
     if (conflict) {
@@ -1239,8 +1258,8 @@ export default function App() {
       activeSchedule,
       { section: 'prayersOfTheFaithful', dayIndex },
       brotherName,
-      rules,
-      brothers,
+      effectiveActiveRules,
+      effectiveActiveBrothers,
       chapels,
       allowManualOverride,
     );
@@ -1253,8 +1272,8 @@ export default function App() {
         activeSchedule,
         { section: 'prayersOfTheFaithful', dayIndex },
         brotherName,
-        rules,
-        brothers,
+        effectiveActiveRules,
+        effectiveActiveBrothers,
         chapels,
         false,
       );
@@ -1346,10 +1365,11 @@ export default function App() {
       activeSchedule.id === monday
         ? savedSchedules
         : [activeSchedule, ...savedSchedules.filter((s) => s.id !== activeSchedule.id)];
+    const defaultBros = resolveEffectiveBrothers(brothers, exemptionGroups, []);
     const generated = generateWeeklySchedule({
       startDate: monday,
       weekType: nextType,
-      brothers,
+      brothers: defaultBros,
       chapels,
       rules,
       priests,
@@ -1379,9 +1399,9 @@ export default function App() {
     const regenerated = generateWeeklySchedule({
       startDate: activeSchedule.startDate,
       weekType: nextType ?? activeSchedule.weekType,
-      brothers,
+      brothers: effectiveActiveBrothers,
       chapels,
-      rules,
+      rules: effectiveActiveRules,
       priests,
       serviceAdjustments,
       history: savedSchedules,
@@ -1396,6 +1416,15 @@ export default function App() {
       ...(activeSchedule.isHistorical ? { isHistorical: true } : {}),
       ...(activeSchedule.extraCrossBearers?.length
         ? { extraCrossBearers: activeSchedule.extraCrossBearers }
+        : {}),
+      ...(activeSchedule.ruleOverrides
+        ? { ruleOverrides: activeSchedule.ruleOverrides }
+        : {}),
+      ...(activeSchedule.customRules?.length
+        ? { customRules: activeSchedule.customRules }
+        : {}),
+      ...(activeSchedule.exemptionGroupOverrides
+        ? { exemptionGroupOverrides: activeSchedule.exemptionGroupOverrides }
         : {}),
     });
   };
@@ -1525,16 +1554,18 @@ export default function App() {
   const updateBrothers = (next: Brother[], nextRulesOverride?: LiturgicalRule[]) => {
     setBrothers(next);
     void persistConfig('roster', next);
-    const effectiveRules = nextRulesOverride ?? rules;
+    const baseRules = nextRulesOverride ?? rules;
     setActiveSchedule((prev) => {
       if (prev.isHistorical || (savedSchedules.some((s) => s.id === prev.id) && !isEditUnlocked)) {
         return prev;
       }
+      const prevEffRules = resolveEffectiveRules(baseRules, [prev]);
+      const prevEffBros = resolveEffectiveBrothers(next, exemptionGroups, [prev]);
       return reconcileScheduleWithRoster(
         prev,
-        next,
+        prevEffBros,
         chapels,
-        effectiveRules,
+        prevEffRules,
         priests,
         savedSchedules,
         {
@@ -1607,11 +1638,13 @@ export default function App() {
       if (prev.isHistorical || (savedSchedules.some((s) => s.id === prev.id) && !isEditUnlocked)) {
         return prev;
       }
+      const prevEffRules = resolveEffectiveRules(next, [prev]);
+      const prevEffBros = resolveEffectiveBrothers(brothers, exemptionGroups, [prev]);
       return reconcileScheduleWithRoster(
         prev,
-        brothers,
+        prevEffBros,
         chapels,
-        next,
+        prevEffRules,
         priests,
         savedSchedules,
         {
@@ -1635,11 +1668,13 @@ export default function App() {
       if (prev.isHistorical || (savedSchedules.some((s) => s.id === prev.id) && !isEditUnlocked)) {
         return prev;
       }
+      const prevEffRules = resolveEffectiveRules(rules, [prev]);
+      const prevEffBros = resolveEffectiveBrothers(brothers, exemptionGroups, [prev]);
       return reconcileScheduleWithRoster(
         prev,
-        brothers,
+        prevEffBros,
         chapels,
-        rules,
+        prevEffRules,
         next,
         savedSchedules,
         {
@@ -1651,6 +1686,35 @@ export default function App() {
     });
   };
 
+  const applyActiveSchedulePolicyUpdate = (nextSchedule: WeeklySchedule) => {
+    if (isReadOnlySchedule) {
+      showToast('Documento en solo lectura. Pulsa "Editar" para modificar.');
+      return;
+    }
+    const nextEffRules = resolveEffectiveRules(rules, [nextSchedule]);
+    const nextEffBros = resolveEffectiveBrothers(
+      brothers,
+      exemptionGroups,
+      [nextSchedule],
+    );
+    setSyncError(null);
+    setActiveSchedule(
+      reconcileScheduleWithRoster(
+        nextSchedule,
+        nextEffBros,
+        chapels,
+        nextEffRules,
+        priests,
+        savedSchedules,
+        {
+          fillEmptyReaders: true,
+          resolveContradictions: !allowManualOverride,
+        },
+        serviceAdjustments,
+      ),
+    );
+  };
+
   const handleChangeMassAcolyte = (slotId: string, acolyteName: string) => {
     if (isReadOnlySchedule) {
       showToast('Documento en solo lectura. Pulsa "Editar" para modificar.');
@@ -1660,8 +1724,8 @@ export default function App() {
       activeSchedule,
       { section: 'acolyte', slotId },
       acolyteName,
-      rules,
-      brothers,
+      effectiveActiveRules,
+      effectiveActiveBrothers,
       chapels,
       allowManualOverride,
       priests,
@@ -1675,8 +1739,8 @@ export default function App() {
         activeSchedule,
         { section: 'acolyte', slotId },
         acolyteName,
-        rules,
-        brothers,
+        effectiveActiveRules,
+        effectiveActiveBrothers,
         chapels,
         false,
         priests,
@@ -1720,8 +1784,8 @@ export default function App() {
       activeSchedule,
       { section: 'acolyte', slotId },
       acolyteName,
-      rules,
-      brothers,
+      effectiveActiveRules,
+      effectiveActiveBrothers,
       chapels,
       false,
       effectivePriests,
@@ -2346,6 +2410,60 @@ export default function App() {
                 )}
               </div>
 
+              {/* Scoped Rule Overrides & Local Rules for This Week Only */}
+              <ScopedRulesPanel
+                scopeTitle="Reglas solo para esta semana"
+                scopeDescription="Desliga o crea reglas aquí sin cambiar la pestaña Rules"
+                scopeKind="weekly"
+                globalRules={rules}
+                inheritedScopeLabel="Generales"
+                currentOverrides={activeSchedule.ruleOverrides}
+                currentCustomRules={activeSchedule.customRules}
+                brothers={brothers}
+                chapels={chapels}
+                readOnly={isReadOnlySchedule}
+                onUnlockReadOnly={handleUnlockEdit}
+                onSetRuleOverride={(ruleId, enabled) => {
+                  const nextOverrides = { ...(activeSchedule.ruleOverrides ?? {}) };
+                  if (enabled === undefined) delete nextOverrides[ruleId];
+                  else nextOverrides[ruleId] = enabled;
+                  applyActiveSchedulePolicyUpdate({
+                    ...activeSchedule,
+                    ruleOverrides: nextOverrides,
+                  });
+                }}
+                onAddCustomRule={(rule) => {
+                  applyActiveSchedulePolicyUpdate({
+                    ...activeSchedule,
+                    customRules: [...(activeSchedule.customRules ?? []), rule],
+                  });
+                  showToast(`Regla "${rule.title}" añadida solo a esta semana`);
+                }}
+                onToggleCustomRule={(ruleId) => {
+                  applyActiveSchedulePolicyUpdate({
+                    ...activeSchedule,
+                    customRules: (activeSchedule.customRules ?? []).map((r) =>
+                      r.id === ruleId ? { ...r, enabled: !r.enabled } : r,
+                    ),
+                  });
+                }}
+                onDeleteCustomRule={(ruleId) => {
+                  applyActiveSchedulePolicyUpdate({
+                    ...activeSchedule,
+                    customRules: (activeSchedule.customRules ?? []).filter(
+                      (r) => r.id !== ruleId,
+                    ),
+                  });
+                }}
+                onResetAllOverrides={() => {
+                  applyActiveSchedulePolicyUpdate({
+                    ...activeSchedule,
+                    ruleOverrides: {},
+                  });
+                  showToast('Reglas de esta semana restauradas a las generales');
+                }}
+              />
+
               {/* Eucharistic Hour expandable selector box */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <button
@@ -2577,132 +2695,33 @@ export default function App() {
                 )}
               </div>
 
-              {/* Sacristans, Organists & Chant directors Quick Controls */}
-              {(
-                [
-                  { key: 'sacristans', title: 'Sacristans' },
-                  { key: 'organists', title: 'Organists' },
-                  { key: 'chantDirectors', title: 'Chant directors' },
-                ] as const
-              ).map((group) => {
-                const memberIds = roleGroups[group.key];
-                const members = brothers.filter((b) => memberIds.includes(b.id));
-                const availableToAdd = [...brothers]
-                  .filter((b) => b.active && !memberIds.includes(b.id))
-                  .sort((a, b) => a.name.localeCompare(b.name));
-                const isAdding = addingRoleGroupKey === group.key;
-
-                return (
-                  <div
-                    key={group.key}
-                    className="bg-white border border-slate-200 rounded-lg p-5 space-y-3"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="space-y-0.5 min-w-0">
-                        <h2 className="text-sm font-semibold text-slate-900">{group.title}</h2>
-                        <p className="text-xs text-slate-500">
-                          If excluded, they serve in no liturgical role unless "Read" is enabled.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        aria-label={`Add member to ${group.title}`}
-                        onClick={() =>
-                          setAddingRoleGroupKey((cur) => (cur === group.key ? null : group.key))
-                        }
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 bg-white text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 hover:border-indigo-200 transition-colors shrink-0 whitespace-nowrap"
-                      >
-                        <Plus className="w-3 h-3" />
-                        Add
-                      </button>
-                    </div>
-
-                    {isAdding && (
-                      <div className="flex items-center gap-2 pt-0.5">
-                        <select
-                          aria-label={`Select brother to add to ${group.title}`}
-                          defaultValue=""
-                          onChange={(e) => handleAddRoleGroupMember(group.key, e.target.value)}
-                          className="w-full bg-white border border-slate-300 rounded-md px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-600"
-                        >
-                          <option value="">Select brother to add...</option>
-                          {availableToAdd.map((b) => (
-                            <option key={b.id} value={b.id}>
-                              {b.name} ({b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year})
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          aria-label={`Cancel adding to ${group.title}`}
-                          onClick={() => setAddingRoleGroupKey(null)}
-                          className="p-1.5 text-slate-400 hover:text-slate-700 shrink-0"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    )}
-
-                    {members.length === 0 ? (
-                      <div className="py-2 text-xs text-slate-400">
-                        No members in this list yet.
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-slate-100">
-                        {members.map((b) => {
-                          const readable = canBrotherRead(b);
-                          return (
-                            <div
-                              key={b.id}
-                              className="py-2 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <div className="font-medium text-slate-800 truncate">{b.name}</div>
-                                <div className="text-[11px] text-slate-400">
-                                  {b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year}
-                                </div>
-                              </div>
-                              <div className="flex items-center gap-1.5 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleCanReadBrother(b.id)}
-                                  className={`px-2 py-1 rounded border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                                    readable
-                                      ? 'bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100'
-                                      : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-                                  }`}
-                                >
-                                  {readable ? 'Read' : 'No Read'}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleToggleExcludeBrother(b.id)}
-                                  className={`px-2.5 py-1 rounded border text-xs font-medium transition-colors whitespace-nowrap ${
-                                    b.excludeFromAcolyte
-                                      ? 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-                                      : 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
-                                  }`}
-                                >
-                                  {b.excludeFromAcolyte ? 'Excluded' : 'Allowed'}
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`Remove ${b.name} from ${group.title}`}
-                                  title={`Remove ${b.name} from ${group.title}`}
-                                  onClick={() => handleRemoveRoleGroupMember(group.key, b.id)}
-                                  className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+              {/* Exemption Groups (Sacristans, Organists, Chant directors + custom groups) */}
+              <ExemptionGroupsPanel
+                exemptionGroups={exemptionGroups}
+                brothers={brothers}
+                scopeLabel="esta semana"
+                currentOverrides={activeSchedule.exemptionGroupOverrides}
+                readOnly={isReadOnlySchedule}
+                defaultExpandedCards={true}
+                onUnlockReadOnly={handleUnlockEdit}
+                onToggleScopeOverride={(groupId, nextVal) => {
+                  const nextOverrides = {
+                    ...(activeSchedule.exemptionGroupOverrides ?? {}),
+                  };
+                  if (nextVal === undefined) delete nextOverrides[groupId];
+                  else nextOverrides[groupId] = nextVal;
+                  applyActiveSchedulePolicyUpdate({
+                    ...activeSchedule,
+                    exemptionGroupOverrides: nextOverrides,
+                  });
+                }}
+                onCreateGroup={handleCreateExemptionGroup}
+                onDeleteGroup={handleDeleteExemptionGroup}
+                onAddMember={handleAddExemptionMember}
+                onRemoveMember={handleRemoveExemptionMember}
+                onToggleCanRead={handleToggleCanReadBrother}
+                onToggleExcludeBrother={handleToggleExcludeBrother}
+              />
 
               {/* Saved Weeks History */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -2819,10 +2838,10 @@ export default function App() {
             <div className="xl:col-span-8">
               <ScheduleSheet
                 schedule={activeSchedule}
-                brothers={brothers}
+                brothers={effectiveActiveBrothers}
                 chapels={chapels}
                 priests={priests}
-                rules={rules}
+                rules={effectiveActiveRules}
                 allowManualOverride={allowManualOverride}
                 onToggleManualOverride={() => {
                   if (isReadOnlySchedule) return;
@@ -2869,8 +2888,11 @@ export default function App() {
                         isOratory: true,
                         needsAcolyte: !isOpen,
                       };
-                  const policy = resolveSlotPolicy(effectiveSlot, rules);
-                  const excluded = getExcludedNames(brothers, rules);
+                  const policy = resolveSlotPolicy(effectiveSlot, effectiveActiveRules);
+                  const excluded = getExcludedNames(
+                    effectiveActiveBrothers,
+                    effectiveActiveRules,
+                  );
 
                   setActiveSchedule((prev) => ({
                     ...prev,
@@ -2884,8 +2906,8 @@ export default function App() {
                           prev,
                           { section: 'acolyte', slotId },
                           policy.pinnedBrother,
-                          rules,
-                          brothers,
+                          effectiveActiveRules,
+                          effectiveActiveBrothers,
                           chapels,
                           allowManualOverride,
                           priests,
@@ -2894,7 +2916,7 @@ export default function App() {
                           return { ...r, priest: cleanPriest, acolyte: policy.pinnedBrother };
                         }
                       }
-                      const curBro = brothers.find((b) => b.name === r.acolyte);
+                      const curBro = effectiveActiveBrothers.find((b) => b.name === r.acolyte);
                       const allowsAnyActiveForPriest = Boolean(
                         selectedPriestObj?.ordinaryAcolytes?.length &&
                           selectedPriestObj.allowOtherAcolytes,
@@ -2915,7 +2937,7 @@ export default function App() {
                       ) {
                         return { ...r, priest: cleanPriest };
                       }
-                      const replacement = brothers.find(
+                      const replacement = effectiveActiveBrothers.find(
                         (b) =>
                           b.active &&
                           (!policy.requiredGroup || b.group === policy.requiredGroup) &&
@@ -2929,8 +2951,8 @@ export default function App() {
                             },
                             { section: 'acolyte', slotId },
                             b.name,
-                            rules,
-                            brothers,
+                            effectiveActiveRules,
+                            effectiveActiveBrothers,
                             chapels,
                             false,
                             priests,
@@ -2950,8 +2972,8 @@ export default function App() {
                     activeSchedule,
                     { section: 'altarServer', field },
                     brotherName,
-                    rules,
-                    brothers,
+                    effectiveActiveRules,
+                    effectiveActiveBrothers,
                     chapels,
                     allowManualOverride,
                   );
@@ -2964,8 +2986,8 @@ export default function App() {
                       activeSchedule,
                       { section: 'altarServer', field },
                       brotherName,
-                      rules,
-                      brothers,
+                      effectiveActiveRules,
+                      effectiveActiveBrothers,
                       chapels,
                       false,
                     );
@@ -2985,8 +3007,8 @@ export default function App() {
                     activeSchedule,
                     { section: 'gifts', index },
                     brotherName,
-                    rules,
-                    brothers,
+                    effectiveActiveRules,
+                    effectiveActiveBrothers,
                     chapels,
                     allowManualOverride,
                   );
@@ -2999,8 +3021,8 @@ export default function App() {
                       activeSchedule,
                       { section: 'gifts', index },
                       brotherName,
-                      rules,
-                      brothers,
+                      effectiveActiveRules,
+                      effectiveActiveBrothers,
                       chapels,
                       false,
                     );
@@ -3135,9 +3157,9 @@ export default function App() {
         {activeTab === 'priests' && (
           <PriestsView
             priests={priests}
-            brothers={brothers}
+            brothers={effectiveActiveBrothers}
             chapels={chapels}
-            rules={rules}
+            rules={effectiveActiveRules}
             homilies={activeSchedule.homilies ?? []}
             activeSchedule={activeSchedule}
             savedSchedules={savedSchedules}
@@ -3232,6 +3254,7 @@ export default function App() {
             brothers={brothers}
             priests={priests}
             rules={rules}
+            exemptionGroups={exemptionGroups}
             onCreateFolder={(name, description) => {
               const id = `folder-${Date.now()}`;
               const created: SpecialMassFolder = {
@@ -3243,6 +3266,11 @@ export default function App() {
               setSpecialFolders((prev) => [...prev, created]);
               showToast(`Carpeta "${name}" creada`);
               return id;
+            }}
+            onUpdateFolder={(updatedFolder) => {
+              setSpecialFolders((prev) =>
+                prev.map((f) => (f.id === updatedFolder.id ? updatedFolder : f)),
+              );
             }}
             onRenameFolder={(folderId, name) => {
               setSpecialFolders((prev) =>
@@ -3268,6 +3296,12 @@ export default function App() {
               setSpecialMasses((prev) => prev.filter((s) => s.id !== scheduleId));
               showToast('Programa eliminado');
             }}
+            onCreateExemptionGroup={handleCreateExemptionGroup}
+            onDeleteExemptionGroup={handleDeleteExemptionGroup}
+            onAddExemptionMember={handleAddExemptionMember}
+            onRemoveExemptionMember={handleRemoveExemptionMember}
+            onToggleCanReadBrother={handleToggleCanReadBrother}
+            onToggleExcludeBrother={handleToggleExcludeBrother}
             onNotify={(msg) => showToast(msg)}
           />
         )}

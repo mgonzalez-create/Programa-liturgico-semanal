@@ -8,7 +8,7 @@ import {
   SpecialMassViolation,
 } from '../types/liturgy';
 import { addDays, formatIsoDate, parseIsoDate } from './liturgicalCalendar';
-import { formatSheetName } from './schedulerEngine';
+import { canBrotherRead, formatSheetName } from './schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from './serviceStats';
 
 const WEEKDAYS_EN = [
@@ -89,6 +89,14 @@ export function getSpecialExcludedNormSet(
 
 export function isAltarSizeRuleEnabled(rules: LiturgicalRule[]): boolean {
   return rules.find((r) => r.id === 'rule-altar-size-humanists')?.enabled ?? true;
+}
+
+export function isNoContradictionsRuleEnabled(rules: LiturgicalRule[]): boolean {
+  return rules.find((r) => r.id === 'rule-no-contradictory-roles')?.enabled ?? true;
+}
+
+export function isNovicesTuesdayRuleEnabled(rules: LiturgicalRule[]): boolean {
+  return rules.find((r) => r.id === 'rule-novices-tuesday-only')?.enabled ?? true;
 }
 
 export function getHumanistGroupSize(
@@ -185,8 +193,20 @@ export function findSpecialMassDayConflict(
 
   const excluded = getSpecialExcludedNormSet(brothers, rules);
   const isReaderRole = target === 'reader1' || target === 'reader2';
-  if (!isReaderRole && excluded.has(norm)) {
-    return `${bro.name} está excluido de acolitar/ofrendas (Sacristán / Organista).`;
+  if (isReaderRole) {
+    if (excluded.has(norm) && !canBrotherRead(bro)) {
+      return `${bro.name} está excluido y no tiene activado "Read".`;
+    }
+    if (
+      day.weekdayLabel.toLowerCase() === 'tuesday' &&
+      isNovicesTuesdayRuleEnabled(rules) &&
+      bro.group === 'novice' &&
+      bro.year !== 'H2'
+    ) {
+      return `Regla de martes: entre novicios solo leen los de H2 (${bro.name} es H1). Puedes desligar esta regla para este documento.`;
+    }
+  } else if (excluded.has(norm)) {
+    return `${bro.name} está excluido de acolitar/ofrendas/cruz/turiferario.`;
   }
 
   // Size rule: if Humanist group acolytes have a defined size and Thurifer is Humanist, enforce exact size match
@@ -203,24 +223,26 @@ export function findSpecialMassDayConflict(
     }
   }
 
-  // Cannot hold two roles on the same day (including being one of the 2 group acolytes)
-  const dayRoles: Array<{ roleKey: string; label: string; value: string }> = [
-    { roleKey: 'acolyte0', label: 'Acólito 1 del grupo', value: group?.acolytes[0] ?? '' },
-    { roleKey: 'acolyte1', label: 'Acólito 2 del grupo', value: group?.acolytes[1] ?? '' },
-    { roleKey: 'reader1', label: 'Lector 1', value: day.reader1 },
-    { roleKey: 'reader2', label: 'Lector 2', value: day.reader2 ?? '' },
-    { roleKey: 'gift0', label: 'Ofrendas 1', value: day.gifts[0] },
-    { roleKey: 'gift1', label: 'Ofrendas 2', value: day.gifts[1] },
-    { roleKey: 'crossBearer', label: 'Cross-Bearer', value: day.crossBearer },
-    { roleKey: 'thurifer', label: 'Thurifer', value: day.thurifer },
-  ];
+  // Cannot hold two roles on the same day unless rule-no-contradictory-roles is unlinked/paused
+  if (isNoContradictionsRuleEnabled(rules)) {
+    const dayRoles: Array<{ roleKey: string; label: string; value: string }> = [
+      { roleKey: 'acolyte0', label: 'Acólito 1 del grupo', value: group?.acolytes[0] ?? '' },
+      { roleKey: 'acolyte1', label: 'Acólito 2 del grupo', value: group?.acolytes[1] ?? '' },
+      { roleKey: 'reader1', label: 'Lector 1', value: day.reader1 },
+      { roleKey: 'reader2', label: 'Lector 2', value: day.reader2 ?? '' },
+      { roleKey: 'gift0', label: 'Ofrendas 1', value: day.gifts[0] },
+      { roleKey: 'gift1', label: 'Ofrendas 2', value: day.gifts[1] },
+      { roleKey: 'crossBearer', label: 'Cross-Bearer', value: day.crossBearer },
+      { roleKey: 'thurifer', label: 'Thurifer', value: day.thurifer },
+    ];
 
-  for (const r of dayRoles) {
-    if (r.roleKey === target) continue;
-    if (!r.value.trim()) continue;
-    const rResolved = resolveCanonicalBrotherName(r.value, brothers) ?? r.value;
-    if (normalizeLiturgyName(rResolved) === norm) {
-      return `${bro.name} ya está asignado como ${r.label} ese día.`;
+    for (const r of dayRoles) {
+      if (r.roleKey === target) continue;
+      if (!r.value.trim()) continue;
+      const rResolved = resolveCanonicalBrotherName(r.value, brothers) ?? r.value;
+      if (normalizeLiturgyName(rResolved) === norm) {
+        return `${bro.name} ya está asignado como ${r.label} ese día.`;
+      }
     }
   }
 
@@ -237,6 +259,8 @@ export function generateSpecialMassSchedule(
   const activeBrothers = brothers.filter((b) => b.active);
   const excluded = getSpecialExcludedNormSet(brothers, rules);
   const sizeRuleEnabled = isAltarSizeRuleEnabled(rules);
+  const noContradictions = isNoContradictionsRuleEnabled(rules);
+  const novicesTuesdayRule = isNovicesTuesdayRuleEnabled(rules);
 
   const assignGroupAcolytes = (groups: SpecialMassGroup[]): SpecialMassGroup[] => {
     const usedByCohort: Record<BrotherGroup, Set<string>> = {
@@ -413,7 +437,7 @@ export function generateSpecialMassSchedule(
     dayIdx: number,
     usedTodayNorm: Set<string>,
     options: {
-      allowExcluded?: boolean;
+      isReader?: boolean;
       preferCanRead?: boolean;
       isTuesday?: boolean;
       requiredHumanistSize?: number | null;
@@ -421,7 +445,7 @@ export function generateSpecialMassSchedule(
     } = {},
   ): string => {
     const {
-      allowExcluded = false,
+      isReader = false,
       preferCanRead = false,
       isTuesday = false,
       requiredHumanistSize = null,
@@ -430,8 +454,15 @@ export function generateSpecialMassSchedule(
 
     let pool = activeBrothers.filter((b) => {
       const n = normalizeLiturgyName(b.name);
-      if (usedTodayNorm.has(n)) return false;
-      if (!allowExcluded && excluded.has(n)) return false;
+      if (noContradictions && usedTodayNorm.has(n)) return false;
+      if (isReader) {
+        if (excluded.has(n) && !canBrotherRead(b)) return false;
+        if (isTuesday && novicesTuesdayRule && b.group === 'novice' && b.year !== 'H2') {
+          return false;
+        }
+      } else if (excluded.has(n)) {
+        return false;
+      }
       if (
         requiredHumanistSize !== null &&
         b.group === 'humanist' &&
@@ -442,10 +473,11 @@ export function generateSpecialMassSchedule(
       return true;
     });
 
-    if (pool.length === 0 && !allowExcluded) {
+    if (pool.length === 0 && isReader) {
       pool = activeBrothers.filter((b) => {
         const n = normalizeLiturgyName(b.name);
-        if (usedTodayNorm.has(n)) return false;
+        if (noContradictions && usedTodayNorm.has(n)) return false;
+        if (excluded.has(n) && !canBrotherRead(b)) return false;
         if (
           requiredHumanistSize !== null &&
           b.group === 'humanist' &&
@@ -505,14 +537,14 @@ export function generateSpecialMassSchedule(
     const cohortCycleB: BrotherGroup = (dayIdx + seedOffset) % 2 === 0 ? 'novice' : 'humanist';
 
     const reader1 = pickMixedCandidate(dayIdx, usedToday, {
-      allowExcluded: true,
+      isReader: true,
       preferCanRead: true,
       isTuesday,
       preferCohort: isTuesday ? undefined : cohortCycleA,
     });
     const reader2 = needsSecondReader
       ? pickMixedCandidate(dayIdx, usedToday, {
-          allowExcluded: true,
+          isReader: true,
           preferCanRead: true,
           isTuesday: false,
           preferCohort: cohortCycleB,
@@ -520,15 +552,12 @@ export function generateSpecialMassSchedule(
       : undefined;
 
     const gift0 = pickMixedCandidate(dayIdx, usedToday, {
-      allowExcluded: false,
       preferCohort: cohortCycleA,
     });
     const gift1 = pickMixedCandidate(dayIdx, usedToday, {
-      allowExcluded: false,
       preferCohort: cohortCycleB,
     });
     const crossBearer = pickMixedCandidate(dayIdx, usedToday, {
-      allowExcluded: false,
       preferCohort: cohortCycleB,
     });
 
@@ -537,7 +566,6 @@ export function generateSpecialMassSchedule(
         ? getHumanistGroupSize(grp, brothers)
         : null;
     const thurifer = pickMixedCandidate(dayIdx, usedToday, {
-      allowExcluded: false,
       requiredHumanistSize: groupSizeForThurifer,
       preferCohort: cohortCycleA,
     });
@@ -573,6 +601,8 @@ export function reconcileSpecialMassDayOnGroupChange(
 
   const excluded = getSpecialExcludedNormSet(brothers, rules);
   const sizeRuleEnabled = isAltarSizeRuleEnabled(rules);
+  const noContradictions = isNoContradictionsRuleEnabled(rules);
+  const novicesTuesdayRule = isNovicesTuesdayRuleEnabled(rules);
   const newHumanistSize =
     sizeRuleEnabled && newGroup.cohort === 'humanist'
       ? getHumanistGroupSize(newGroup, brothers)
@@ -582,6 +612,7 @@ export function reconcileSpecialMassDayOnGroupChange(
   const nextDays = schedule.days.map((day) => {
     if (day.isoDate !== dayIso) return day;
 
+    const isTuesday = day.weekdayLabel.toLowerCase() === 'tuesday';
     const usedToday = new Set<string>();
     newGroup.acolytes.forEach((a) => {
       const n = normalizeLiturgyName(resolveCanonicalBrotherName(a, brothers) ?? a);
@@ -590,7 +621,7 @@ export function reconcileSpecialMassDayOnGroupChange(
 
     const keepOrReplace = (
       currentVal: string,
-      allowExcluded: boolean,
+      isReader: boolean,
       enforceHumanistSize: number | null,
     ): string => {
       const clean = currentVal.trim();
@@ -602,11 +633,21 @@ export function reconcileSpecialMassDayOnGroupChange(
           enforceHumanistSize === null ||
           bro?.group !== 'humanist' ||
           bro.size === enforceHumanistSize;
+        const tuesdayOk =
+          !isReader ||
+          !isTuesday ||
+          !novicesTuesdayRule ||
+          bro?.group !== 'novice' ||
+          bro.year === 'H2';
+        const exclOk = isReader
+          ? !excluded.has(n) || Boolean(bro && canBrotherRead(bro))
+          : !excluded.has(n);
         const ok =
           Boolean(bro) &&
-          !usedToday.has(n) &&
-          (allowExcluded || !excluded.has(n)) &&
-          sizeOk;
+          (!noContradictions || !usedToday.has(n)) &&
+          exclOk &&
+          sizeOk &&
+          tuesdayOk;
         if (ok && bro) {
           usedToday.add(n);
           return bro.name;
@@ -618,10 +659,20 @@ export function reconcileSpecialMassDayOnGroupChange(
           enforceHumanistSize === null ||
           b.group !== 'humanist' ||
           b.size === enforceHumanistSize;
+        const tuesdayOk =
+          !isReader ||
+          !isTuesday ||
+          !novicesTuesdayRule ||
+          b.group !== 'novice' ||
+          b.year === 'H2';
+        const exclOk = isReader
+          ? !excluded.has(bn) || canBrotherRead(b)
+          : !excluded.has(bn);
         return (
-          !usedToday.has(bn) &&
-          (allowExcluded || !excluded.has(bn)) &&
-          sizeOk
+          (!noContradictions || !usedToday.has(bn)) &&
+          exclOk &&
+          sizeOk &&
+          tuesdayOk
         );
       });
       if (replacement) {
@@ -655,6 +706,100 @@ export function reconcileSpecialMassDayOnGroupChange(
     days: nextDays,
     updatedAtIso: new Date().toISOString(),
   };
+}
+
+export function reconcileSpecialMassWithPolicy(
+  schedule: SpecialMassSchedule,
+  brothers: Brother[],
+  rules: LiturgicalRule[],
+): SpecialMassSchedule {
+  const excluded = getSpecialExcludedNormSet(brothers, rules);
+  const sizeRuleEnabled = isAltarSizeRuleEnabled(rules);
+  const activePool = brothers.filter((b) => b.active);
+
+  const usedAcolytesByCohort: Record<BrotherGroup, Set<string>> = {
+    humanist: new Set(),
+    novice: new Set(),
+  };
+
+  // Validate group acolytes first and replace only invalid/excluded/mismatched ones
+  const nextGroups = schedule.groups.map((g) => {
+    const kept: [string, string] = ['', ''];
+    const bros: Array<Brother | undefined> = [undefined, undefined];
+
+    g.acolytes.forEach((raw, idx) => {
+      const clean = raw.trim();
+      if (!clean) return;
+      const canon = resolveCanonicalBrotherName(clean, brothers) ?? clean;
+      const n = normalizeLiturgyName(canon);
+      const bro = activePool.find(
+        (b) => normalizeLiturgyName(b.name) === n && b.group === g.cohort,
+      );
+      if (bro && !excluded.has(n)) {
+        if (idx === 1 && bros[0]) {
+          if (bros[0].id === bro.id) return;
+          if (
+            sizeRuleEnabled &&
+            g.cohort === 'humanist' &&
+            (bros[0].size === null || bro.size !== bros[0].size)
+          ) {
+            return;
+          }
+        }
+        kept[idx] = bro.name;
+        bros[idx] = bro;
+        usedAcolytesByCohort[g.cohort].add(n);
+      }
+    });
+
+    // Refill missing slots
+    ([0, 1] as const).forEach((idx) => {
+      if (kept[idx]) return;
+      const partner = bros[idx === 0 ? 1 : 0];
+      const candidates = activePool.filter((b) => {
+        const n = normalizeLiturgyName(b.name);
+        if (b.group !== g.cohort || excluded.has(n)) return false;
+        if (partner && partner.id === b.id) return false;
+        if (
+          sizeRuleEnabled &&
+          g.cohort === 'humanist' &&
+          partner?.size !== null &&
+          partner?.size !== undefined &&
+          b.size !== partner.size
+        ) {
+          return false;
+        }
+        return true;
+      });
+      const chosen =
+        candidates.find((b) => !usedAcolytesByCohort[g.cohort].has(normalizeLiturgyName(b.name))) ??
+        candidates[0];
+      if (chosen) {
+        kept[idx] = chosen.name;
+        bros[idx] = chosen;
+        usedAcolytesByCohort[g.cohort].add(normalizeLiturgyName(chosen.name));
+      }
+    });
+
+    return { ...g, acolytes: kept };
+  });
+
+  let reconciled: SpecialMassSchedule = {
+    ...schedule,
+    groups: nextGroups,
+    updatedAtIso: new Date().toISOString(),
+  };
+
+  for (const day of reconciled.days) {
+    reconciled = reconcileSpecialMassDayOnGroupChange(
+      reconciled,
+      day.isoDate,
+      day.groupId,
+      brothers,
+      rules,
+    );
+  }
+  return reconciled;
 }
 
 export function reconcileSpecialMassOnGroupAcolyteChange(
@@ -701,6 +846,8 @@ export function validateSpecialMassSchedule(
   const violations: SpecialMassViolation[] = [];
   const excluded = getSpecialExcludedNormSet(brothers, rules);
   const sizeRuleEnabled = isAltarSizeRuleEnabled(rules);
+  const noContradictions = isNoContradictionsRuleEnabled(rules);
+  const novicesTuesdayRule = isNovicesTuesdayRuleEnabled(rules);
   const groupById = new Map(schedule.groups.map((g) => [g.id, g]));
 
   // 1. Validate group definitions (strict cohort + exact Humanist size match)
@@ -767,7 +914,6 @@ export function validateSpecialMassSchedule(
   }
 
   // 2. Validate every day: same-day uniqueness, exclusions, and Humanist Thurifer size rule
-  //    (Readers, Gifts, Cross-Bearer, and Thurifer CAN vary between Humanists and Novices)
   for (const day of schedule.days) {
     const grp = groupById.get(day.groupId);
     if (!grp) {
@@ -784,12 +930,13 @@ export function validateSpecialMassSchedule(
       sizeRuleEnabled && grp.cohort === 'humanist'
         ? getHumanistGroupSize(grp, brothers)
         : null;
+    const isTuesday = day.weekdayLabel.toLowerCase() === 'tuesday';
 
     const seenDay = new Map<string, string>();
     const checkRole = (
       roleLabel: string,
       rawVal: string,
-      allowExcluded: boolean,
+      isReader: boolean,
       isThurifer = false,
     ) => {
       if (!rawVal.trim()) return;
@@ -804,7 +951,24 @@ export function validateSpecialMassSchedule(
           message: `${day.weekdayLabel} ${day.dayNumber} (${roleLabel}): ${canon} está ausente.`,
         });
       } else {
-        if (!allowExcluded && excluded.has(n)) {
+        if (isReader) {
+          if (excluded.has(n) && !canBrotherRead(bro)) {
+            violations.push({
+              id: `sp-day-excl-${day.isoDate}-${roleLabel}`,
+              severity: 'error',
+              dayIso: day.isoDate,
+              message: `${day.weekdayLabel} ${day.dayNumber} (${roleLabel}): ${bro.name} está excluido y no tiene "Read" activo.`,
+            });
+          }
+          if (isTuesday && novicesTuesdayRule && bro.group === 'novice' && bro.year !== 'H2') {
+            violations.push({
+              id: `sp-day-tue-${day.isoDate}-${roleLabel}`,
+              severity: 'error',
+              dayIso: day.isoDate,
+              message: `${day.weekdayLabel} ${day.dayNumber} (${roleLabel}): regla de martes H2 (${bro.name} es H1).`,
+            });
+          }
+        } else if (excluded.has(n)) {
           violations.push({
             id: `sp-day-excl-${day.isoDate}-${roleLabel}`,
             severity: 'error',
@@ -827,16 +991,18 @@ export function validateSpecialMassSchedule(
         }
       }
 
-      const prevRole = seenDay.get(n);
-      if (prevRole) {
-        violations.push({
-          id: `sp-day-dup-${day.isoDate}-${roleLabel}`,
-          severity: 'error',
-          dayIso: day.isoDate,
-          message: `${day.weekdayLabel} ${day.dayNumber}: ${canon} tiene doble función (${prevRole} y ${roleLabel}).`,
-        });
-      } else {
-        seenDay.set(n, roleLabel);
+      if (noContradictions) {
+        const prevRole = seenDay.get(n);
+        if (prevRole) {
+          violations.push({
+            id: `sp-day-dup-${day.isoDate}-${roleLabel}`,
+            severity: 'error',
+            dayIso: day.isoDate,
+            message: `${day.weekdayLabel} ${day.dayNumber}: ${canon} tiene doble función (${prevRole} y ${roleLabel}).`,
+          });
+        } else {
+          seenDay.set(n, roleLabel);
+        }
       }
     };
 

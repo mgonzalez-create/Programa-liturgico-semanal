@@ -135,6 +135,15 @@ export type AssignmentTarget =
   | { section: 'prayersOfTheFaithful'; dayIndex: number }
   | { section: 'eucharisticHour'; index: 0 | 1 };
 
+export interface ExemptionGroup {
+  id: string;
+  title: string;
+  description?: string;
+  memberIds: string[];
+  builtIn?: boolean;
+  defaultActive: boolean;
+}
+
 export interface WeeklySchedule {
   id: string;
   startDate: string; // YYYY-MM-DD (Monday)
@@ -158,6 +167,9 @@ export interface WeeklySchedule {
   nextReaderDayLabels?: Record<number, string>; // custom feastday display labels for week 2 (0..6)
   notes: string;
   isHistorical?: boolean;
+  ruleOverrides?: Record<string, boolean>;
+  customRules?: LiturgicalRule[];
+  exemptionGroupOverrides?: Record<string, boolean>;
   updatedAtIso: string;
 }
 
@@ -173,6 +185,9 @@ export interface SpecialMassFolder {
   name: string;
   description?: string;
   isBuiltIn?: boolean;
+  ruleOverrides?: Record<string, boolean>;
+  customRules?: LiturgicalRule[];
+  exemptionGroupOverrides?: Record<string, boolean>;
   createdAtIso: string;
 }
 
@@ -220,6 +235,9 @@ export interface SpecialMassSchedule {
   notes: string;
   hiddenDayTabIsos?: string[];
   customTabs?: SpecialMassSubTab[];
+  ruleOverrides?: Record<string, boolean>;
+  customRules?: LiturgicalRule[];
+  exemptionGroupOverrides?: Record<string, boolean>;
   createdAtIso: string;
   updatedAtIso: string;
 }

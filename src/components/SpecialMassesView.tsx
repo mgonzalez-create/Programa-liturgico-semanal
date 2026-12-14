@@ -19,6 +19,7 @@ import {
 import { useMemo, useState } from 'react';
 import {
   Brother,
+  ExemptionGroup,
   LiturgicalRule,
   Priest,
   SpecialMassDay,
@@ -26,6 +27,11 @@ import {
   SpecialMassSchedule,
   SpecialMassSubTab,
 } from '../types/liturgy';
+import {
+  resolveEffectiveBrothers,
+  resolveEffectiveRules,
+  RuleAndExemptionScope,
+} from '../utils/exemptionAndRuleUtils';
 import { formatHomilyDateLabel, parseIsoDate } from '../utils/liturgicalCalendar';
 import { formatSheetName } from '../utils/schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from '../utils/serviceStats';
@@ -38,6 +44,7 @@ import {
   getHumanistGroupSize,
   reconcileSpecialMassDayOnGroupChange,
   reconcileSpecialMassOnGroupAcolyteChange,
+  reconcileSpecialMassWithPolicy,
   SpecialDayRoleTarget,
   validateSpecialMassSchedule,
 } from '../utils/specialMassEngine';
@@ -48,7 +55,9 @@ import {
   matrixToTsv,
   SpecialMassExportOptions,
 } from '../utils/spreadsheetExport';
+import { ExemptionGroupsPanel } from './ExemptionGroupsPanel';
 import { formatReaderDisplayLabel } from './ScheduleSheet';
+import { ScopedRulesPanel } from './ScopedRulesPanel';
 
 interface SpecialMassesViewProps {
   folders: SpecialMassFolder[];
@@ -56,12 +65,24 @@ interface SpecialMassesViewProps {
   brothers: Brother[];
   priests: Priest[];
   rules: LiturgicalRule[];
+  exemptionGroups: ExemptionGroup[];
   onCreateFolder: (name: string, description?: string) => string;
+  onUpdateFolder: (folder: SpecialMassFolder) => void;
   onRenameFolder: (folderId: string, name: string) => void;
   onDeleteFolder: (folderId: string) => void;
   onSaveSchedule: (schedule: SpecialMassSchedule) => void;
   onCreateSchedule: (schedule: SpecialMassSchedule) => void;
   onDeleteSchedule: (scheduleId: string) => void;
+  onCreateExemptionGroup: (
+    title: string,
+    description: string | undefined,
+    defaultActive: boolean,
+  ) => void;
+  onDeleteExemptionGroup: (groupId: string) => void;
+  onAddExemptionMember: (groupId: string, brotherId: string) => void;
+  onRemoveExemptionMember: (groupId: string, brotherId: string) => void;
+  onToggleCanReadBrother: (brotherId: string) => void;
+  onToggleExcludeBrother: (brotherId: string) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -127,12 +148,20 @@ export function SpecialMassesView({
   brothers,
   priests,
   rules,
+  exemptionGroups,
   onCreateFolder,
+  onUpdateFolder,
   onRenameFolder,
   onDeleteFolder,
   onSaveSchedule,
   onCreateSchedule,
   onDeleteSchedule,
+  onCreateExemptionGroup,
+  onDeleteExemptionGroup,
+  onAddExemptionMember,
+  onRemoveExemptionMember,
+  onToggleCanReadBrother,
+  onToggleExcludeBrother,
   onNotify,
 }: SpecialMassesViewProps) {
   const [selectedFolderId, setSelectedFolderId] = useState<string>(
@@ -162,6 +191,7 @@ export function SpecialMassesView({
   const [newFolderDesc, setNewFolderDesc] = useState('');
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
   const [renameFolderValue, setRenameFolderValue] = useState('');
+  const [folderExemptionsOpen, setFolderExemptionsOpen] = useState(false);
 
   // New Schedule UI states
   const [creatingSchedule, setCreatingSchedule] = useState(false);
@@ -194,12 +224,45 @@ export function SpecialMassesView({
 
   const activeFolder = folders.find((f) => f.id === effectiveFolderId) ?? null;
 
+  const folderScopes: RuleAndExemptionScope[] = useMemo(
+    () => (activeFolder ? [activeFolder] : []),
+    [activeFolder],
+  );
+
+  const docScopes: RuleAndExemptionScope[] = useMemo(
+    () => [
+      ...(activeFolder ? [activeFolder] : []),
+      ...(activeSchedule ? [activeSchedule] : []),
+    ],
+    [activeFolder, activeSchedule],
+  );
+
+  const folderEffectiveRules = useMemo(
+    () => resolveEffectiveRules(rules, folderScopes),
+    [rules, folderScopes],
+  );
+
+  const folderEffectiveBrothers = useMemo(
+    () => resolveEffectiveBrothers(brothers, exemptionGroups, folderScopes),
+    [brothers, exemptionGroups, folderScopes],
+  );
+
+  const effectiveRules = useMemo(
+    () => resolveEffectiveRules(rules, docScopes),
+    [rules, docScopes],
+  );
+
+  const effectiveBrothers = useMemo(
+    () => resolveEffectiveBrothers(brothers, exemptionGroups, docScopes),
+    [brothers, exemptionGroups, docScopes],
+  );
+
   const activeBrothers = useMemo(
     () =>
-      [...brothers.filter((b) => b.active)].sort((a, b) =>
+      [...effectiveBrothers.filter((b) => b.active)].sort((a, b) =>
         a.name.localeCompare(b.name, 'es'),
       ),
-    [brothers],
+    [effectiveBrothers],
   );
 
   const eligibleHomilyPriests = useMemo(
@@ -213,9 +276,9 @@ export function SpecialMassesView({
   const violations = useMemo(
     () =>
       activeSchedule
-        ? validateSpecialMassSchedule(activeSchedule, brothers, rules)
+        ? validateSpecialMassSchedule(activeSchedule, effectiveBrothers, effectiveRules)
         : [],
-    [activeSchedule, brothers, rules],
+    [activeSchedule, effectiveBrothers, effectiveRules],
   );
 
   const hasChristmasOctaveWindow = Boolean(
@@ -367,7 +430,13 @@ export function SpecialMassesView({
       createdAtIso: new Date().toISOString(),
       updatedAtIso: new Date().toISOString(),
     };
-    const generated = generateSpecialMassSchedule(createdRaw, brothers, rules, 0, false);
+    const generated = generateSpecialMassSchedule(
+      createdRaw,
+      folderEffectiveBrothers,
+      folderEffectiveRules,
+      0,
+      false,
+    );
     onCreateSchedule(generated);
     setSelectedScheduleId(generated.id);
     setActiveDocTabId('general');
@@ -463,8 +532,8 @@ export function SpecialMassesView({
           days: nextDays,
           hiddenDayTabIsos: nextHidden,
         },
-        brothers,
-        rules,
+        effectiveBrothers,
+        effectiveRules,
         seedOffset,
         true,
       );
@@ -530,7 +599,7 @@ export function SpecialMassesView({
     markerDayIdx?: number,
   ) => {
     const currentCanon = currentValue
-      ? resolveCanonicalBrotherName(currentValue, brothers) ?? currentValue
+      ? resolveCanonicalBrotherName(currentValue, effectiveBrothers) ?? currentValue
       : '';
     const currentNorm = normalizeLiturgyName(currentCanon);
 
@@ -538,8 +607,14 @@ export function SpecialMassesView({
       .filter((b) => {
         if (normalizeLiturgyName(b.name) === currentNorm) return true;
         return (
-          findSpecialMassDayConflict(schedule, day, target, b.name, brothers, rules) ===
-          null
+          findSpecialMassDayConflict(
+            schedule,
+            day,
+            target,
+            b.name,
+            effectiveBrothers,
+            effectiveRules,
+          ) === null
         );
       })
       .map((b) => {
@@ -577,8 +652,8 @@ export function SpecialMassesView({
         day,
         target,
         value,
-        brothers,
-        rules,
+        effectiveBrothers,
+        effectiveRules,
       );
       if (conflict) {
         onNotify?.(conflict);
@@ -606,8 +681,8 @@ export function SpecialMassesView({
       groupId,
       slotIdx,
       brotherName,
-      brothers,
-      rules,
+      effectiveBrothers,
+      effectiveRules,
     );
     onSaveSchedule(reconciled);
   };
@@ -618,8 +693,8 @@ export function SpecialMassesView({
       activeSchedule,
       dayIso,
       newGroupId,
-      brothers,
-      rules,
+      effectiveBrothers,
+      effectiveRules,
     );
     onSaveSchedule(reconciled);
   };
@@ -630,8 +705,8 @@ export function SpecialMassesView({
     setSeedOffset(nextOffset);
     const updated = generateSpecialMassSchedule(
       activeSchedule,
-      brothers,
-      rules,
+      effectiveBrothers,
+      effectiveRules,
       nextOffset,
       preserveExistingGroups,
     );
@@ -641,6 +716,34 @@ export function SpecialMassesView({
         ? 'Roles diarios reasignados (lectores, ofrendas, cruz y turiferario mixtos; tamaños verificados).'
         : 'Grupos (2 acólitos c/u por tamaño) y roles diarios mixtos generados sin contradicciones.',
     );
+  };
+
+  const applyDocPolicyUpdate = (nextSchedule: SpecialMassSchedule, reconcile: boolean) => {
+    const nextScopes: RuleAndExemptionScope[] = [
+      ...(activeFolder ? [activeFolder] : []),
+      nextSchedule,
+    ];
+    const nextEffRules = resolveEffectiveRules(rules, nextScopes);
+    const nextEffBros = resolveEffectiveBrothers(brothers, exemptionGroups, nextScopes);
+    const finalSchedule = reconcile
+      ? reconcileSpecialMassWithPolicy(nextSchedule, nextEffBros, nextEffRules)
+      : { ...nextSchedule, updatedAtIso: new Date().toISOString() };
+    onSaveSchedule(finalSchedule);
+  };
+
+  const applyFolderPolicyUpdate = (
+    nextFolder: SpecialMassFolder,
+    reconcileActiveDoc: boolean,
+  ) => {
+    onUpdateFolder(nextFolder);
+    if (reconcileActiveDoc && activeSchedule && activeSchedule.folderId === nextFolder.id) {
+      const nextScopes: RuleAndExemptionScope[] = [nextFolder, activeSchedule];
+      const nextEffRules = resolveEffectiveRules(rules, nextScopes);
+      const nextEffBros = resolveEffectiveBrothers(brothers, exemptionGroups, nextScopes);
+      onSaveSchedule(
+        reconcileSpecialMassWithPolicy(activeSchedule, nextEffBros, nextEffRules),
+      );
+    }
   };
 
   const handleCopyTsv = async () => {
@@ -837,6 +940,121 @@ export function SpecialMassesView({
           </div>
         </div>
 
+        {/* 1b. Reglas y exentos específicos de la carpeta seleccionada */}
+        {activeFolder && (
+          <div className="space-y-3">
+            <ScopedRulesPanel
+              scopeTitle={`Reglas de carpeta: ${activeFolder.name}`}
+              scopeDescription="Aplica a los programas de esta carpeta sin tocar Rules"
+              scopeKind="special_folder"
+              globalRules={rules}
+              inheritedScopeLabel="Generales"
+              currentOverrides={activeFolder.ruleOverrides}
+              currentCustomRules={activeFolder.customRules}
+              brothers={brothers}
+              onSetRuleOverride={(ruleId, enabled) => {
+                const nextOverrides = { ...(activeFolder.ruleOverrides ?? {}) };
+                if (enabled === undefined) delete nextOverrides[ruleId];
+                else nextOverrides[ruleId] = enabled;
+                applyFolderPolicyUpdate(
+                  { ...activeFolder, ruleOverrides: nextOverrides },
+                  true,
+                );
+              }}
+              onAddCustomRule={(rule) => {
+                applyFolderPolicyUpdate(
+                  {
+                    ...activeFolder,
+                    customRules: [...(activeFolder.customRules ?? []), rule],
+                  },
+                  true,
+                );
+                onNotify?.(`Regla "${rule.title}" creada en carpeta "${activeFolder.name}".`);
+              }}
+              onToggleCustomRule={(ruleId) => {
+                applyFolderPolicyUpdate(
+                  {
+                    ...activeFolder,
+                    customRules: (activeFolder.customRules ?? []).map((r) =>
+                      r.id === ruleId ? { ...r, enabled: !r.enabled } : r,
+                    ),
+                  },
+                  true,
+                );
+              }}
+              onDeleteCustomRule={(ruleId) => {
+                applyFolderPolicyUpdate(
+                  {
+                    ...activeFolder,
+                    customRules: (activeFolder.customRules ?? []).filter(
+                      (r) => r.id !== ruleId,
+                    ),
+                  },
+                  true,
+                );
+              }}
+              onResetAllOverrides={() => {
+                applyFolderPolicyUpdate(
+                  { ...activeFolder, ruleOverrides: {} },
+                  true,
+                );
+                onNotify?.(`Reglas restauradas en carpeta "${activeFolder.name}".`);
+              }}
+            />
+
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <button
+                type="button"
+                aria-expanded={folderExemptionsOpen}
+                onClick={() => setFolderExemptionsOpen((v) => !v)}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left hover:bg-slate-50/70 transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold text-slate-900 truncate">
+                    Exentos en carpeta: {activeFolder.name}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {Object.keys(activeFolder.exemptionGroupOverrides ?? {}).length === 0
+                      ? 'Configuración base de exentos'
+                      : `${Object.keys(activeFolder.exemptionGroupOverrides ?? {}).length} grupo(s) ajustado(s) para esta carpeta`}
+                  </div>
+                </div>
+                <span className="text-[11px] font-medium text-indigo-700 shrink-0">
+                  {folderExemptionsOpen ? 'Ocultar' : 'Configurar'}
+                </span>
+              </button>
+              {folderExemptionsOpen && (
+                <div className="p-3 border-t border-slate-100 bg-slate-50/40">
+                  <ExemptionGroupsPanel
+                    exemptionGroups={exemptionGroups}
+                    brothers={brothers}
+                    scopeLabel={`la carpeta ${activeFolder.name}`}
+                    currentOverrides={activeFolder.exemptionGroupOverrides}
+                    defaultExpandedCards={false}
+                    onToggleScopeOverride={(groupId, nextVal) => {
+                      const nextOverrides = {
+                        ...(activeFolder.exemptionGroupOverrides ?? {}),
+                      };
+                      if (nextVal === undefined) delete nextOverrides[groupId];
+                      else nextOverrides[groupId] = nextVal;
+                      applyFolderPolicyUpdate(
+                        { ...activeFolder, exemptionGroupOverrides: nextOverrides },
+                        true,
+                      );
+                    }}
+                    onCreateGroup={onCreateExemptionGroup}
+                    onDeleteGroup={onDeleteExemptionGroup}
+                    onAddMember={onAddExemptionMember}
+                    onRemoveMember={onRemoveExemptionMember}
+                    onToggleCanRead={onToggleCanReadBrother}
+                    onToggleExcludeBrother={onToggleExcludeBrother}
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* 2. Documentos dentro de la carpeta */}
         <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -999,11 +1217,11 @@ export function SpecialMassesView({
 
             <div className="space-y-3">
               {activeSchedule.groups.map((grp) => {
-                const grpSize = getHumanistGroupSize(grp, brothers);
+                const grpSize = getHumanistGroupSize(grp, effectiveBrothers);
                 const eligibleForSlot = (slotIdx: 0 | 1) => {
                   const curVal = grp.acolytes[slotIdx];
                   const curNorm = normalizeLiturgyName(
-                    resolveCanonicalBrotherName(curVal, brothers) ?? curVal,
+                    resolveCanonicalBrotherName(curVal, effectiveBrothers) ?? curVal,
                   );
                   return activeBrothers.filter((b) => {
                     if (b.group !== grp.cohort) return false;
@@ -1014,8 +1232,8 @@ export function SpecialMassesView({
                         grp,
                         slotIdx,
                         b.name,
-                        brothers,
-                        rules,
+                        effectiveBrothers,
+                        effectiveRules,
                       ) === null
                     );
                   });
@@ -1088,51 +1306,159 @@ export function SpecialMassesView({
           </div>
         )}
 
-        {/* 4. Validación de reglas */}
+        {/* 4. Validación de reglas + Reglas y Exentos de este programa */}
         {activeSchedule && (
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-2.5">
-            <div className="flex items-center justify-between text-xs font-semibold">
-              <span className="text-slate-900">Reglas y consistencia</span>
-              <span
-                className={
-                  violations.length === 0 ? 'text-emerald-700' : 'text-amber-700'
-                }
-              >
-                {violations.length === 0
-                  ? '0 contradicciones'
-                  : `${violations.length} aviso(s)`}
-              </span>
-            </div>
-            {violations.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                Oratorios ocultos · Acólitos por grupo y tamaño · Lectores, ofrendas, cruz y turiferario mixtos (Humanistas y Novicios), sin roles duplicados.
-              </p>
-            ) : (
-              <ul className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
-                {violations.map((v) => (
-                  <li
-                    key={v.id}
-                    className={`px-2.5 py-1.5 rounded border ${
-                      v.severity === 'error'
-                        ? 'bg-rose-50 border-rose-200 text-rose-800'
-                        : 'bg-amber-50 border-amber-200 text-amber-800'
-                    }`}
+          <div className="space-y-4">
+            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-xs font-semibold">
+                <span className="text-slate-900">Reglas y consistencia</span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={
+                      violations.length === 0 ? 'text-emerald-700' : 'text-amber-700'
+                    }
                   >
-                    {v.dayIso ? (
-                      <button
-                        type="button"
-                        onClick={() => setFocusedDayIso(v.dayIso!)}
-                        className="text-left hover:underline"
-                      >
-                        {v.message}
-                      </button>
-                    ) : (
-                      v.message
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
+                    {violations.length === 0
+                      ? '0 contradicciones'
+                      : `${violations.length} aviso(s)`}
+                  </span>
+                  {violations.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSaveSchedule(
+                          reconcileSpecialMassWithPolicy(
+                            activeSchedule,
+                            effectiveBrothers,
+                            effectiveRules,
+                          ),
+                        );
+                        onNotify?.('Conflictos reconciliados según reglas y exentos activos.');
+                      }}
+                      className="px-2 py-0.5 text-[11px] font-medium rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                    >
+                      Reconciliar
+                    </button>
+                  )}
+                </div>
+              </div>
+              {violations.length === 0 ? (
+                <p className="text-xs text-slate-500">
+                  Oratorios ocultos · Acólitos por grupo y tamaño · Lectores, ofrendas, cruz y turiferario mixtos (Humanistas y Novicios), sin roles duplicados.
+                </p>
+              ) : (
+                <ul className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
+                  {violations.map((v) => (
+                    <li
+                      key={v.id}
+                      className={`px-2.5 py-1.5 rounded border ${
+                        v.severity === 'error'
+                          ? 'bg-rose-50 border-rose-200 text-rose-800'
+                          : 'bg-amber-50 border-amber-200 text-amber-800'
+                      }`}
+                    >
+                      {v.dayIso ? (
+                        <button
+                          type="button"
+                          onClick={() => setFocusedDayIso(v.dayIso!)}
+                          className="text-left hover:underline"
+                        >
+                          {v.message}
+                        </button>
+                      ) : (
+                        v.message
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            <ScopedRulesPanel
+              scopeTitle="Reglas de este programa"
+              scopeDescription="Desliga o crea reglas solo para esta hoja (sin cambiar Rules)"
+              scopeKind="special_doc"
+              globalRules={rules}
+              inheritedScopes={folderScopes}
+              inheritedScopeLabel={activeFolder ? `Carpeta ${activeFolder.name}` : 'Generales'}
+              currentOverrides={activeSchedule.ruleOverrides}
+              currentCustomRules={activeSchedule.customRules}
+              brothers={brothers}
+              onSetRuleOverride={(ruleId, enabled) => {
+                const nextOverrides = { ...(activeSchedule.ruleOverrides ?? {}) };
+                if (enabled === undefined) delete nextOverrides[ruleId];
+                else nextOverrides[ruleId] = enabled;
+                applyDocPolicyUpdate(
+                  { ...activeSchedule, ruleOverrides: nextOverrides },
+                  true,
+                );
+              }}
+              onAddCustomRule={(rule) => {
+                applyDocPolicyUpdate(
+                  {
+                    ...activeSchedule,
+                    customRules: [...(activeSchedule.customRules ?? []), rule],
+                  },
+                  true,
+                );
+                onNotify?.(`Regla "${rule.title}" añadida solo a este programa.`);
+              }}
+              onToggleCustomRule={(ruleId) => {
+                applyDocPolicyUpdate(
+                  {
+                    ...activeSchedule,
+                    customRules: (activeSchedule.customRules ?? []).map((r) =>
+                      r.id === ruleId ? { ...r, enabled: !r.enabled } : r,
+                    ),
+                  },
+                  true,
+                );
+              }}
+              onDeleteCustomRule={(ruleId) => {
+                applyDocPolicyUpdate(
+                  {
+                    ...activeSchedule,
+                    customRules: (activeSchedule.customRules ?? []).filter(
+                      (r) => r.id !== ruleId,
+                    ),
+                  },
+                  true,
+                );
+              }}
+              onResetAllOverrides={() => {
+                applyDocPolicyUpdate(
+                  { ...activeSchedule, ruleOverrides: {} },
+                  true,
+                );
+                onNotify?.('Reglas de este programa restauradas al valor heredado.');
+              }}
+            />
+
+            <ExemptionGroupsPanel
+              exemptionGroups={exemptionGroups}
+              brothers={brothers}
+              scopeLabel="este programa"
+              inheritedScopes={folderScopes}
+              currentOverrides={activeSchedule.exemptionGroupOverrides}
+              defaultExpandedCards={false}
+              onToggleScopeOverride={(groupId, nextVal) => {
+                const nextOverrides = {
+                  ...(activeSchedule.exemptionGroupOverrides ?? {}),
+                };
+                if (nextVal === undefined) delete nextOverrides[groupId];
+                else nextOverrides[groupId] = nextVal;
+                applyDocPolicyUpdate(
+                  { ...activeSchedule, exemptionGroupOverrides: nextOverrides },
+                  true,
+                );
+              }}
+              onCreateGroup={onCreateExemptionGroup}
+              onDeleteGroup={onDeleteExemptionGroup}
+              onAddMember={onAddExemptionMember}
+              onRemoveMember={onRemoveExemptionMember}
+              onToggleCanRead={onToggleCanReadBrother}
+              onToggleExcludeBrother={onToggleExcludeBrother}
+            />
           </div>
         )}
       </aside>
