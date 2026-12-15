@@ -170,6 +170,8 @@ export interface WeeklySchedule {
   ruleOverrides?: Record<string, boolean>;
   customRules?: LiturgicalRule[];
   exemptionGroupOverrides?: Record<string, boolean>;
+  designPresetId?: string;
+  design?: SpecialMassDesignConfig;
   updatedAtIso: string;
 }
 

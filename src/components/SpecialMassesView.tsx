@@ -23,6 +23,7 @@ import {
   Trash2,
   Upload,
   Users,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -48,6 +49,7 @@ import { formatSheetName } from '../utils/schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from '../utils/serviceStats';
 import {
   createDefaultDesignConfig,
+  generateOfflineLiturgicalDesign,
   getFontCssStack,
   resolveScheduleDesign,
 } from '../utils/specialMassDesign';
@@ -220,10 +222,11 @@ export function SpecialMassesView({
 
   // Design studio, Docs/Slides toolbar & Upload modal UI state
   const [designStudioOpen, setDesignStudioOpen] = useState(false);
-  const [designStudioInitialTab, setDesignStudioInitialTab] = useState<'formats' | 'editor' | 'generator'>('formats');
+  const [designStudioInitialTab, setDesignStudioInitialTab] = useState<'formats' | 'editor' | 'generator'>('generator');
   const [toolbarOpen, setToolbarOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadModalMode, setUploadModalMode] = useState<'schedule' | 'design'>('schedule');
+  const [offlineSeed, setOfflineSeed] = useState(0);
 
   // Folder UI states
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -1012,6 +1015,48 @@ export function SpecialMassesView({
               <button
                 type="button"
                 onClick={() => {
+                  const target =
+                    activeSchedule ?? schedules.find((s) => s.folderId === effectiveFolderId) ?? schedules[0];
+                  if (target) {
+                    setSelectedFolderId(target.folderId);
+                    setSelectedScheduleId(target.id);
+                    setActiveDocTabId('general');
+                    setFocusedDayIso(target.days[0]?.isoDate ?? '');
+                  }
+                  setDesignStudioInitialTab('generator');
+                  setDesignStudioOpen(true);
+                  setRootViewMode('inside_folder');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Chat IA & Diseño
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target =
+                    activeSchedule ?? schedules.find((s) => s.folderId === effectiveFolderId) ?? schedules[0];
+                  if (target) {
+                    setSelectedFolderId(target.folderId);
+                    setSelectedScheduleId(target.id);
+                    setActiveDocTabId('general');
+                    setFocusedDayIso(target.days[0]?.isoDate ?? '');
+                  }
+                  setDesignStudioInitialTab('generator');
+                  setDesignStudioOpen(true);
+                  setRootViewMode('inside_folder');
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-indigo-200 bg-white text-indigo-900 hover:bg-indigo-50 whitespace-nowrap"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
+                Diseño Offline
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
                   setUploadModalMode('schedule');
                   setUploadModalOpen(true);
                 }}
@@ -1027,7 +1072,7 @@ export function SpecialMassesView({
                   setRootViewMode('folders');
                   setCreatingFolder((v) => !v);
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap"
               >
                 <FolderPlus className="w-3.5 h-3.5" />
                 Nueva carpeta
@@ -2352,6 +2397,77 @@ export function SpecialMassesView({
 
                   <button
                     type="button"
+                    onClick={() => {
+                      if (designStudioOpen && designStudioInitialTab === 'generator') {
+                        setDesignStudioOpen(false);
+                      } else {
+                        setDesignStudioInitialTab('generator');
+                        setDesignStudioOpen(true);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                      designStudioOpen && designStudioInitialTab === 'generator'
+                        ? 'bg-indigo-900 text-white ring-2 ring-indigo-300'
+                        : 'bg-indigo-700 text-white hover:bg-indigo-800'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Chat IA & Diseño
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDesignStudioInitialTab('generator');
+                      setDesignStudioOpen(true);
+                      if (!activeSchedule) return;
+                      if (isReadOnly) {
+                        onNotify?.('Programa en solo lectura. Pulsa "Editar" para aplicar un diseño offline.');
+                        return;
+                      }
+                      const nextSeed = offlineSeed + 1;
+                      setOfflineSeed(nextSeed);
+                      const res = generateOfflineLiturgicalDesign({
+                        prompt: activeSchedule.title,
+                        seasonMood: 'auto',
+                        variantIndex: nextSeed,
+                      });
+                      onSaveSchedule({
+                        ...activeSchedule,
+                        design: res.design,
+                        designPresetId: undefined,
+                        updatedAtIso: new Date().toISOString(),
+                      });
+                      onNotify?.(`Diseño offline "${res.presetName}" aplicado.`);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
+                  >
+                    <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
+                    Diseño Offline
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (designStudioOpen && designStudioInitialTab !== 'generator') {
+                        setDesignStudioOpen(false);
+                      } else {
+                        setDesignStudioInitialTab('formats');
+                        setDesignStudioOpen(true);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                      designStudioOpen && designStudioInitialTab !== 'generator'
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Palette className="w-3.5 h-3.5 text-indigo-700" />
+                    Formatos y Editor
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setToolbarOpen((v) => !v)}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
                       toolbarOpen
@@ -2366,28 +2482,12 @@ export function SpecialMassesView({
                   <button
                     type="button"
                     onClick={() => {
-                      setDesignStudioInitialTab('formats');
-                      setDesignStudioOpen((v) => !v);
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                      designStudioOpen
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Palette className="w-3.5 h-3.5 text-indigo-700" />
-                    {designStudioOpen ? 'Ocultar diseñador' : 'Formatos y chat IA'}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
                       setUploadModalMode('design');
                       setUploadModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 whitespace-nowrap"
                   >
-                    <Upload className="w-3.5 h-3.5" />
+                    <Upload className="w-3.5 h-3.5 text-indigo-700" />
                     Subir diseño
                   </button>
                 </div>
@@ -2513,6 +2613,10 @@ export function SpecialMassesView({
                   });
                 }}
                 onOpenFullStudio={() => {
+                  setDesignStudioInitialTab('editor');
+                  setDesignStudioOpen(true);
+                }}
+                onOpenGeneratorTab={() => {
                   setDesignStudioInitialTab('generator');
                   setDesignStudioOpen(true);
                 }}
@@ -2526,7 +2630,6 @@ export function SpecialMassesView({
 
             {designStudioOpen && (
               <SpecialMassDesignEditor
-                key={designStudioInitialTab}
                 design={activeDesign}
                 activePresetId={activeSchedule.designPresetId}
                 scheduleTitle={activeSchedule.title}

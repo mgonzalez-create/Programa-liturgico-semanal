@@ -1,6 +1,29 @@
-import { Check, Copy, Download, ExternalLink, FileSpreadsheet, Lock, Pencil, Printer, Unlock } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  Lock,
+  Palette,
+  Pencil,
+  Printer,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Unlock,
+  Wand2,
+} from 'lucide-react';
 import { useState } from 'react';
-import { Brother, ChapelSlot, LiturgicalRule, Priest, WeeklySchedule } from '../types/liturgy';
+import {
+  Brother,
+  ChapelSlot,
+  LiturgicalRule,
+  Priest,
+  SpecialMassDesignConfig,
+  SpecialMassDesignPreset,
+  WeeklySchedule,
+} from '../types/liturgy';
 import { formatHomilyDateLabel, getLiturgicalWeekInfo } from '../utils/liturgicalCalendar';
 import {
   findAssignmentConflict,
@@ -10,11 +33,20 @@ import {
   sortHumanistsForEucharisticHour,
 } from '../utils/schedulerEngine';
 import {
+  createDefaultDesignConfig,
+  generateOfflineLiturgicalDesign,
+  getFontCssStack,
+} from '../utils/specialMassDesign';
+import {
   buildTemplateMatrix,
   downloadScheduleCsv,
   downloadScheduleXlsx,
   matrixToTsv,
 } from '../utils/spreadsheetExport';
+import {
+  SpecialMassDesignEditor,
+  SpecialMassFormatToolbar,
+} from './SpecialMassDesignEditor';
 
 interface ScheduleSheetProps {
   schedule: WeeklySchedule;
@@ -46,6 +78,16 @@ interface ScheduleSheetProps {
   hasUnsavedChanges?: boolean;
   onUnlockEdit?: () => void;
   onCancelEdit?: () => void;
+  designPresets?: SpecialMassDesignPreset[];
+  onSaveDesignPreset?: (
+    name: string,
+    description: string | undefined,
+    design: SpecialMassDesignConfig,
+    source?: SpecialMassDesignPreset['source'],
+  ) => string;
+  onDeleteDesignPreset?: (presetId: string) => void;
+  onChangeDesign?: (nextDesign: SpecialMassDesignConfig | undefined, presetId?: string) => void;
+  onNotify?: (message: string) => void;
 }
 
 const SHEET_URL =
@@ -119,11 +161,57 @@ export function ScheduleSheet({
   hasUnsavedChanges = false,
   onUnlockEdit,
   onCancelEdit,
+  designPresets = [],
+  onSaveDesignPreset,
+  onDeleteDesignPreset,
+  onChangeDesign,
+  onNotify,
 }: ScheduleSheetProps) {
   const [copied, setCopied] = useState(false);
+  const [designStudioOpen, setDesignStudioOpen] = useState(false);
+  const [designStudioTab, setDesignStudioTab] = useState<'formats' | 'editor' | 'generator'>('generator');
+  const [formatToolbarOpen, setFormatToolbarOpen] = useState(false);
+  const [offlineSeed, setOfflineSeed] = useState(0);
+
+  const hasCustomDesign = Boolean(schedule.design);
+  const activeDesign: SpecialMassDesignConfig =
+    schedule.design ?? createDefaultDesignConfig('indigo');
+
+  const handleInstantOfflineDesign = () => {
+    setDesignStudioTab('generator');
+    setDesignStudioOpen(true);
+    if (readOnly) {
+      onNotify?.('Documento en solo lectura. Pulsa "Editar" para aplicar un diseño.');
+      return;
+    }
+    if (!onChangeDesign) return;
+    const nextSeed = offlineSeed + 1;
+    setOfflineSeed(nextSeed);
+    const res = generateOfflineLiturgicalDesign({
+      prompt: schedule.liturgicalWeekEn,
+      seasonMood: 'auto',
+      variantIndex: nextSeed,
+    });
+    onChangeDesign(res.design, undefined);
+    onNotify?.(`Diseño offline "${res.presetName}" aplicado a esta semana.`);
+  };
+
+  const handleResetToOriginal = () => {
+    if (readOnly) {
+      onNotify?.('Documento en solo lectura. Pulsa "Editar" para restaurar el diseño.');
+      return;
+    }
+    onChangeDesign?.(undefined, undefined);
+    onNotify?.('Diseño original clásico Ordo restaurado.');
+  };
+
   const selectInteractiveCls = readOnly
     ? 'border-transparent cursor-default disabled:opacity-100'
     : 'border-transparent hover:border-slate-300 focus:border-slate-500 cursor-pointer';
+  const sheetTextColorCls = hasCustomDesign ? 'text-inherit' : 'text-black';
+  const sectionHeadingStyle = hasCustomDesign
+    ? { fontSize: `${activeDesign.headingSizePx}px`, color: activeDesign.accentColor }
+    : undefined;
   const lit = getLiturgicalWeekInfo(schedule.startDate);
   const cleanMassSchedule = schedule.massSchedule.filter((row) => {
     if (isStrayNonMassPlace(row.place)) return false;
@@ -263,7 +351,11 @@ export function ScheduleSheet({
           ) : (
             <>
               <span aria-hidden="true">·</span>
-              <span>Original sheet format (Sorts Mill Goudy)</span>
+              <span>
+                {hasCustomDesign
+                  ? `Diseño personalizado (${activeDesign.fontFamily})`
+                  : 'Original sheet format (Sorts Mill Goudy)'}
+              </span>
             </>
           )}
         </div>
@@ -304,6 +396,83 @@ export function ScheduleSheet({
               {allowManualOverride ? 'Override Active' : 'Override Rules'}
             </button>
           )}
+          {onChangeDesign && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (designStudioOpen && designStudioTab === 'generator') {
+                    setDesignStudioOpen(false);
+                  } else {
+                    setDesignStudioTab('generator');
+                    setDesignStudioOpen(true);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  designStudioOpen && designStudioTab === 'generator'
+                    ? 'bg-indigo-900 text-white ring-2 ring-indigo-300'
+                    : 'bg-indigo-700 text-white hover:bg-indigo-800'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                Chat IA & Diseño
+              </button>
+
+              <button
+                type="button"
+                onClick={handleInstantOfflineDesign}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
+                Diseño Offline
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (designStudioOpen && designStudioTab !== 'generator') {
+                    setDesignStudioOpen(false);
+                  } else {
+                    setDesignStudioTab('formats');
+                    setDesignStudioOpen(true);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                  designStudioOpen && designStudioTab !== 'generator'
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Palette className="w-3.5 h-3.5 text-indigo-700" />
+                Formatos
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFormatToolbarOpen((v) => !v)}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                  formatToolbarOpen
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-700" />
+                Barra formato
+              </button>
+
+              {hasCustomDesign && !readOnly && (
+                <button
+                  type="button"
+                  onClick={handleResetToOriginal}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Diseño original
+                </button>
+              )}
+            </>
+          )}
+
           <a
             href={SHEET_URL}
             target="_blank"
@@ -348,6 +517,45 @@ export function ScheduleSheet({
         </div>
       </div>
 
+      {formatToolbarOpen && onChangeDesign && (
+        <SpecialMassFormatToolbar
+          design={activeDesign}
+          readOnly={readOnly}
+          onUnlockReadOnly={() => onUnlockEdit?.()}
+          onChangeDesign={(nextDesign, presetId) => onChangeDesign(nextDesign, presetId)}
+          onOpenFullStudio={() => {
+            setDesignStudioTab('editor');
+            setDesignStudioOpen(true);
+          }}
+          onOpenGeneratorTab={() => {
+            setDesignStudioTab('generator');
+            setDesignStudioOpen(true);
+          }}
+          onResetToOriginal={handleResetToOriginal}
+          hasCustomDesign={hasCustomDesign}
+          onNotify={onNotify}
+        />
+      )}
+
+      {designStudioOpen && onChangeDesign && onSaveDesignPreset && onDeleteDesignPreset && (
+        <SpecialMassDesignEditor
+          design={activeDesign}
+          activePresetId={schedule.designPresetId}
+          scheduleTitle={schedule.liturgicalWeekEn}
+          daysCount={7}
+          presets={designPresets}
+          readOnly={readOnly}
+          initialTab={designStudioTab}
+          onUnlockReadOnly={() => onUnlockEdit?.()}
+          onChangeDesign={(nextDesign, presetId) => onChangeDesign(nextDesign, presetId)}
+          onSavePreset={onSaveDesignPreset}
+          onDeletePreset={onDeleteDesignPreset}
+          onResetToOriginal={handleResetToOriginal}
+          hasCustomDesign={hasCustomDesign}
+          onNotify={onNotify}
+        />
+      )}
+
       {readOnly && onUnlockEdit && (
         <div className="no-print px-3.5 py-2 rounded-md border border-slate-200 bg-slate-100/80 text-xs text-slate-700 flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">
@@ -379,44 +587,233 @@ export function ScheduleSheet({
         </div>
       )}
 
-      {/* Exact 2026 Sheet Replica (Sorts Mill Goudy, pure white, borderless editorial layout) */}
+      {/* Exact 2026 Sheet Replica by default; dynamically styled when user customizes/uses AI or Offline designer */}
       <div
-        className="print-sheet bg-white text-black border border-slate-200 rounded-sm px-6 py-8 md:px-10 md:py-10 overflow-x-auto"
-        style={{ fontFamily: '"Sorts Mill Goudy", Georgia, serif' }}
+        className={
+          hasCustomDesign
+            ? `print-sheet print-design-frame rounded-sm overflow-x-auto transition-colors ${
+                activeDesign.density === 'compact'
+                  ? 'px-5 py-6 md:px-8 md:py-7'
+                  : activeDesign.density === 'airy'
+                    ? 'px-7 py-10 md:px-12 md:py-12'
+                    : 'px-6 py-8 md:px-10 md:py-10'
+              }`
+            : 'print-sheet bg-white text-black border border-slate-200 rounded-sm px-6 py-8 md:px-10 md:py-10 overflow-x-auto'
+        }
+        style={
+          hasCustomDesign
+            ? {
+                fontFamily: getFontCssStack(activeDesign.fontFamily),
+                backgroundColor: activeDesign.paperBgColor,
+                color: activeDesign.textColor,
+                fontSize: `${activeDesign.bodySizePx}px`,
+                borderStyle:
+                  activeDesign.borderStyle === 'none'
+                    ? 'none'
+                    : activeDesign.borderStyle === 'double'
+                      ? 'double'
+                      : 'solid',
+                borderWidth:
+                  activeDesign.borderStyle === 'none'
+                    ? '0px'
+                    : activeDesign.borderStyle === 'double'
+                      ? '4px'
+                      : activeDesign.borderStyle === 'ornate'
+                        ? '2px'
+                        : '1px',
+                borderColor: activeDesign.borderColor,
+                boxShadow:
+                  activeDesign.borderStyle === 'ornate'
+                    ? `inset 0 0 0 4px ${activeDesign.paperBgColor}, inset 0 0 0 6px ${activeDesign.accentColor}40`
+                    : undefined,
+              }
+            : { fontFamily: '"Sorts Mill Goudy", Georgia, serif' }
+        }
       >
-        <div className="min-w-[700px] max-w-[860px] mx-auto space-y-5">
+        <div
+          className={`min-w-[700px] max-w-[860px] mx-auto ${
+            hasCustomDesign
+              ? activeDesign.density === 'compact'
+                ? 'space-y-3.5'
+                : activeDesign.density === 'airy'
+                  ? 'space-y-7'
+                  : 'space-y-5'
+              : 'space-y-5'
+          }`}
+        >
           {/* Header Block */}
-          <div className="text-center space-y-0.5 leading-tight">
-            <p className="text-[13px] font-bold tracking-normal">Thy Kingdom Come!</p>
-            <h2 className="text-[22px] md:text-[24px] font-normal tracking-wide uppercase pt-0.5 underline underline-offset-4 decoration-[1.25px]">
+          <div
+            className={`text-center space-y-0.5 leading-tight rounded-sm ${
+              hasCustomDesign && activeDesign.headerStyle === 'framed-banner'
+                ? 'px-5 py-4 border'
+                : hasCustomDesign && activeDesign.headerStyle === 'top-band'
+                  ? 'px-5 py-4 border-t-4 border-b'
+                  : ''
+            }`}
+            style={
+              hasCustomDesign && activeDesign.headerStyle !== 'minimal'
+                ? {
+                    backgroundColor: activeDesign.headerBgColor,
+                    borderColor: activeDesign.borderColor,
+                    borderTopColor:
+                      activeDesign.headerStyle === 'top-band'
+                        ? activeDesign.accentColor
+                        : activeDesign.borderColor,
+                  }
+                : undefined
+            }
+          >
+            <p
+              className="text-[13px] font-bold tracking-normal"
+              style={
+                hasCustomDesign
+                  ? {
+                      fontSize: `${Math.max(11, activeDesign.bodySizePx - 2)}px`,
+                      color: activeDesign.subtitleColor,
+                    }
+                  : undefined
+              }
+            >
+              {hasCustomDesign ? activeDesign.mottoTop : 'Thy Kingdom Come!'}
+            </p>
+            {hasCustomDesign && activeDesign.badgeLabel?.trim() && (
+              <div className="pt-0.5">
+                <span
+                  className="inline-block px-2.5 py-0.5 text-[10px] font-sans font-bold uppercase tracking-[0.16em] border rounded-sm"
+                  style={{
+                    color: activeDesign.accentColor,
+                    borderColor: `${activeDesign.accentColor}66`,
+                    backgroundColor: activeDesign.paperBgColor,
+                  }}
+                >
+                  {activeDesign.badgeLabel}
+                </span>
+              </div>
+            )}
+            <h2
+              className={
+                hasCustomDesign
+                  ? 'font-normal tracking-wide uppercase pt-0.5 underline underline-offset-4 decoration-[1.25px]'
+                  : 'text-[22px] md:text-[24px] font-normal tracking-wide uppercase pt-0.5 underline underline-offset-4 decoration-[1.25px]'
+              }
+              style={
+                hasCustomDesign
+                  ? {
+                      fontSize: `${activeDesign.titleSizePx}px`,
+                      color: activeDesign.titleColor,
+                    }
+                  : undefined
+              }
+            >
               {schedule.liturgicalWeekEn}
             </h2>
-            <p className="text-[18px] italic font-normal pt-0.5">{schedule.dateRangeLabel}</p>
+            {hasCustomDesign && activeDesign.flourishStyle === 'classic-cross' && (
+              <div className="flex justify-center pt-0.5 pb-0.5" aria-hidden="true">
+                <svg width="320" height="16" viewBox="0 0 360 18" fill="none" className="max-w-full">
+                  <path
+                    d="M12 9H155M205 9H348"
+                    stroke={activeDesign.accentColor}
+                    strokeWidth="0.9"
+                    strokeOpacity="0.7"
+                  />
+                  <path
+                    d="M162 9C168 4 174 4 180 9C186 14 192 14 198 9M180 3V15"
+                    stroke={activeDesign.textColor}
+                    strokeWidth="1.2"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="180" cy="9" r="2.2" fill={activeDesign.accentColor} />
+                </svg>
+              </div>
+            )}
+            {hasCustomDesign && activeDesign.flourishStyle === 'double-rule' && (
+              <div className="mx-auto w-64 max-w-full pt-1 pb-1 space-y-1" aria-hidden="true">
+                <div className="h-[1.5px]" style={{ backgroundColor: activeDesign.accentColor }} />
+                <div className="h-[0.5px] opacity-70" style={{ backgroundColor: activeDesign.accentColor }} />
+              </div>
+            )}
+            {hasCustomDesign && activeDesign.flourishStyle === 'minimal-line' && (
+              <div
+                className="mx-auto w-56 max-w-full h-[1px] mt-1.5 mb-1 opacity-70"
+                style={{ backgroundColor: activeDesign.accentColor }}
+                aria-hidden="true"
+              />
+            )}
+            <p
+              className={
+                hasCustomDesign
+                  ? 'italic font-normal pt-0.5'
+                  : 'text-[18px] italic font-normal pt-0.5'
+              }
+              style={
+                hasCustomDesign
+                  ? {
+                      fontSize: `${activeDesign.subtitleSizePx + 2}px`,
+                      color: activeDesign.subtitleColor,
+                    }
+                  : undefined
+              }
+            >
+              {schedule.dateRangeLabel}
+            </p>
           </div>
 
           {/* Mass Schedule */}
           <div className="pt-2">
             <div className="grid grid-cols-12 pb-2">
               <div className="col-span-2" />
-              <div className="col-span-8 text-center text-[17px] font-bold underline underline-offset-4 decoration-[1.25px]">
+              <div
+                className="col-span-8 text-center text-[17px] font-bold underline underline-offset-4 decoration-[1.25px]"
+                style={sectionHeadingStyle}
+              >
                 Mass Schedule
               </div>
               <div className="col-span-2" />
             </div>
 
-            <table className="w-full border-collapse text-[16px] leading-snug">
+            <table
+              className="w-full border-collapse text-[16px] leading-snug"
+              style={
+                hasCustomDesign
+                  ? {
+                      fontSize: `${activeDesign.bodySizePx}px`,
+                      border: activeDesign.showMatrixBorder
+                        ? `1px solid ${activeDesign.borderColor}`
+                        : undefined,
+                    }
+                  : undefined
+              }
+            >
               <thead>
-                <tr>
-                  <th className="py-2 pr-2 text-center font-bold w-[21%] underline underline-offset-4 decoration-[1.25px]">
+                <tr
+                  style={
+                    hasCustomDesign && activeDesign.showMatrixBorder
+                      ? { backgroundColor: activeDesign.tableTintColor }
+                      : undefined
+                  }
+                >
+                  <th
+                    className="py-2 pr-2 text-center font-bold w-[21%] underline underline-offset-4 decoration-[1.25px]"
+                    style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
+                  >
                     Place
                   </th>
-                  <th className="py-2 px-2 text-center font-bold w-[11%] underline underline-offset-4 decoration-[1.25px]">
+                  <th
+                    className="py-2 px-2 text-center font-bold w-[11%] underline underline-offset-4 decoration-[1.25px]"
+                    style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
+                  >
                     Time
                   </th>
-                  <th className="py-2 px-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]">
+                  <th
+                    className="py-2 px-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]"
+                    style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
+                  >
                     Priest
                   </th>
-                  <th className="py-2 pl-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]">
+                  <th
+                    className="py-2 pl-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]"
+                    style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
+                  >
                     Acolyte
                   </th>
                 </tr>
@@ -484,7 +881,7 @@ export function ScheduleSheet({
                           value={row.priest}
                           disabled={readOnly}
                           onChange={(e) => onChangeMassPriest(row.slotId, e.target.value)}
-                          className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black text-center [text-align-last:center] focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] ${sheetTextColorCls} text-center [text-align-last:center] focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           {!isMain && <option value="Open">Open</option>}
                           {priestOptions.map((pName) => (
@@ -493,7 +890,7 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
-                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black text-center">
+                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} text-center">
                           {row.priest}
                         </span>
                       </td>
@@ -507,7 +904,7 @@ export function ScheduleSheet({
                               value={row.acolyte}
                               disabled={readOnly}
                               onChange={(e) => onChangeAcolyte(row.slotId, e.target.value)}
-                              className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                              className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
                               {!hasCurrentInOptions && (
@@ -519,7 +916,7 @@ export function ScheduleSheet({
                                 </option>
                               ))}
                             </select>
-                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                               {row.acolyte.trim() ? formatSheetName(row.acolyte) : ''}
                             </span>
                           </>
@@ -539,7 +936,10 @@ export function ScheduleSheet({
               {/* 1. Homily (directly below Mass Schedule) */}
               <div className="space-y-1 text-[16px]">
                 <div className="flex items-center gap-3 pb-1">
-                  <span className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]">
+                  <span
+                    className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]"
+                    style={sectionHeadingStyle}
+                  >
                     Homily
                   </span>
                   {!readOnly && onAddHomily && eligibleHomilyPriests.length > 0 && (
@@ -599,7 +999,7 @@ export function ScheduleSheet({
                             value={h.priest}
                             disabled={readOnly}
                             onChange={(e) => onChangeHomilyPriest(h.id, e.target.value)}
-                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                           >
                             <option value=""> </option>
                             {opts.map((p) => (
@@ -609,7 +1009,7 @@ export function ScheduleSheet({
                             ))}
                             <option value="T.B.D.">T.B.D.</option>
                           </select>
-                          <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                          <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                             {h.priest}
                           </span>
                           {!readOnly && onRemoveHomily && (
@@ -631,12 +1031,18 @@ export function ScheduleSheet({
 
               {/* 2. Altar Servers */}
               <div className="space-y-3 text-[16px]">
-                <div className="text-left text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]">
+                <div
+                  className="text-left text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]"
+                  style={sectionHeadingStyle}
+                >
                   Altar Servers
                 </div>
 
                 <div className="space-y-0.5">
-                  <div className="text-[18px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]">
+                  <div
+                    className="text-[18px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
+                    style={hasCustomDesign ? { color: activeDesign.subtitleColor } : undefined}
+                  >
                     Community
                   </div>
                   {(
@@ -654,7 +1060,7 @@ export function ScheduleSheet({
                           value={item.value}
                           disabled={readOnly}
                           onChange={(e) => onChangeAltarServer(item.key, e.target.value)}
-                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {getDropdownOptions(activeBrothers, item.value, {
@@ -666,7 +1072,7 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
-                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                           {item.value.trim() ? formatSheetName(item.value) : ''}
                         </span>
                       </div>
@@ -678,7 +1084,10 @@ export function ScheduleSheet({
               {/* 3. Gifts */}
               <div className="space-y-0.5 text-[16px]">
                 <div className="grid grid-cols-12 items-center">
-                  <span className="col-span-5 text-left font-bold text-[18px]">
+                  <span
+                    className="col-span-5 text-left font-bold text-[18px]"
+                    style={sectionHeadingStyle}
+                  >
                     <span className="underline underline-offset-4 decoration-[1.25px]">Gifts</span>
                   </span>
                   <div className="col-span-7">
@@ -687,7 +1096,7 @@ export function ScheduleSheet({
                       value={schedule.gifts[0]}
                       disabled={readOnly}
                       onChange={(e) => onChangeGift(0, e.target.value)}
-                      className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                      className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                     >
                       <option value=""> </option>
                       {getDropdownOptions(activeBrothers, schedule.gifts[0], {
@@ -699,7 +1108,7 @@ export function ScheduleSheet({
                         </option>
                       ))}
                     </select>
-                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                       {schedule.gifts[0]?.trim() ? formatSheetName(schedule.gifts[0]) : ''}
                     </span>
                   </div>
@@ -712,7 +1121,7 @@ export function ScheduleSheet({
                       value={schedule.gifts[1]}
                       disabled={readOnly}
                       onChange={(e) => onChangeGift(1, e.target.value)}
-                      className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                      className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                     >
                       <option value=""> </option>
                       {getDropdownOptions(activeBrothers, schedule.gifts[1], {
@@ -724,7 +1133,7 @@ export function ScheduleSheet({
                         </option>
                       ))}
                     </select>
-                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                       {schedule.gifts[1]?.trim() ? formatSheetName(schedule.gifts[1]) : ''}
                     </span>
                   </div>
@@ -734,7 +1143,10 @@ export function ScheduleSheet({
               {/* 4. Cross-Bearer (2 Sundays + optional feastday entries) */}
               <div className="space-y-1 text-[16px]">
                 <div className="flex items-center gap-3 pb-1">
-                  <span className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]">
+                  <span
+                    className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]"
+                    style={sectionHeadingStyle}
+                  >
                     Cross-Bearer
                   </span>
                   {!readOnly && onAddExtraCrossBearer && (
@@ -771,7 +1183,7 @@ export function ScheduleSheet({
                           value={val}
                           disabled={readOnly}
                           onChange={(e) => onChangeCrossBearer(idx as 0 | 1, e.target.value)}
-                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {opts.map((b) => (
@@ -780,7 +1192,7 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
-                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                           {val.trim() ? formatSheetName(val) : ''}
                         </span>
                       </div>
@@ -832,7 +1244,7 @@ export function ScheduleSheet({
                           onChange={(e) =>
                             onChangeExtraCrossBearerBrother?.(entry.id, e.target.value)
                           }
-                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                         >
                           <option value=""> </option>
                           {opts.map((b) => (
@@ -841,7 +1253,7 @@ export function ScheduleSheet({
                             </option>
                           ))}
                         </select>
-                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                           {entry.brother.trim() ? formatSheetName(entry.brother) : ''}
                         </span>
                         {!readOnly && onRemoveExtraCrossBearer && (
@@ -862,7 +1274,10 @@ export function ScheduleSheet({
 
               {/* 5. Eucharistic Hour */}
               <div className="space-y-1 text-[16px]">
-                <div className="text-[19px] font-bold text-left pb-1 underline underline-offset-4 decoration-[1.25px]">
+                <div
+                  className="text-[19px] font-bold text-left pb-1 underline underline-offset-4 decoration-[1.25px]"
+                  style={sectionHeadingStyle}
+                >
                   Eucharistic Hour
                 </div>
                 {lit.upcomingThursdays.map((thuLabel, idx) => {
@@ -897,7 +1312,7 @@ export function ScheduleSheet({
                           onChange={(e) =>
                             onChangeEucharisticHour(idx as 0 | 1, e.target.value)
                           }
-                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
+                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
                             isCustomLabel ? 'font-bold italic' : ''
                           }`}
                         >
@@ -911,7 +1326,7 @@ export function ScheduleSheet({
                           <option value="T.B.D.">T.B.D.</option>
                         </select>
                         <span
-                          className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black ${
+                          className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
                             isCustomLabel ? 'font-bold italic' : ''
                           }`}
                         >
@@ -930,7 +1345,10 @@ export function ScheduleSheet({
 
             {/* Right Column: Readers (Week 1 + Prayers + Week 2 + Prayers) */}
             <div className="col-span-6 space-y-5">
-              <div className="text-left text-[19px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]">
+              <div
+                className="text-left text-[19px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
+                style={sectionHeadingStyle}
+              >
                 Readers
               </div>
 
@@ -968,7 +1386,7 @@ export function ScheduleSheet({
                             value={val}
                             disabled={readOnly}
                             onChange={(e) => onChangeReader(idx, e.target.value)}
-                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
                               val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
                             }`}
                           >
@@ -983,7 +1401,7 @@ export function ScheduleSheet({
                             ))}
                           </select>
                           <span
-                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black ${
+                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
                               val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
                             }`}
                           >
@@ -1002,7 +1420,7 @@ export function ScheduleSheet({
                               value={val2}
                               disabled={readOnly}
                               onChange={(e) => onChangeReader(7, e.target.value)}
-                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
                               {val2.trim() && !opts2.some((opt) => opt.brother.name === val2) && (
@@ -1014,7 +1432,7 @@ export function ScheduleSheet({
                                 </option>
                               ))}
                             </select>
-                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                               {val2.trim() ? formatSheetName(val2) : ''}
                             </span>
                             {!readOnly && !val2 && (
@@ -1067,7 +1485,7 @@ export function ScheduleSheet({
                             value={val}
                             disabled={readOnly}
                             onChange={(e) => onChangePrayersOfTheFaithful(idx, e.target.value)}
-                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls} ${
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
                               val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
                             }`}
                           >
@@ -1082,7 +1500,7 @@ export function ScheduleSheet({
                             ))}
                           </select>
                           <span
-                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black ${
+                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
                               val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
                             }`}
                           >
@@ -1101,7 +1519,7 @@ export function ScheduleSheet({
                               value={week2SundaySecondVal}
                               disabled={readOnly}
                               onChange={(e) => onChangePrayersOfTheFaithful(7, e.target.value)}
-                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] text-black focus:outline-none appearance-none ${selectInteractiveCls}`}
+                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
                               <option value=""> </option>
                               {week2SundaySecondVal.trim() &&
@@ -1118,7 +1536,7 @@ export function ScheduleSheet({
                                 </option>
                               ))}
                             </select>
-                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] text-black">
+                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
                               {week2SundaySecondVal.trim() ? formatSheetName(week2SundaySecondVal) : ''}
                             </span>
                             {!readOnly && !week2SundaySecondVal && (
@@ -1156,15 +1574,39 @@ export function ScheduleSheet({
               value={schedule.notes}
               readOnly={readOnly}
               onChange={(e) => onChangeNotes(e.target.value)}
-              className={`print:hidden w-full text-center text-[17px] leading-relaxed text-black bg-transparent border border-transparent focus:outline-none resize-none ${
+              className={`print:hidden w-full text-center text-[17px] leading-relaxed ${sheetTextColorCls} bg-transparent border border-transparent focus:outline-none resize-none ${
                 readOnly ? 'cursor-default' : 'hover:border-slate-200 focus:border-slate-400'
               }`}
+              style={
+                hasCustomDesign
+                  ? { fontSize: `${activeDesign.bodySizePx + 1}px`, color: activeDesign.textColor }
+                  : undefined
+              }
             />
-            <div className="hidden print:block w-full text-center text-[17px] leading-relaxed text-black whitespace-pre-wrap">
+            <div
+              className={`hidden print:block w-full text-center text-[17px] leading-relaxed ${sheetTextColorCls} whitespace-pre-wrap`}
+              style={
+                hasCustomDesign
+                  ? { fontSize: `${activeDesign.bodySizePx + 1}px`, color: activeDesign.textColor }
+                  : undefined
+              }
+            >
               {schedule.notes}
             </div>
-            <p className="text-[14px] font-bold pt-2">
-              Through the Kingdom of Christ to the Glory of God!
+            <p
+              className="text-[14px] font-bold pt-2"
+              style={
+                hasCustomDesign
+                  ? {
+                      fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
+                      color: activeDesign.subtitleColor,
+                    }
+                  : undefined
+              }
+            >
+              {hasCustomDesign
+                ? activeDesign.mottoBottom
+                : 'Through the Kingdom of Christ to the Glory of God!'}
             </p>
           </div>
         </div>

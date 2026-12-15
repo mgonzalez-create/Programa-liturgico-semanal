@@ -14,7 +14,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   SpecialMassBorderStyle,
   SpecialMassDensity,
@@ -38,7 +38,10 @@ export interface SpecialMassFormatToolbarProps {
   onUnlockReadOnly: () => void;
   onChangeDesign: (nextDesign: SpecialMassDesignConfig, presetId?: string) => void;
   onOpenFullStudio: () => void;
-  onOpenUploadModal: () => void;
+  onOpenGeneratorTab?: () => void;
+  onOpenUploadModal?: () => void;
+  onResetToOriginal?: () => void;
+  hasCustomDesign?: boolean;
   onNotify?: (message: string) => void;
 }
 
@@ -48,7 +51,10 @@ export function SpecialMassFormatToolbar({
   onUnlockReadOnly,
   onChangeDesign,
   onOpenFullStudio,
+  onOpenGeneratorTab,
   onOpenUploadModal,
+  onResetToOriginal,
+  hasCustomDesign = false,
   onNotify,
 }: SpecialMassFormatToolbarProps) {
   const patch = (partial: Partial<SpecialMassDesignConfig>) => {
@@ -221,7 +227,7 @@ export function SpecialMassFormatToolbar({
         </select>
       </div>
 
-      <div className="ml-auto flex items-center gap-1.5">
+      <div className="ml-auto flex flex-wrap items-center gap-1.5">
         {readOnly && (
           <button
             type="button"
@@ -232,21 +238,33 @@ export function SpecialMassFormatToolbar({
             Desbloquear
           </button>
         )}
+        {onResetToOriginal && hasCustomDesign && !readOnly && (
+          <button
+            type="button"
+            onClick={onResetToOriginal}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100"
+          >
+            <RotateCcw className="w-3 h-3" />
+            Original
+          </button>
+        )}
+        {onOpenUploadModal && (
+          <button
+            type="button"
+            onClick={onOpenUploadModal}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
+          >
+            <Upload className="w-3 h-3 text-indigo-700" />
+            Subir diseño
+          </button>
+        )}
         <button
           type="button"
-          onClick={onOpenUploadModal}
-          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
-        >
-          <Upload className="w-3 h-3 text-indigo-700" />
-          Subir diseño
-        </button>
-        <button
-          type="button"
-          onClick={onOpenFullStudio}
-          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-indigo-50 border border-indigo-200 text-indigo-800 rounded hover:bg-indigo-100"
+          onClick={onOpenGeneratorTab ?? onOpenFullStudio}
+          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-indigo-700 text-white rounded hover:bg-indigo-800"
         >
           <Sparkles className="w-3 h-3" />
-          Chat IA / Formatos
+          Chat IA / Offline
         </button>
       </div>
     </div>
@@ -280,6 +298,8 @@ interface SpecialMassDesignEditorProps {
   ) => string;
   onDeletePreset: (presetId: string) => void;
   onOpenUploadModal?: () => void;
+  onResetToOriginal?: () => void;
+  hasCustomDesign?: boolean;
   onNotify?: (message: string) => void;
 }
 
@@ -300,15 +320,21 @@ export function SpecialMassDesignEditor({
   daysCount,
   presets,
   readOnly,
-  initialTab = 'formats',
+  initialTab = 'generator',
   onUnlockReadOnly,
   onChangeDesign,
   onSavePreset,
   onDeletePreset,
   onOpenUploadModal,
+  onResetToOriginal,
+  hasCustomDesign = false,
   onNotify,
 }: SpecialMassDesignEditorProps) {
   const [studioTab, setStudioTab] = useState<StudioTab>(initialTab);
+
+  useEffect(() => {
+    setStudioTab(initialTab);
+  }, [initialTab]);
 
   // Add / save format states
   const [addingFormat, setAddingFormat] = useState(false);
@@ -433,14 +459,11 @@ export function SpecialMassDesignEditor({
       return;
     }
     const promptText = (customText ?? genPrompt).trim();
-    if (!promptText && seasonMood === 'auto' && !startFresh) {
-      onNotify?.('Escribe qué diseño o cambio deseas pedirle al generador.');
-      return;
-    }
+    const effectiveStartFresh = startFresh || (!promptText && chatTurns.length === 0);
     const displayMsg =
       promptText ||
-      (startFresh
-        ? `Nuevo diseño base (${seasonMood})`
+      (effectiveStartFresh
+        ? `Nuevo diseño litúrgico para ${scheduleTitle}`
         : 'Sugerir una nueva variación litúrgica');
 
     const userTurn: ChatTurn = {
@@ -568,27 +591,42 @@ export function SpecialMassDesignEditor({
           </div>
         </div>
 
-        <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-md">
-          {(
-            [
-              { id: 'formats', label: `Formatos (${presets.length})` },
-              { id: 'editor', label: 'Editar fuente y colores' },
-              { id: 'generator', label: 'Chat Diseño (IA / Offline)' },
-            ] as const
-          ).map((t) => (
+        <div className="flex flex-wrap items-center gap-2">
+          {onResetToOriginal && hasCustomDesign && (
             <button
-              key={t.id}
               type="button"
-              onClick={() => setStudioTab(t.id)}
-              className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
-                studioTab === t.id
-                  ? 'bg-white text-slate-900 shadow-sm'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
+              disabled={readOnly}
+              onClick={onResetToOriginal}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              {t.label}
+              <RotateCcw className="w-3 h-3" />
+              Volver al original
             </button>
-          ))}
+          )}
+          <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-md">
+            {(
+              [
+                { id: 'generator', label: 'Chat IA & Diseño Offline' },
+                { id: 'formats', label: `Formatos (${presets.length})` },
+                { id: 'editor', label: 'Editar fuente y colores' },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setStudioTab(t.id)}
+                className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors whitespace-nowrap shrink-0 ${
+                  studioTab === t.id
+                    ? t.id === 'generator'
+                      ? 'bg-indigo-700 text-white shadow-sm'
+                      : 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -1083,6 +1121,51 @@ export function SpecialMassDesignEditor({
 
         {studioTab === 'generator' && (
           <div className="space-y-3">
+            {/* Highlighted dual modes: AI Chat Designer vs Offline Instant Designer */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div className="border border-indigo-200 bg-indigo-50/60 rounded-md p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-950">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                    Chat Diseñador con IA
+                  </div>
+                  <p className="text-[11px] text-indigo-900/80 leading-snug">
+                    Crea diseños creativos con Gemini y pide cambios por chat paso a paso.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={aiLoading || readOnly}
+                  onClick={() => handleSendAiTurn(undefined, chatTurns.length === 0)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-700 rounded hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {aiLoading ? 'Diseñando...' : 'Diseñar con IA'}
+                </button>
+              </div>
+
+              <div className="border border-slate-200 bg-slate-50 rounded-md p-3 flex items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900">
+                    <Wand2 className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                    Herramienta de Diseño Offline
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-snug">
+                    Funciona 100% sin conexión: genera combinaciones o aplica cambios escritos al instante.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => handleSendOfflineTurn(undefined, false)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-900 bg-white border border-slate-300 rounded hover:bg-slate-100 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
+                  Diseño Offline (#{offlineVariant + 1})
+                </button>
+              </div>
+            </div>
+
             {/* Conversational thread */}
             <div className="border border-slate-200 rounded-md bg-slate-50/70 p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">

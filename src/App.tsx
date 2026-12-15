@@ -50,6 +50,7 @@ import {
   Priest,
   ServiceAdjustment,
   ServiceCategoryKey,
+  SpecialMassDesignConfig,
   SpecialMassDesignPreset,
   SpecialMassFolder,
   SpecialMassSchedule,
@@ -740,6 +741,34 @@ export default function App() {
       : [];
     return [...BUILTIN_SPECIAL_DESIGN_PRESETS, ...customOnly];
   });
+
+  const handleSaveSpecialDesignPreset = (
+    name: string,
+    description: string | undefined,
+    design: SpecialMassDesignConfig,
+    source?: SpecialMassDesignPreset['source'],
+  ) => {
+    const id = `design-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const created: SpecialMassDesignPreset = {
+      id,
+      name,
+      description,
+      builtIn: false,
+      source: source ?? 'custom',
+      design,
+      createdAtIso: new Date().toISOString(),
+    };
+    setSpecialDesignPresets((prev) => [...prev, created]);
+    showToast(`Formato "${name}" guardado`);
+    return id;
+  };
+
+  const handleDeleteSpecialDesignPreset = (presetId: string) => {
+    setSpecialDesignPresets((prev) =>
+      prev.filter((p) => p.id !== presetId || p.builtIn),
+    );
+    showToast('Formato eliminado');
+  };
 
   useEffect(() => {
     try {
@@ -1478,6 +1507,10 @@ export default function App() {
     });
     setActiveSchedule({
       ...regenerated,
+      ...(nextType && activeSchedule.design ? { design: activeSchedule.design } : {}),
+      ...(nextType && activeSchedule.designPresetId
+        ? { designPresetId: activeSchedule.designPresetId }
+        : {}),
       ...(activeSchedule.isHistorical ? { isHistorical: true } : {}),
       ...(activeSchedule.extraCrossBearers?.length
         ? { extraCrossBearers: activeSchedule.extraCrossBearers }
@@ -2917,6 +2950,21 @@ export default function App() {
                 hasUnsavedChanges={hasUnsavedChanges}
                 onUnlockEdit={handleUnlockEdit}
                 onCancelEdit={handleCancelReadOnlyEdit}
+                designPresets={specialDesignPresets}
+                onSaveDesignPreset={handleSaveSpecialDesignPreset}
+                onDeleteDesignPreset={handleDeleteSpecialDesignPreset}
+                onChangeDesign={(nextDesign, presetId) => {
+                  if (isReadOnlySchedule) {
+                    showToast('Documento en solo lectura. Pulsa "Editar" para cambiar el diseño.');
+                    return;
+                  }
+                  setActiveSchedule((prev) => ({
+                    ...prev,
+                    design: nextDesign,
+                    designPresetId: presetId,
+                  }));
+                }}
+                onNotify={showToast}
                 onChangeAcolyte={handleChangeMassAcolyte}
                 onChangeMassPriest={(slotId, priestName) => {
                   if (isReadOnlySchedule) return;
@@ -3321,27 +3369,8 @@ export default function App() {
             rules={rules}
             exemptionGroups={exemptionGroups}
             designPresets={specialDesignPresets}
-            onSaveDesignPreset={(name, description, design, source) => {
-              const id = `design-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
-              const created: SpecialMassDesignPreset = {
-                id,
-                name,
-                description,
-                builtIn: false,
-                source: source ?? 'custom',
-                design,
-                createdAtIso: new Date().toISOString(),
-              };
-              setSpecialDesignPresets((prev) => [...prev, created]);
-              showToast(`Formato "${name}" guardado`);
-              return id;
-            }}
-            onDeleteDesignPreset={(presetId) => {
-              setSpecialDesignPresets((prev) =>
-                prev.filter((p) => p.id !== presetId || p.builtIn),
-              );
-              showToast('Formato eliminado');
-            }}
+            onSaveDesignPreset={handleSaveSpecialDesignPreset}
+            onDeleteDesignPreset={handleDeleteSpecialDesignPreset}
             onCreateFolder={(name, description) => {
               const id = `folder-${Date.now()}`;
               const created: SpecialMassFolder = {
