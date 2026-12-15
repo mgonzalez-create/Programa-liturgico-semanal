@@ -349,6 +349,7 @@ export function SpecialMassDesignEditor({
   const [seasonMood, setSeasonMood] = useState<LiturgicalSeasonMood>('auto');
   const [aiLoading, setAiLoading] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
+  const [failedAiPrompt, setFailedAiPrompt] = useState<string | null>(null);
   const [chatTurns, setChatTurns] = useState<ChatTurn[]>([]);
   const [offlineVariant, setOfflineVariant] = useState(0);
 
@@ -466,16 +467,19 @@ export function SpecialMassDesignEditor({
         ? `Nuevo diseño litúrgico para ${scheduleTitle}`
         : 'Sugerir una nueva variación litúrgica');
 
+    const userTurnId = `u-${Date.now()}`;
     const userTurn: ChatTurn = {
-      id: `u-${Date.now()}`,
+      id: userTurnId,
       role: 'user',
       text: displayMsg,
     };
-    const nextHistory = startFresh ? [userTurn] : [...chatTurns, userTurn];
+    const prevTurns = chatTurns;
+    const nextHistory = startFresh ? [userTurn] : [...prevTurns, userTurn];
     setChatTurns(nextHistory);
     if (!customText) setGenPrompt('');
     setAiLoading(true);
     setGenError(null);
+    setFailedAiPrompt(null);
 
     try {
       const response = await fetch('/api/gemini/special-mass-design', {
@@ -492,12 +496,19 @@ export function SpecialMassDesignEditor({
             : nextHistory.map((m) => ({ role: m.role, text: m.text })),
         }),
       });
-      const data = (await response.json()) as {
+      const rawBody = await response.text();
+      let data: {
         error?: string;
         presetName?: string;
         designRationale?: string;
         design?: SpecialMassDesignConfig;
-      };
+      } = {};
+      try {
+        data = JSON.parse(rawBody) as typeof data;
+      } catch {
+        data = { error: `El servidor respondió HTTP ${response.status}.` };
+      }
+
       if (!response.ok || !data.design) {
         throw new Error(data.error || `Error ${response.status} al generar diseño con IA.`);
       }
@@ -519,6 +530,11 @@ export function SpecialMassDesignEditor({
       ]);
       onNotify?.(`Diseño "${data.presetName || 'IA'}" aplicado en vivo.`);
     } catch (err) {
+      setChatTurns(prevTurns);
+      if (!customText && promptText) {
+        setGenPrompt(promptText);
+      }
+      setFailedAiPrompt(promptText || scheduleTitle);
       setGenError(
         err instanceof Error
           ? err.message
@@ -1363,8 +1379,21 @@ export function SpecialMassDesignEditor({
             </div>
 
             {genError && (
-              <div className="px-3 py-2 rounded border border-rose-200 bg-rose-50 text-xs text-rose-800">
-                {genError}
+              <div className="px-3.5 py-2.5 rounded-md border border-rose-200 bg-rose-50 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-2">
+                <span className="flex-1 min-w-[220px] leading-relaxed">{genError}</span>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() => {
+                    const fallbackText = failedAiPrompt ?? genPrompt.trim();
+                    setGenError(null);
+                    handleSendOfflineTurn(fallbackText || undefined, false);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded border border-indigo-300 bg-white text-indigo-900 hover:bg-indigo-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
+                  Aplicar con Diseño Offline
+                </button>
               </div>
             )}
           </div>

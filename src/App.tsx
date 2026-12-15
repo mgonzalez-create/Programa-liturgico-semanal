@@ -1,6 +1,6 @@
 import { User } from 'firebase/auth';
-import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Lock, LogOut, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, LogOut, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, X } from 'lucide-react';
+import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
 import { CongregationCalendarView } from './components/CongregationCalendarView';
 import { ExemptionGroupsPanel } from './components/ExemptionGroupsPanel';
@@ -79,6 +79,18 @@ import {
   sanitizeSpecialMassScheduleGroups,
 } from './utils/specialMassEngine';
 import { BUILTIN_SPECIAL_DESIGN_PRESETS } from './utils/specialMassDesign';
+import {
+  DeletedIdsRegistry,
+  EMPTY_DELETED_IDS,
+  fetchServerWorkspace,
+  loadSnapshotFromIndexedDb,
+  mergeWorkspaceSnapshots,
+  PersistedWorkspaceSnapshot,
+  safeGetLocal,
+  safeSetLocal,
+  saveServerWorkspace,
+  saveSnapshotToIndexedDb,
+} from './utils/localBackupDb';
 
 type NavTab =
   | 'calendar'
@@ -105,6 +117,9 @@ const LS_KEYS = {
   specialFolders: 'ordo_special_folders_v1',
   specialMasses: 'ordo_special_masses_v1',
   specialDesigns: 'ordo_special_designs_v1',
+  importedSources: 'ordo_imported_sources_v1',
+  deletedIds: 'ordo_deleted_ids_v1',
+  workspaceUpdatedAt: 'ordo_workspace_updated_at_v1',
   freeEntry: 'ordo_free_entry_v1',
   rememberedDevice: 'ordo_remembered_device_v1',
 };
@@ -623,6 +638,16 @@ export default function App() {
   const [authLoading, setAuthLoading] = useState(true);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [serverSyncAvailable, setServerSyncAvailable] = useState<boolean>(false);
+  const hasHydratedWorkspaceRef = useRef(false);
+  const backupFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [deletedIds, setDeletedIds] = useState<DeletedIdsRegistry>(() => ({
+    ...EMPTY_DELETED_IDS,
+    ...loadLocal<Partial<DeletedIdsRegistry>>(LS_KEYS.deletedIds, {}),
+  }));
+  const [workspaceUpdatedAtIso, setWorkspaceUpdatedAtIso] = useState<string>(() =>
+    safeGetLocal(LS_KEYS.workspaceUpdatedAt) || '',
+  );
 
   const needsAndreasMigration = (() => {
     try {
@@ -742,6 +767,66 @@ export default function App() {
     return [...BUILTIN_SPECIAL_DESIGN_PRESETS, ...customOnly];
   });
 
+  const buildWorkspaceSnapshot = (
+    overrides: Partial<PersistedWorkspaceSnapshot> = {},
+    markUserData = true,
+  ): PersistedWorkspaceSnapshot => {
+    const nextUpdatedAt = overrides.updatedAtIso || new Date().toISOString();
+    const customDesigns = (
+      overrides.specialDesignPresets ?? specialDesignPresets
+    ).filter((p) => !p.builtIn);
+    const localImportedSources = loadLocal<string[]>(LS_KEYS.importedSources, []);
+    return {
+      version: 1,
+      updatedAtIso: nextUpdatedAt,
+      hasUserData: overrides.hasUserData ?? markUserData,
+      brothers: overrides.brothers ?? brothers,
+      rules: overrides.rules ?? rules,
+      chapels: overrides.chapels ?? chapels,
+      priests: overrides.priests ?? priests,
+      savedSchedules: overrides.savedSchedules ?? savedSchedules,
+      specialFolders: overrides.specialFolders ?? specialFolders,
+      specialMasses: overrides.specialMasses ?? specialMasses,
+      specialDesignPresets: customDesigns,
+      exemptionGroups: overrides.exemptionGroups ?? exemptionGroups,
+      serviceAdjustments: overrides.serviceAdjustments ?? serviceAdjustments,
+      importedSources: overrides.importedSources ?? localImportedSources,
+      deletedIds: overrides.deletedIds ?? deletedIds,
+    };
+  };
+
+  const persistWorkspaceEverywhere = async (
+    overrides: Partial<PersistedWorkspaceSnapshot> = {},
+    immediateServer = false,
+  ): Promise<boolean> => {
+    const snapshot = buildWorkspaceSnapshot(overrides, true);
+    setWorkspaceUpdatedAtIso(snapshot.updatedAtIso);
+    safeSetLocal(LS_KEYS.workspaceUpdatedAt, snapshot.updatedAtIso);
+    safeSetLocal(LS_KEYS.deletedIds, JSON.stringify(snapshot.deletedIds));
+    safeSetLocal(LS_KEYS.importedSources, JSON.stringify(snapshot.importedSources));
+    void saveSnapshotToIndexedDb(snapshot);
+    if (immediateServer) {
+      const res = await saveServerWorkspace(snapshot);
+      if (res.available) setServerSyncAvailable(true);
+      return res.saved;
+    }
+    return false;
+  };
+
+  const recordDeletedId = (
+    category: keyof DeletedIdsRegistry,
+    id: string,
+  ): DeletedIdsRegistry => {
+    const nextList = Array.from(new Set([...(deletedIds[category] ?? []), id])).slice(-250);
+    const nextDeleted: DeletedIdsRegistry = {
+      ...deletedIds,
+      [category]: nextList,
+    };
+    setDeletedIds(nextDeleted);
+    safeSetLocal(LS_KEYS.deletedIds, JSON.stringify(nextDeleted));
+    return nextDeleted;
+  };
+
   const handleSaveSpecialDesignPreset = (
     name: string,
     description: string | undefined,
@@ -758,59 +843,47 @@ export default function App() {
       design,
       createdAtIso: new Date().toISOString(),
     };
-    setSpecialDesignPresets((prev) => [...prev, created]);
+    const nextPresets = [...specialDesignPresets, created];
+    setSpecialDesignPresets(nextPresets);
+    void persistWorkspaceEverywhere({ specialDesignPresets: nextPresets }, true);
     showToast(`Formato "${name}" guardado`);
     return id;
   };
 
   const handleDeleteSpecialDesignPreset = (presetId: string) => {
-    setSpecialDesignPresets((prev) =>
-      prev.filter((p) => p.id !== presetId || p.builtIn),
+    const nextPresets = specialDesignPresets.filter(
+      (p) => p.id !== presetId || p.builtIn,
+    );
+    const nextDeleted = recordDeletedId('specialDesignPresets', presetId);
+    setSpecialDesignPresets(nextPresets);
+    void persistWorkspaceEverywhere(
+      { specialDesignPresets: nextPresets, deletedIds: nextDeleted },
+      true,
     );
     showToast('Formato eliminado');
   };
 
   useEffect(() => {
-    try {
-      localStorage.setItem(SPECIAL_XMAS_MIXED_MIGRATION_KEY, 'true');
-      localStorage.setItem(SPECIAL_XMAS_G1_SA_KEY, 'true');
-    } catch {
-      // Ignore storage errors
-    }
+    safeSetLocal(SPECIAL_XMAS_MIXED_MIGRATION_KEY, 'true');
+    safeSetLocal(SPECIAL_XMAS_G1_SA_KEY, 'true');
   }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.specialFolders, JSON.stringify(specialFolders));
-    } catch {
-      // Ignore storage errors
-    }
+    safeSetLocal(LS_KEYS.specialFolders, JSON.stringify(specialFolders));
   }, [specialFolders]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.specialMasses, JSON.stringify(specialMasses));
-    } catch {
-      // Ignore storage errors
-    }
+    safeSetLocal(LS_KEYS.specialMasses, JSON.stringify(specialMasses));
   }, [specialMasses]);
 
   useEffect(() => {
-    try {
-      const customOnly = specialDesignPresets.filter((p) => !p.builtIn);
-      localStorage.setItem(LS_KEYS.specialDesigns, JSON.stringify(customOnly));
-    } catch {
-      // Ignore storage errors
-    }
+    const customOnly = specialDesignPresets.filter((p) => !p.builtIn);
+    safeSetLocal(LS_KEYS.specialDesigns, JSON.stringify(customOnly));
   }, [specialDesignPresets]);
 
   useEffect(() => {
     if (!needsAndreasMigration) return;
-    try {
-      localStorage.setItem(ANDREAS_ORDINARIES_MIGRATION_KEY, 'true');
-    } catch {
-      // Ignore storage errors
-    }
+    safeSetLocal(ANDREAS_ORDINARIES_MIGRATION_KEY, 'true');
   }, [needsAndreasMigration]);
 
   const getSeededStoredSchedules = (): WeeklySchedule[] => {
@@ -964,11 +1037,7 @@ export default function App() {
   const [lcDirectivesOpen, setLcDirectivesOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   useEffect(() => {
-    try {
-      localStorage.setItem(LS_KEYS.exemptionGroups, JSON.stringify(exemptionGroups));
-    } catch {
-      // Ignore storage errors
-    }
+    safeSetLocal(LS_KEYS.exemptionGroups, JSON.stringify(exemptionGroups));
   }, [exemptionGroups]);
 
   const handleCreateExemptionGroup = (
@@ -984,12 +1053,20 @@ export default function App() {
       builtIn: false,
       defaultActive,
     };
-    setExemptionGroups((prev) => [...prev, created]);
+    const nextGroups = [...exemptionGroups, created];
+    setExemptionGroups(nextGroups);
+    void persistWorkspaceEverywhere({ exemptionGroups: nextGroups }, true);
     showToast(`Grupo "${title}" creado`);
   };
 
   const handleDeleteExemptionGroup = (groupId: string) => {
-    setExemptionGroups((prev) => prev.filter((g) => g.id !== groupId || g.builtIn));
+    const nextGroups = exemptionGroups.filter((g) => g.id !== groupId || g.builtIn);
+    const nextDeleted = recordDeletedId('exemptionGroups', groupId);
+    setExemptionGroups(nextGroups);
+    void persistWorkspaceEverywhere(
+      { exemptionGroups: nextGroups, deletedIds: nextDeleted },
+      true,
+    );
     showToast('Grupo de exentos eliminado');
   };
 
@@ -1036,41 +1113,232 @@ export default function App() {
     return stripMeta(activeSchedule) !== stripMeta(savedCopyForActive);
   }, [activeSchedule, savedCopyForActive]);
 
-  // Persist locally on change
+  // Persist locally on change (safely guarded against storage quota errors)
   useEffect(() => {
-    localStorage.setItem(LS_KEYS.brothers, JSON.stringify(brothers));
+    safeSetLocal(LS_KEYS.brothers, JSON.stringify(brothers));
   }, [brothers]);
 
   useEffect(() => {
-    localStorage.setItem(LS_KEYS.rules, JSON.stringify(rules));
+    safeSetLocal(LS_KEYS.rules, JSON.stringify(rules));
   }, [rules]);
 
   useEffect(() => {
-    localStorage.setItem(LS_KEYS.chapels, JSON.stringify(chapels));
+    safeSetLocal(LS_KEYS.chapels, JSON.stringify(chapels));
   }, [chapels]);
 
   useEffect(() => {
-    localStorage.setItem(LS_KEYS.priests, JSON.stringify(priests));
+    safeSetLocal(LS_KEYS.priests, JSON.stringify(priests));
   }, [priests]);
 
   useEffect(() => {
-    localStorage.setItem(LS_KEYS.schedules, JSON.stringify(savedSchedules));
+    safeSetLocal(LS_KEYS.schedules, JSON.stringify(savedSchedules));
   }, [savedSchedules]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        LS_KEYS.serviceAdjustments,
-        JSON.stringify(serviceAdjustments),
-      );
-    } catch {
-      // Ignore storage errors
-    }
+    safeSetLocal(LS_KEYS.serviceAdjustments, JSON.stringify(serviceAdjustments));
   }, [serviceAdjustments]);
+
+  const applyMergedWorkspaceSnapshot = (merged: PersistedWorkspaceSnapshot) => {
+    const nextBros = migrateBrothers(
+      Array.isArray(merged.brothers) && merged.brothers.length > 0
+        ? merged.brothers
+        : OFFICIAL_BROTHERS,
+    );
+    const nextRules = migrateRules(
+      Array.isArray(merged.rules) && merged.rules.length > 0
+        ? merged.rules
+        : OFFICIAL_RULES,
+    );
+    const nextChapels = migrateChapels(
+      Array.isArray(merged.chapels) && merged.chapels.length > 0
+        ? merged.chapels
+        : OFFICIAL_CHAPEL_SLOTS,
+    );
+    const nextPriests = migratePriests(
+      Array.isArray(merged.priests) && merged.priests.length > 0
+        ? merged.priests
+        : OFFICIAL_PRIESTS,
+    );
+    const nextExemptions = migrateExemptionGroups(
+      merged.exemptionGroups,
+      loadLocal(LS_KEYS.roleGroups, {}),
+    );
+    const nextFolders =
+      Array.isArray(merged.specialFolders) && merged.specialFolders.length > 0
+        ? merged.specialFolders
+        : DEFAULT_SPECIAL_FOLDERS;
+    const nextSpecials = (merged.specialMasses ?? []).map((sched) => {
+      const folder = nextFolders.find((f) => f.id === sched.folderId);
+      const scopes = [...(folder ? [folder] : []), sched];
+      return sanitizeSpecialMassScheduleGroups(
+        sched,
+        resolveEffectiveBrothers(nextBros, nextExemptions, scopes),
+        resolveEffectiveRules(nextRules, scopes),
+      );
+    });
+    const customDesigns = (merged.specialDesignPresets ?? []).filter((p) => !p.builtIn);
+    const nextDesigns = [...BUILTIN_SPECIAL_DESIGN_PRESETS, ...customDesigns];
+    const nextSchedules = (merged.savedSchedules ?? [])
+      .map((s) => migrateScheduleOrder(s, nextBros))
+      .sort((a, b) => b.startDate.localeCompare(a.startDate));
+    const nextAdjustments = merged.serviceAdjustments ?? [];
+    const nextDeleted = merged.deletedIds ?? EMPTY_DELETED_IDS;
+    const nextSources = merged.importedSources ?? [];
+
+    setBrothers(nextBros);
+    setRules(nextRules);
+    setChapels(nextChapels);
+    setPriests(nextPriests);
+    setExemptionGroups(nextExemptions);
+    setSpecialFolders(nextFolders);
+    if (nextSpecials.length > 0) setSpecialMasses(nextSpecials);
+    setSpecialDesignPresets(nextDesigns);
+    if (nextSchedules.length > 0) {
+      setSavedSchedules(nextSchedules);
+      const matchingActive =
+        nextSchedules.find((s) => s.id === activeSchedule.id) ??
+        nextSchedules.find((s) => s.id === DEFAULT_TARGET_WEEK) ??
+        nextSchedules[0];
+      if (matchingActive) setActiveSchedule(matchingActive);
+    }
+    setServiceAdjustments(nextAdjustments);
+    setDeletedIds(nextDeleted);
+    setWorkspaceUpdatedAtIso(merged.updatedAtIso);
+
+    safeSetLocal(LS_KEYS.brothers, JSON.stringify(nextBros));
+    safeSetLocal(LS_KEYS.rules, JSON.stringify(nextRules));
+    safeSetLocal(LS_KEYS.chapels, JSON.stringify(nextChapels));
+    safeSetLocal(LS_KEYS.priests, JSON.stringify(nextPriests));
+    safeSetLocal(LS_KEYS.exemptionGroups, JSON.stringify(nextExemptions));
+    safeSetLocal(LS_KEYS.specialFolders, JSON.stringify(nextFolders));
+    if (nextSpecials.length > 0) {
+      safeSetLocal(LS_KEYS.specialMasses, JSON.stringify(nextSpecials));
+    }
+    safeSetLocal(LS_KEYS.specialDesigns, JSON.stringify(customDesigns));
+    if (nextSchedules.length > 0) {
+      safeSetLocal(LS_KEYS.schedules, JSON.stringify(nextSchedules));
+    }
+    safeSetLocal(LS_KEYS.serviceAdjustments, JSON.stringify(nextAdjustments));
+    safeSetLocal(LS_KEYS.deletedIds, JSON.stringify(nextDeleted));
+    safeSetLocal(LS_KEYS.importedSources, JSON.stringify(nextSources));
+    safeSetLocal(LS_KEYS.workspaceUpdatedAt, merged.updatedAtIso);
+
+    void saveSnapshotToIndexedDb({
+      ...merged,
+      brothers: nextBros,
+      rules: nextRules,
+      chapels: nextChapels,
+      priests: nextPriests,
+      exemptionGroups: nextExemptions,
+      specialFolders: nextFolders,
+      specialMasses: nextSpecials.length > 0 ? nextSpecials : specialMasses,
+      specialDesignPresets: customDesigns,
+      savedSchedules: nextSchedules.length > 0 ? nextSchedules : savedSchedules,
+      serviceAdjustments: nextAdjustments,
+      deletedIds: nextDeleted,
+      importedSources: nextSources,
+    });
+  };
+
+  // Startup hydration from IndexedDB + Server (/api/workspace) so uploaded docs stay saved online
+  useEffect(() => {
+    let cancelled = false;
+    const hydrateWorkspace = async () => {
+      try {
+        const localInitial = buildWorkspaceSnapshot(
+          { updatedAtIso: workspaceUpdatedAtIso || '' },
+          Boolean(workspaceUpdatedAtIso),
+        );
+        const idbSnap = await loadSnapshotFromIndexedDb();
+        let currentBase = localInitial;
+        if (idbSnap) {
+          const { merged } = mergeWorkspaceSnapshots(localInitial, idbSnap);
+          currentBase = merged;
+        }
+
+        const serverRes = await fetchServerWorkspace();
+        if (cancelled) return;
+        setServerSyncAvailable(serverRes.available);
+
+        if (serverRes.exists && serverRes.workspace) {
+          const { merged, needsServerPush } = mergeWorkspaceSnapshots(
+            currentBase,
+            serverRes.workspace,
+          );
+          applyMergedWorkspaceSnapshot(merged);
+          if (needsServerPush) {
+            void saveServerWorkspace({ ...merged, hasUserData: true });
+          }
+        } else {
+          if (idbSnap) {
+            applyMergedWorkspaceSnapshot(currentBase);
+          }
+          if (serverRes.available) {
+            // Seed server store with current workspace (including any prior localStorage uploads)
+            const initialPush: PersistedWorkspaceSnapshot = {
+              ...currentBase,
+              updatedAtIso: currentBase.updatedAtIso || new Date().toISOString(),
+            };
+            void saveServerWorkspace(initialPush);
+          } else {
+            // Static hosting fallback (e.g. GitHub Pages): optionally load ./workspace-seed.json if present
+            try {
+              const seedRes = await fetch('./workspace-seed.json', { cache: 'no-store' });
+              const cType = seedRes.headers.get('content-type') || '';
+              if (seedRes.ok && cType.includes('application/json')) {
+                const seedJson = (await seedRes.json()) as PersistedWorkspaceSnapshot;
+                if (seedJson && typeof seedJson === 'object' && !cancelled) {
+                  const { merged } = mergeWorkspaceSnapshots(currentBase, seedJson);
+                  applyMergedWorkspaceSnapshot(merged);
+                }
+              }
+            } catch {
+              // No static workspace-seed.json provided
+            }
+          }
+        }
+      } finally {
+        if (!cancelled) {
+          hasHydratedWorkspaceRef.current = true;
+        }
+      }
+    };
+
+    void hydrateWorkspace();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Debounced background sync to IndexedDB & Server after initial hydration
+  useEffect(() => {
+    if (!hasHydratedWorkspaceRef.current) return;
+    const snapshot = buildWorkspaceSnapshot({}, true);
+    void saveSnapshotToIndexedDb(snapshot);
+    if (!serverSyncAvailable) return;
+    const timer = window.setTimeout(() => {
+      void saveServerWorkspace(snapshot);
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [
+    brothers,
+    rules,
+    chapels,
+    priests,
+    savedSchedules,
+    specialFolders,
+    specialMasses,
+    specialDesignPresets,
+    exemptionGroups,
+    serviceAdjustments,
+    serverSyncAvailable,
+  ]);
 
   // Startup connection check & Auth subscription
   useEffect(() => {
-    testConnection();
+    if (hasFirestoreConfigured) {
+      testConnection();
+    }
     const unsub = subscribeToAuth(async (u) => {
       setUser(u);
       setAuthLoading(false);
@@ -1539,18 +1807,28 @@ export default function App() {
       b.startDate.localeCompare(a.startDate),
     );
     setSavedSchedules(nextSaved);
-    localStorage.setItem(LS_KEYS.schedules, JSON.stringify(nextSaved));
+    safeSetLocal(LS_KEYS.schedules, JSON.stringify(nextSaved));
     setActiveSchedule(toSave);
     setIsEditUnlocked(false);
     setAllowManualOverride(false);
 
     try {
+      const savedOnServer = await persistWorkspaceEverywhere(
+        { savedSchedules: nextSaved },
+        true,
+      );
       if (user && hasFirestoreConfigured) {
         await saveCloudSchedule(user.uid, toSave);
         showToast(
           wasAlreadySaved
             ? 'Week updated in history and cloud'
             : 'Week saved to history and cloud',
+        );
+      } else if (savedOnServer) {
+        showToast(
+          wasAlreadySaved
+            ? 'Week updated and saved online'
+            : 'Week saved to history and online',
         );
       } else {
         showToast(
@@ -1560,7 +1838,7 @@ export default function App() {
         );
       }
     } catch (err) {
-      setSyncError(err instanceof Error ? err.message : 'Error saving to Firestore.');
+      setSyncError(err instanceof Error ? err.message : 'Error saving schedule.');
     } finally {
       setIsSavingSchedule(false);
     }
@@ -1568,10 +1846,15 @@ export default function App() {
 
   const handleDeleteSavedSchedule = async (id: string) => {
     const nextSaved = savedSchedules.filter((s) => s.id !== id);
+    const nextDeleted = recordDeletedId('schedules', id);
     setSavedSchedules(nextSaved);
-    localStorage.setItem(LS_KEYS.schedules, JSON.stringify(nextSaved));
+    safeSetLocal(LS_KEYS.schedules, JSON.stringify(nextSaved));
+    void persistWorkspaceEverywhere(
+      { savedSchedules: nextSaved, deletedIds: nextDeleted },
+      true,
+    );
     showToast('Week removed from history');
-    if (user) {
+    if (user && hasFirestoreConfigured) {
       try {
         await deleteCloudSchedule(user.uid, id);
       } catch (err) {
@@ -1580,7 +1863,10 @@ export default function App() {
     }
   };
 
-  const handleImportWeeks = async (incoming: WeeklySchedule[]) => {
+  const handleImportWeeks = async (
+    incoming: WeeklySchedule[],
+    sourceKeys: string[] = [],
+  ) => {
     if (incoming.length === 0) return;
     setSyncError(null);
     const cleanedIncoming: WeeklySchedule[] = incoming.map((imp) => ({
@@ -1597,7 +1883,11 @@ export default function App() {
       b.startDate.localeCompare(a.startDate),
     );
     setSavedSchedules(nextSaved);
-    localStorage.setItem(LS_KEYS.schedules, JSON.stringify(nextSaved));
+    safeSetLocal(LS_KEYS.schedules, JSON.stringify(nextSaved));
+
+    const prevSources = loadLocal<string[]>(LS_KEYS.importedSources, []);
+    const mergedSources = Array.from(new Set([...prevSources, ...sourceKeys]));
+    safeSetLocal(LS_KEYS.importedSources, JSON.stringify(mergedSources));
 
     // If active week was imported, update it on screen too (locked in read-only mode)
     const updatedActive = cleanedIncoming.find((s) => s.id === activeSchedule.id);
@@ -1606,6 +1896,11 @@ export default function App() {
       setIsEditUnlocked(false);
       setAllowManualOverride(false);
     }
+
+    const savedOnServer = await persistWorkspaceEverywhere(
+      { savedSchedules: nextSaved, importedSources: mergedSources },
+      true,
+    );
 
     if (user && hasFirestoreConfigured) {
       try {
@@ -1618,8 +1913,51 @@ export default function App() {
     }
 
     showToast(
-      `Imported ${incoming.length} ${incoming.length === 1 ? 'week' : 'weeks'} into rotation history (read-only)`,
+      savedOnServer
+        ? `Imported and saved online: ${incoming.length} ${incoming.length === 1 ? 'week' : 'weeks'}`
+        : `Imported ${incoming.length} ${incoming.length === 1 ? 'week' : 'weeks'} into rotation history (read-only)`,
     );
+  };
+
+  const handleExportFullBackup = () => {
+    const snapshot = buildWorkspaceSnapshot({}, true);
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ordo-workspace-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('Respaldo completo descargado (.json)');
+  };
+
+  const handleImportFullBackup = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as PersistedWorkspaceSnapshot;
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.savedSchedules)) {
+        setSyncError('El archivo seleccionado no es un respaldo válido del Ordo.');
+        return;
+      }
+      const current = buildWorkspaceSnapshot({}, true);
+      const { merged } = mergeWorkspaceSnapshots(current, {
+        ...parsed,
+        updatedAtIso: new Date().toISOString(),
+        hasUserData: true,
+      });
+      applyMergedWorkspaceSnapshot(merged);
+      await saveServerWorkspace(merged);
+      showToast(
+        `Respaldo restaurado (${merged.savedSchedules.length} semanas, ${merged.specialMasses.length} programas especiales).`,
+      );
+    } catch {
+      setSyncError('No se pudo leer el archivo de respaldo (.json).');
+    }
   };
 
   const handleUnlockEdit = () => {
@@ -1961,7 +2299,13 @@ export default function App() {
   };
 
   const handleRemoveServiceAdjustment = (adjustmentId: string) => {
-    setServiceAdjustments((prev) => prev.filter((a) => a.id !== adjustmentId));
+    const nextAdjustments = serviceAdjustments.filter((a) => a.id !== adjustmentId);
+    const nextDeleted = recordDeletedId('serviceAdjustments', adjustmentId);
+    setServiceAdjustments(nextAdjustments);
+    void persistWorkspaceEverywhere(
+      { serviceAdjustments: nextAdjustments, deletedIds: nextDeleted },
+      true,
+    );
     showToast('Ajuste eliminado');
   };
 
@@ -2908,26 +3252,49 @@ export default function App() {
                     })}
                   </div>
                 )}
-                <div className="px-5 py-2.5 bg-slate-50/70 border-t border-slate-100 flex items-center justify-between gap-2">
-                  <span className="text-[11px] text-slate-500">
-                    {user
-                      ? hasFirestoreConfigured
-                        ? `Cloud: ${user.displayName?.split(' ')[0] || 'Google'}`
-                        : `Google: ${user.displayName?.split(' ')[0] || 'Connected'} · Local`
-                      : 'Saved locally'}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={authLoading}
-                    onClick={handleAuthAction}
-                    className="text-[11px] font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
-                  >
-                    {user
-                      ? 'Disconnect Google'
-                      : hasFirestoreConfigured
-                        ? 'Sync with Google'
-                        : 'Connect Google Drive'}
-                  </button>
+                <div className="px-5 py-2.5 bg-slate-50/70 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-500">
+                      {user
+                        ? `Google: ${user.displayName?.split(' ')[0] || 'Connected'}`
+                        : serverSyncAvailable
+                          ? 'Saved online & locally'
+                          : 'Saved in browser'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={authLoading}
+                      onClick={handleAuthAction}
+                      className="text-[11px] font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
+                    >
+                      {user ? 'Disconnect Google' : 'Connect Google Drive'}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                    <input
+                      ref={backupFileInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={(e) => void handleImportFullBackup(e)}
+                      className="hidden"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleExportFullBackup}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-indigo-800 whitespace-nowrap"
+                    >
+                      <Download className="w-3 h-3" />
+                      Export Backup (.json)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => backupFileInputRef.current?.click()}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-indigo-800 whitespace-nowrap"
+                    >
+                      <Upload className="w-3 h-3" />
+                      Restore Backup
+                    </button>
+                  </div>
                 </div>
               </div>
             </aside>
@@ -3379,37 +3746,76 @@ export default function App() {
                 description,
                 createdAtIso: new Date().toISOString(),
               };
-              setSpecialFolders((prev) => [...prev, created]);
+              const nextFolders = [...specialFolders, created];
+              setSpecialFolders(nextFolders);
+              void persistWorkspaceEverywhere({ specialFolders: nextFolders }, true);
               showToast(`Carpeta "${name}" creada`);
               return id;
             }}
             onUpdateFolder={(updatedFolder) => {
-              setSpecialFolders((prev) =>
-                prev.map((f) => (f.id === updatedFolder.id ? updatedFolder : f)),
+              const nextFolders = specialFolders.map((f) =>
+                f.id === updatedFolder.id ? updatedFolder : f,
               );
+              setSpecialFolders(nextFolders);
+              void persistWorkspaceEverywhere({ specialFolders: nextFolders }, true);
             }}
             onRenameFolder={(folderId, name) => {
-              setSpecialFolders((prev) =>
-                prev.map((f) => (f.id === folderId ? { ...f, name } : f)),
+              const nextFolders = specialFolders.map((f) =>
+                f.id === folderId ? { ...f, name } : f,
               );
+              setSpecialFolders(nextFolders);
+              void persistWorkspaceEverywhere({ specialFolders: nextFolders }, true);
               showToast('Carpeta renombrada');
             }}
             onDeleteFolder={(folderId) => {
-              setSpecialFolders((prev) => prev.filter((f) => f.id !== folderId));
-              setSpecialMasses((prev) => prev.filter((s) => s.folderId !== folderId));
+              const removedScheduleIds = specialMasses
+                .filter((s) => s.folderId === folderId)
+                .map((s) => s.id);
+              const nextFolders = specialFolders.filter((f) => f.id !== folderId);
+              const nextMasses = specialMasses.filter((s) => s.folderId !== folderId);
+              const nextDeleted: DeletedIdsRegistry = {
+                ...deletedIds,
+                specialFolders: Array.from(
+                  new Set([...deletedIds.specialFolders, folderId]),
+                ).slice(-250),
+                specialMasses: Array.from(
+                  new Set([...deletedIds.specialMasses, ...removedScheduleIds]),
+                ).slice(-250),
+              };
+              setDeletedIds(nextDeleted);
+              setSpecialFolders(nextFolders);
+              setSpecialMasses(nextMasses);
+              void persistWorkspaceEverywhere(
+                {
+                  specialFolders: nextFolders,
+                  specialMasses: nextMasses,
+                  deletedIds: nextDeleted,
+                },
+                true,
+              );
               showToast('Carpeta eliminada');
             }}
             onSaveSchedule={(updated) => {
-              setSpecialMasses((prev) =>
-                prev.map((s) => (s.id === updated.id ? updated : s)),
+              const nextMasses = specialMasses.map((s) =>
+                s.id === updated.id ? updated : s,
               );
+              setSpecialMasses(nextMasses);
+              void persistWorkspaceEverywhere({ specialMasses: nextMasses }, true);
             }}
             onCreateSchedule={(created) => {
-              setSpecialMasses((prev) => [created, ...prev]);
-              showToast(`Programa "${created.title}" creado`);
+              const nextMasses = [created, ...specialMasses];
+              setSpecialMasses(nextMasses);
+              void persistWorkspaceEverywhere({ specialMasses: nextMasses }, true);
+              showToast(`Programa "${created.title}" creado y guardado`);
             }}
             onDeleteSchedule={(scheduleId) => {
-              setSpecialMasses((prev) => prev.filter((s) => s.id !== scheduleId));
+              const nextMasses = specialMasses.filter((s) => s.id !== scheduleId);
+              const nextDeleted = recordDeletedId('specialMasses', scheduleId);
+              setSpecialMasses(nextMasses);
+              void persistWorkspaceEverywhere(
+                { specialMasses: nextMasses, deletedIds: nextDeleted },
+                true,
+              );
               showToast('Programa eliminado');
             }}
             onCreateExemptionGroup={handleCreateExemptionGroup}

@@ -73,13 +73,80 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
   throw lastError;
 }
 
+const WORKSPACE_DATA_DIR = path.resolve(__dirname, '.data');
+const WORKSPACE_STORE_FILE = path.join(WORKSPACE_DATA_DIR, 'workspace-store.json');
+let workspaceWriteChain: Promise<void> = Promise.resolve();
+
+async function readWorkspaceFromDisk(): Promise<Record<string, unknown> | null> {
+  try {
+    if (!fs.existsSync(WORKSPACE_STORE_FILE)) return null;
+    const raw = await fs.promises.readFile(WORKSPACE_STORE_FILE, 'utf8');
+    if (!raw.trim()) return null;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch (err) {
+    console.error('Error reading workspace-store.json:', err);
+    return null;
+  }
+}
+
+async function writeWorkspaceToDisk(payload: Record<string, unknown>): Promise<void> {
+  const runWrite = async () => {
+    await fs.promises.mkdir(WORKSPACE_DATA_DIR, { recursive: true });
+    const tmpFile = `${WORKSPACE_STORE_FILE}.${process.pid}.${Date.now()}.tmp`;
+    await fs.promises.writeFile(tmpFile, JSON.stringify(payload), 'utf8');
+    await fs.promises.rename(tmpFile, WORKSPACE_STORE_FILE);
+  };
+  workspaceWriteChain = workspaceWriteChain.then(runWrite, runWrite);
+  await workspaceWriteChain;
+}
+
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({ ok: true, geminiConfigured: Boolean(process.env.GEMINI_API_KEY) });
   });
+
+  app.get('/api/workspace', async (_req: Request, res: Response) => {
+    const workspace = await readWorkspaceFromDisk();
+    if (!workspace) {
+      res.json({ exists: false, workspace: null });
+      return;
+    }
+    res.json({ exists: true, workspace });
+  });
+
+  const handlePutWorkspace = async (req: Request, res: Response) => {
+    const body = req.body as unknown;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      res.status(400).json({ error: 'Invalid workspace payload.' });
+      return;
+    }
+    const record = body as Record<string, unknown>;
+    const updatedAtIso =
+      typeof record.updatedAtIso === 'string' && record.updatedAtIso
+        ? record.updatedAtIso
+        : new Date().toISOString();
+    const toStore: Record<string, unknown> = {
+      ...record,
+      version: 1,
+      updatedAtIso,
+    };
+    try {
+      await writeWorkspaceToDisk(toStore);
+      res.json({ ok: true, updatedAtIso });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to save workspace on server.',
+      });
+    }
+  };
+
+  app.put('/api/workspace', handlePutWorkspace);
+  app.post('/api/workspace', handlePutWorkspace);
 
   app.post('/api/gemini/special-mass-design', async (req: Request, res: Response) => {
     const apiKey = process.env.GEMINI_API_KEY;
@@ -228,13 +295,40 @@ async function startServer() {
         }),
       );
 
-      const rawText = interaction.output_text?.trim();
+      let rawText = interaction.output_text?.trim() ?? '';
+      if (!rawText && Array.isArray((interaction as { steps?: unknown[] }).steps)) {
+        const steps = (interaction as { steps: Array<{ type?: string; content?: Array<{ type?: string; text?: string }> }> }).steps;
+        rawText = steps
+          .filter((s) => s.type === 'model_output' && Array.isArray(s.content))
+          .flatMap((s) => s.content ?? [])
+          .filter((c) => c.type === 'text' && typeof c.text === 'string')
+          .map((c) => c.text ?? '')
+          .join('')
+          .trim();
+      }
+
       if (!rawText) {
         res.status(502).json({ error: 'Gemini devolvió una respuesta vacía.' });
         return;
       }
 
-      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      const cleanedJson = rawText
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(cleanedJson) as Record<string, unknown>;
+      } catch {
+        const objMatch = cleanedJson.match(/\{[\s\S]*\}/);
+        if (!objMatch) {
+          res.status(502).json({ error: 'La respuesta de IA no tuvo un formato JSON válido. Intenta de nuevo.' });
+          return;
+        }
+        parsed = JSON.parse(objMatch[0]) as Record<string, unknown>;
+      }
+
       const design = {
         fontFamily: pickEnum(parsed.fontFamily, ALLOWED_FONTS, 'Cormorant Garamond'),
         titleSizePx: clampNum(parsed.titleSizePx, 20, 38, 28),
@@ -272,13 +366,33 @@ async function startServer() {
         design,
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Error llamando a Gemini API.';
-      const status = /PERMISSION_DENIED|API_KEY_INVALID|401|403/i.test(message)
-        ? 403
-        : /RESOURCE_EXHAUSTED|429/i.test(message)
-          ? 429
-          : 500;
-      res.status(status).json({ error: message });
+      const rawMessage = err instanceof Error ? err.message : 'Error llamando a Gemini API.';
+      const isBillingProjectUnavailable = /free tier is not available for this project/i.test(rawMessage);
+      const isAuthError = /PERMISSION_DENIED|API_KEY_INVALID|401|403/i.test(rawMessage);
+      const isQuotaError = /RESOURCE_EXHAUSTED|429/i.test(rawMessage);
+
+      let friendlyError = rawMessage;
+      let code: string = 'GEMINI_ERROR';
+      let status = 500;
+
+      if (isBillingProjectUnavailable) {
+        status = 403;
+        code = 'BILLING_REQUIRED';
+        friendlyError =
+          'La clave de Gemini API de este proyecto requiere facturación activa (el nivel gratuito no está habilitado en este proyecto). Selecciona una clave con facturación en Settings > Secrets o usa el Diseño Offline mientras tanto.';
+      } else if (isAuthError) {
+        status = 403;
+        code = 'API_KEY_ERROR';
+        friendlyError =
+          'La clave de Gemini API no tiene permiso o es inválida. Verifica la clave en Settings > Secrets.';
+      } else if (isQuotaError) {
+        status = 429;
+        code = 'QUOTA_EXCEEDED';
+        friendlyError =
+          'Se alcanzó el límite de solicitudes de Gemini API. Espera unos segundos o revisa tu cuota en Settings > Secrets.';
+      }
+
+      res.status(status).json({ error: friendlyError, code, detail: rawMessage });
     }
   });
 

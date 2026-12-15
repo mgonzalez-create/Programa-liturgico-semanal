@@ -59,7 +59,7 @@ interface ImportSchedulesModalProps {
   chapels: ChapelSlot[];
   priests: Priest[];
   existingScheduleIds: Set<string>;
-  onImportWeeks: (schedules: WeeklySchedule[]) => Promise<void> | void;
+  onImportWeeks: (schedules: WeeklySchedule[], sourceKeys?: string[]) => Promise<void> | void;
 }
 
 const SHEET_MIME = 'application/vnd.google-apps.spreadsheet';
@@ -637,8 +637,6 @@ export function ImportSchedulesModal({
     setIsImporting(true);
     setErrorMsg(null);
     try {
-      await onImportWeeks(selectedWeeks.map((w) => w.schedule));
-
       // Record imported file names & Drive IDs so user knows what was uploaded
       const nextSources = new Set(previouslyImportedKeys);
       selectedWeeks.forEach((w) => {
@@ -653,6 +651,12 @@ export function ImportSchedulesModal({
         }
       });
       loadedInSessionByKey.forEach((_cnt, key) => nextSources.add(key));
+
+      await onImportWeeks(
+        selectedWeeks.map((w) => w.schedule),
+        Array.from(nextSources),
+      );
+
       saveImportedSourcesSet(nextSources);
       setPreviouslyImportedKeys(nextSources);
 
