@@ -265,12 +265,52 @@ export function generateSpecialMassSchedule(
   rules: LiturgicalRule[],
   seedOffset = 0,
   preserveExistingGroups = false,
+  priorSchedules: SpecialMassSchedule[] = [],
 ): SpecialMassSchedule {
   const activeBrothers = brothers.filter((b) => b.active);
   const excluded = getSpecialExcludedNormSet(brothers, rules);
   const sizeRuleEnabled = isAltarSizeRuleEnabled(rules);
   const noContradictions = isNoContradictionsRuleEnabled(rules);
   const novicesTuesdayRule = isNovicesTuesdayRuleEnabled(rules);
+
+  // Build historical rotation load from prior Special Mass programs (General + Folder history)
+  const historyRoleCount = new Map<string, number>();
+  const historyAcolyteGroupCount = new Map<string, number>();
+  const bumpHist = (map: Map<string, number>, rawName: string, weight = 1) => {
+    const clean = rawName.trim();
+    if (!clean) return;
+    const canon = resolveCanonicalBrotherName(clean, brothers) ?? clean;
+    const n = normalizeLiturgyName(canon);
+    if (!n) return;
+    map.set(n, (map.get(n) ?? 0) + weight);
+  };
+
+  for (const prev of priorSchedules) {
+    if (prev.id === schedule.id) continue;
+    const prevGrpMap = new Map(prev.groups.map((g) => [g.id, g]));
+    for (const g of prev.groups) {
+      g.acolytes.forEach((a) => bumpHist(historyAcolyteGroupCount, a, 1));
+    }
+    for (const d of prev.days) {
+      const grp = prevGrpMap.get(d.groupId);
+      grp?.acolytes.forEach((a) => bumpHist(historyRoleCount, a, 1));
+      bumpHist(historyRoleCount, d.reader1, 1);
+      if (d.reader2) bumpHist(historyRoleCount, d.reader2, 1);
+      bumpHist(historyRoleCount, d.gifts[0], 1);
+      bumpHist(historyRoleCount, d.gifts[1], 1);
+      bumpHist(historyRoleCount, d.crossBearer, 1);
+      bumpHist(historyRoleCount, d.thurifer, 1);
+    }
+  }
+
+  const sortPoolByGroupHistory = (list: Brother[], offset: number): Brother[] => {
+    return [...list].sort((a, b) => {
+      const cA = historyAcolyteGroupCount.get(normalizeLiturgyName(a.name)) ?? 0;
+      const cB = historyAcolyteGroupCount.get(normalizeLiturgyName(b.name)) ?? 0;
+      if (cA !== cB) return cA - cB;
+      return ((a.name.length + offset) % 7) - ((b.name.length + offset) % 7);
+    });
+  };
 
   const assignGroupAcolytes = (groups: SpecialMassGroup[]): SpecialMassGroup[] => {
     const usedByCohort: Record<BrotherGroup, Set<string>> = {
@@ -316,14 +356,20 @@ export function generateSpecialMassSchedule(
 
       if (cohort === 'humanist' && sizeRuleEnabled) {
         if (validPinned && validPinned.size !== null) {
-          const sameSizeUnused = pool.filter(
-            (b) =>
-              b.id !== validPinned.id &&
-              b.size === validPinned.size &&
-              !usedByCohort.humanist.has(normalizeLiturgyName(b.name)),
+          const sameSizeUnused = sortPoolByGroupHistory(
+            pool.filter(
+              (b) =>
+                b.id !== validPinned.id &&
+                b.size === validPinned.size &&
+                !usedByCohort.humanist.has(normalizeLiturgyName(b.name)),
+            ),
+            seedOffset + groupIdx,
           );
-          const sameSizeAny = pool.filter(
-            (b) => b.id !== validPinned.id && b.size === validPinned.size,
+          const sameSizeAny = sortPoolByGroupHistory(
+            pool.filter(
+              (b) => b.id !== validPinned.id && b.size === validPinned.size,
+            ),
+            seedOffset + groupIdx,
           );
           const partner = sameSizeUnused[0] ?? sameSizeAny[0];
           if (partner) {
@@ -359,8 +405,9 @@ export function generateSpecialMassSchedule(
         }
 
         if (sizeBuckets.length > 0) {
-          const [, list] =
+          const [, rawList] =
             sizeBuckets[(seedOffset + groupIdx) % sizeBuckets.length];
+          const list = sortPoolByGroupHistory(rawList, seedOffset + groupIdx);
           const b0 = list[(seedOffset + groupIdx) % list.length];
           const b1 = list.find((b) => b.id !== b0.id) ?? list[0];
           usedByCohort.humanist.add(normalizeLiturgyName(b0.name));
@@ -373,11 +420,15 @@ export function generateSpecialMassSchedule(
       const unused = pool.filter(
         (b) => !usedByCohort[cohort].has(normalizeLiturgyName(b.name)),
       );
-      const source = unused.length >= 2 ? unused : pool;
-      const rotated = source.map(
-        (_, i) => source[(i + seedOffset + groupIdx * 2) % source.length],
+      const source = sortPoolByGroupHistory(
+        unused.length >= 2 ? unused : pool,
+        seedOffset + groupIdx,
       );
-      const first = validPinned ?? rotated[0];
+      const rotated =
+        historyAcolyteGroupCount.size > 0
+          ? source
+          : source.map((_, i) => source[(i + seedOffset + groupIdx * 2) % source.length]);
+      const first = validPinned ?? rotated[seedOffset % rotated.length] ?? rotated[0];
       if (first) usedByCohort[cohort].add(normalizeLiturgyName(first.name));
       const second =
         rotated.find(
@@ -425,7 +476,7 @@ export function generateSpecialMassSchedule(
   const groups = assignGroupAcolytes(schedule.groups);
   const groupById = new Map(groups.map((g) => [g.id, g]));
 
-  // Track service counts across the special schedule for balanced rotation across Humanists & Novices
+  // Track service counts across the special schedule + prior history for balanced rotation across Humanists & Novices
   const roleCount = new Map<string, number>();
   const lastDayUsed = new Map<string, number>();
   const bump = (name: string, dayIdx: number) => {
@@ -509,8 +560,8 @@ export function generateSpecialMassSchedule(
       }
       const nA = normalizeLiturgyName(a.name);
       const nB = normalizeLiturgyName(b.name);
-      const cA = roleCount.get(nA) ?? 0;
-      const cB = roleCount.get(nB) ?? 0;
+      const cA = (roleCount.get(nA) ?? 0) * 3 + (historyRoleCount.get(nA) ?? 0);
+      const cB = (roleCount.get(nB) ?? 0) * 3 + (historyRoleCount.get(nB) ?? 0);
       if (cA !== cB) return cA - cB;
       if (preferCohort) {
         const aPref = a.group === preferCohort ? 0 : 1;

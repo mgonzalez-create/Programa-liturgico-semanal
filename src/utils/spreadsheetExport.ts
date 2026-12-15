@@ -388,6 +388,7 @@ function colLetter(col0: number): string {
 function buildXlsxBlobFromLayout(
   layout: SheetBuildResult,
   sheetTitle: string,
+  fontName = 'Sorts Mill Goudy',
 ): Blob {
   const { matrix, styles, intCells, merges, headerRowIdx, notesBodyRows } = layout;
 
@@ -442,20 +443,21 @@ function buildXlsxBlobFromLayout(
       : '') +
     `</worksheet>`;
 
+  const safeFont = escXml(fontName || 'Sorts Mill Goudy');
   const stylesXml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
     `<fonts count="10">` +
-    `<font><sz val="14"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><b/><sz val="12"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><u/><sz val="18"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><i/><sz val="16"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><b/><sz val="14"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><b/><sz val="16"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><sz val="15"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><b/><u/><sz val="16"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><b/><u/><sz val="15"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
-    `<font><sz val="14"/><color rgb="FF000000"/><name val="Sorts Mill Goudy"/></font>` +
+    `<font><sz val="14"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><b/><sz val="12"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><u/><sz val="18"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><i/><sz val="16"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><b/><sz val="14"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><b/><sz val="16"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><sz val="15"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><b/><u/><sz val="16"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><b/><u/><sz val="15"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
+    `<font><sz val="14"/><color rgb="FF000000"/><name val="${safeFont}"/></font>` +
     `</fonts>` +
     `<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>` +
     `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
@@ -585,7 +587,7 @@ function buildSpecialMassLayout(
   };
 
   // Header
-  setCell(2, 1, 'Thy Kingdom Come!', 1);
+  setCell(2, 1, schedule.design?.mottoTop?.trim() || 'Thy Kingdom Come!', 1);
   merges.push('B2:I2');
   setCell(3, 1, schedule.title, 2);
   merges.push('B3:I3');
@@ -729,7 +731,12 @@ function buildSpecialMassLayout(
   }
 
   rFooter += 1;
-  setCell(rFooter, 1, 'Through the Kingdom of Christ to the Glory of God!', 1);
+  setCell(
+    rFooter,
+    1,
+    schedule.design?.mottoBottom?.trim() || 'Through the Kingdom of Christ to the Glory of God!',
+    1,
+  );
   merges.push(`B${rFooter}:I${rFooter}`);
 
   const matrix: string[][] = Array.from({ length: maxRow }, () => Array(9).fill(''));
@@ -771,7 +778,7 @@ export function downloadSpecialMassCsv(
   const suffix =
     options?.fileSuffix ||
     (daysSubset?.length === 1 ? daysSubset[0].isoDate : schedule.startDate);
-  triggerDownload(blob, `misas-especiales-${suffix}.csv`);
+  triggerDownload(blob, `special-masses-${suffix}.csv`);
 }
 
 export function downloadSpecialMassXlsx(
@@ -785,12 +792,16 @@ export function downloadSpecialMassXlsx(
   const sheetTabName =
     daysSubset?.length === 1
       ? `${daysSubset[0].weekdayLabel.slice(0, 3)} ${daysSubset[0].dayNumber}`
-      : schedule.title || 'Misas especiales';
-  const blob = buildXlsxBlobFromLayout(layout, sheetTabName);
+      : schedule.title || 'Special Masses';
+  const blob = buildXlsxBlobFromLayout(
+    layout,
+    sheetTabName,
+    schedule.design?.fontFamily || 'Sorts Mill Goudy',
+  );
   const suffix =
     options?.fileSuffix ||
     (daysSubset?.length === 1 ? daysSubset[0].isoDate : schedule.startDate);
-  triggerDownload(blob, `misas-especiales-${suffix}.xlsx`);
+  triggerDownload(blob, `special-masses-${suffix}.xlsx`);
 }
 
 function triggerDownload(blob: Blob, filename: string): void {

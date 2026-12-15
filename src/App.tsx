@@ -50,6 +50,7 @@ import {
   Priest,
   ServiceAdjustment,
   ServiceCategoryKey,
+  SpecialMassDesignPreset,
   SpecialMassFolder,
   SpecialMassSchedule,
   WeekType,
@@ -76,6 +77,7 @@ import {
   generateSpecialMassSchedule,
   sanitizeSpecialMassScheduleGroups,
 } from './utils/specialMassEngine';
+import { BUILTIN_SPECIAL_DESIGN_PRESETS } from './utils/specialMassDesign';
 
 type NavTab =
   | 'calendar'
@@ -101,6 +103,7 @@ const LS_KEYS = {
   serviceAdjustments: 'ordo_service_adjustments_v1',
   specialFolders: 'ordo_special_folders_v1',
   specialMasses: 'ordo_special_masses_v1',
+  specialDesigns: 'ordo_special_designs_v1',
   freeEntry: 'ordo_free_entry_v1',
   rememberedDevice: 'ordo_remembered_device_v1',
 };
@@ -728,6 +731,16 @@ export default function App() {
     return migrated.map(sanitizeForSchedule);
   });
 
+  const [specialDesignPresets, setSpecialDesignPresets] = useState<
+    SpecialMassDesignPreset[]
+  >(() => {
+    const stored = loadLocal<SpecialMassDesignPreset[]>(LS_KEYS.specialDesigns, []);
+    const customOnly = Array.isArray(stored)
+      ? stored.filter((p) => !p.builtIn)
+      : [];
+    return [...BUILTIN_SPECIAL_DESIGN_PRESETS, ...customOnly];
+  });
+
   useEffect(() => {
     try {
       localStorage.setItem(SPECIAL_XMAS_MIXED_MIGRATION_KEY, 'true');
@@ -752,6 +765,15 @@ export default function App() {
       // Ignore storage errors
     }
   }, [specialMasses]);
+
+  useEffect(() => {
+    try {
+      const customOnly = specialDesignPresets.filter((p) => !p.builtIn);
+      localStorage.setItem(LS_KEYS.specialDesigns, JSON.stringify(customOnly));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [specialDesignPresets]);
 
   useEffect(() => {
     if (!needsAndreasMigration) return;
@@ -1983,7 +2005,7 @@ export default function App() {
             {(
               [
                 { id: 'calendar', label: 'Schedule' },
-                { id: 'special_masses', label: 'Misas especiales' },
+                { id: 'special_masses', label: 'Special Masses' },
                 { id: 'lc_calendar', label: 'LC Calendar' },
                 { id: 'readers', label: 'Readers' },
                 { id: 'rules', label: 'Rules' },
@@ -3298,6 +3320,28 @@ export default function App() {
             priests={priests}
             rules={rules}
             exemptionGroups={exemptionGroups}
+            designPresets={specialDesignPresets}
+            onSaveDesignPreset={(name, description, design, source) => {
+              const id = `design-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+              const created: SpecialMassDesignPreset = {
+                id,
+                name,
+                description,
+                builtIn: false,
+                source: source ?? 'custom',
+                design,
+                createdAtIso: new Date().toISOString(),
+              };
+              setSpecialDesignPresets((prev) => [...prev, created]);
+              showToast(`Formato "${name}" guardado`);
+              return id;
+            }}
+            onDeleteDesignPreset={(presetId) => {
+              setSpecialDesignPresets((prev) =>
+                prev.filter((p) => p.id !== presetId || p.builtIn),
+              );
+              showToast('Formato eliminado');
+            }}
             onCreateFolder={(name, description) => {
               const id = `folder-${Date.now()}`;
               const created: SpecialMassFolder = {

@@ -220,6 +220,54 @@ export interface SpecialMassSubTab {
   dayIsos: string[];
 }
 
+export type SpecialMassFontFamily =
+  | 'Sorts Mill Goudy'
+  | 'Cormorant Garamond'
+  | 'Playfair Display'
+  | 'Cinzel'
+  | 'Lora'
+  | 'DM Sans'
+  | 'Plus Jakarta Sans';
+
+export type SpecialMassBorderStyle = 'none' | 'thin' | 'double' | 'ornate';
+export type SpecialMassFlourishStyle = 'classic-cross' | 'double-rule' | 'minimal-line' | 'none';
+export type SpecialMassHeaderStyle = 'minimal' | 'framed-banner' | 'top-band';
+export type SpecialMassDensity = 'compact' | 'standard' | 'airy';
+
+export interface SpecialMassDesignConfig {
+  fontFamily: SpecialMassFontFamily;
+  titleSizePx: number;
+  subtitleSizePx: number;
+  headingSizePx: number;
+  bodySizePx: number;
+  titleColor: string;
+  subtitleColor: string;
+  textColor: string;
+  accentColor: string;
+  paperBgColor: string;
+  headerBgColor: string;
+  tableTintColor: string;
+  borderStyle: SpecialMassBorderStyle;
+  borderColor: string;
+  flourishStyle: SpecialMassFlourishStyle;
+  headerStyle: SpecialMassHeaderStyle;
+  density: SpecialMassDensity;
+  mottoTop: string;
+  mottoBottom: string;
+  badgeLabel?: string;
+  showMatrixBorder?: boolean;
+}
+
+export interface SpecialMassDesignPreset {
+  id: string;
+  name: string;
+  description?: string;
+  builtIn?: boolean;
+  source?: 'builtin' | 'custom' | 'ai' | 'offline';
+  design: SpecialMassDesignConfig;
+  createdAtIso: string;
+}
+
 export interface SpecialMassSchedule {
   id: string;
   folderId: string;
@@ -229,6 +277,10 @@ export interface SpecialMassSchedule {
   endDate: string;
   hideOratories: boolean;
   accentColor: 'crimson' | 'indigo' | 'emerald';
+  designPresetId?: string;
+  design?: SpecialMassDesignConfig;
+  isLocked?: boolean;
+  isHistorical?: boolean;
   groups: SpecialMassGroup[];
   days: SpecialMassDay[];
   homilies: HomilyAssignment[];

@@ -40,6 +40,10 @@
     width: 100% !important;
     overflow: visible !important;
   }
+  .print-design-frame {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
   .print-sheet input,
   .print-sheet select,
   .print-sheet textarea {

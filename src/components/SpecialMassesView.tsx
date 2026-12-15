@@ -6,11 +6,14 @@ import {
   FileSpreadsheet,
   Folder,
   FolderPlus,
+  Lock,
+  Palette,
   Pencil,
   Plus,
   Printer,
   RefreshCw,
   RotateCcw,
+  Save,
   Sparkles,
   Trash2,
   Users,
@@ -23,6 +26,8 @@ import {
   LiturgicalRule,
   Priest,
   SpecialMassDay,
+  SpecialMassDesignConfig,
+  SpecialMassDesignPreset,
   SpecialMassFolder,
   SpecialMassSchedule,
   SpecialMassSubTab,
@@ -35,6 +40,11 @@ import {
 import { formatHomilyDateLabel, parseIsoDate } from '../utils/liturgicalCalendar';
 import { formatSheetName } from '../utils/schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from '../utils/serviceStats';
+import {
+  createDefaultDesignConfig,
+  getFontCssStack,
+  resolveScheduleDesign,
+} from '../utils/specialMassDesign';
 import {
   buildSpecialMassDaysRange,
   createDefaultSpecialMassGroups,
@@ -59,6 +69,8 @@ import {
 import { ExemptionGroupsPanel } from './ExemptionGroupsPanel';
 import { formatReaderDisplayLabel } from './ScheduleSheet';
 import { ScopedRulesPanel } from './ScopedRulesPanel';
+import { SpecialMassDesignEditor } from './SpecialMassDesignEditor';
+import { SpecialMassHistoryPanel } from './SpecialMassHistoryPanel';
 
 interface SpecialMassesViewProps {
   folders: SpecialMassFolder[];
@@ -67,6 +79,14 @@ interface SpecialMassesViewProps {
   priests: Priest[];
   rules: LiturgicalRule[];
   exemptionGroups: ExemptionGroup[];
+  designPresets: SpecialMassDesignPreset[];
+  onSaveDesignPreset: (
+    name: string,
+    description: string | undefined,
+    design: SpecialMassDesignConfig,
+    source?: SpecialMassDesignPreset['source'],
+  ) => string;
+  onDeleteDesignPreset: (presetId: string) => void;
   onCreateFolder: (name: string, description?: string) => string;
   onUpdateFolder: (folder: SpecialMassFolder) => void;
   onRenameFolder: (folderId: string, name: string) => void;
@@ -86,18 +106,6 @@ interface SpecialMassesViewProps {
   onToggleExcludeBrother: (brotherId: string) => void;
   onNotify?: (message: string) => void;
 }
-
-const ACCENT_TITLE_COLORS: Record<SpecialMassSchedule['accentColor'], string> = {
-  crimson: 'text-red-700',
-  indigo: 'text-indigo-800',
-  emerald: 'text-emerald-800',
-};
-
-const ACCENT_STROKE_COLORS: Record<SpecialMassSchedule['accentColor'], string> = {
-  crimson: '#b91c1c',
-  indigo: '#3730a3',
-  emerald: '#065f46',
-};
 
 function getDayIndexForMarker(weekdayLabel: string): number {
   const lower = weekdayLabel.trim().toLowerCase();
@@ -150,6 +158,9 @@ export function SpecialMassesView({
   priests,
   rules,
   exemptionGroups,
+  designPresets,
+  onSaveDesignPreset,
+  onDeleteDesignPreset,
   onCreateFolder,
   onUpdateFolder,
   onRenameFolder,
@@ -186,6 +197,17 @@ export function SpecialMassesView({
     folderSchedules[0] ??
     null;
 
+  // Read-only protection matching Weekly Schedule: saved schedules stay protected until "Editar" is clicked
+  const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => new Set());
+  const isReadOnly = Boolean(
+    activeSchedule &&
+      (activeSchedule.isLocked ?? true) &&
+      !unlockedIds.has(activeSchedule.id),
+  );
+
+  // Design studio UI state
+  const [designStudioOpen, setDesignStudioOpen] = useState(false);
+
   // Folder UI states
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
@@ -202,6 +224,9 @@ export function SpecialMassesView({
   const [newSchedEnd, setNewSchedEnd] = useState('2027-04-04');
   const [newSchedAccent, setNewSchedAccent] =
     useState<SpecialMassSchedule['accentColor']>('crimson');
+  const [newSchedPresetId, setNewSchedPresetId] = useState<string>(
+    designPresets[0]?.id ?? '',
+  );
 
   // Document view states
   const [activeDocTabId, setActiveDocTabId] = useState<string>('general');
@@ -224,6 +249,10 @@ export function SpecialMassesView({
   const [newDayGroupId, setNewDayGroupId] = useState('');
 
   const activeFolder = folders.find((f) => f.id === effectiveFolderId) ?? null;
+  const activeDesign = useMemo(
+    () => resolveScheduleDesign(activeSchedule),
+    [activeSchedule],
+  );
 
   const folderScopes: RuleAndExemptionScope[] = useMemo(
     () => (activeFolder ? [activeFolder] : []),
@@ -404,6 +433,37 @@ export function SpecialMassesView({
     setCreatingFolder(false);
   };
 
+  const handleUnlockEdit = () => {
+    if (!activeSchedule) return;
+    setUnlockedIds((prev) => new Set(prev).add(activeSchedule.id));
+    onNotify?.(`Edición habilitada para "${activeSchedule.title}".`);
+  };
+
+  const handleSaveAndLockSchedule = () => {
+    if (!activeSchedule) return;
+    onSaveSchedule({
+      ...activeSchedule,
+      isLocked: true,
+      isHistorical: true,
+      updatedAtIso: new Date().toISOString(),
+    });
+    setUnlockedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(activeSchedule.id);
+      return next;
+    });
+    onNotify?.(`"${activeSchedule.title}" guardado en el historial (solo lectura).`);
+  };
+
+  const guardWritable = (): boolean => {
+    if (!activeSchedule) return false;
+    if (isReadOnly) {
+      onNotify?.('Programa en solo lectura. Pulsa "Editar" para modificar.');
+      return false;
+    }
+    return true;
+  };
+
   const handleCreateScheduleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!effectiveFolderId) return;
@@ -412,6 +472,7 @@ export function SpecialMassesView({
     const end = newSchedEnd >= start ? newSchedEnd : start;
     const groups = createDefaultSpecialMassGroups();
     const days = buildSpecialMassDaysRange(start, end, groups[0].id);
+    const chosenPreset = designPresets.find((p) => p.id === newSchedPresetId);
     const createdRaw: SpecialMassSchedule = {
       id: `special-${Date.now()}`,
       folderId: effectiveFolderId,
@@ -421,6 +482,9 @@ export function SpecialMassesView({
       endDate: end,
       hideOratories: true,
       accentColor: newSchedAccent,
+      designPresetId: chosenPreset?.id,
+      design: chosenPreset?.design ?? createDefaultDesignConfig(newSchedAccent),
+      isLocked: false,
       groups,
       days,
       homilies: [],
@@ -437,8 +501,10 @@ export function SpecialMassesView({
       folderEffectiveRules,
       0,
       false,
+      schedules,
     );
     onCreateSchedule(generated);
+    setUnlockedIds((prev) => new Set(prev).add(generated.id));
     setSelectedScheduleId(generated.id);
     setActiveDocTabId('general');
     setFocusedDayIso(generated.days[0]?.isoDate ?? '');
@@ -448,7 +514,7 @@ export function SpecialMassesView({
   };
 
   const handleHideDayTab = (isoDate: string) => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
     const prev = activeSchedule.hiddenDayTabIsos ?? [];
     if (prev.includes(isoDate)) return;
     onSaveSchedule({
@@ -462,7 +528,7 @@ export function SpecialMassesView({
   };
 
   const handleRestoreAllDayTabs = () => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
     onSaveSchedule({
       ...activeSchedule,
       hiddenDayTabIsos: [],
@@ -472,7 +538,7 @@ export function SpecialMassesView({
   };
 
   const handleDeleteCustomTab = (tabId: string) => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
     onSaveSchedule({
       ...activeSchedule,
       customTabs: (activeSchedule.customTabs ?? []).filter((t) => t.id !== tabId),
@@ -483,9 +549,54 @@ export function SpecialMassesView({
     }
   };
 
+  const handleAddProgramDayGroup = (
+    scheduleId: string,
+    label: string,
+    subtitle: string | undefined,
+    dayIsos: string[],
+  ) => {
+    const target = schedules.find((s) => s.id === scheduleId);
+    if (!target) return;
+    const targetLocked = (target.isLocked ?? true) && !unlockedIds.has(target.id);
+    if (targetLocked) {
+      onNotify?.('Pulsa "Editar" en ese programa para añadir o quitar sub-grupos.');
+      return;
+    }
+    const newTab: SpecialMassSubTab = {
+      id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      label,
+      subtitle,
+      dayIsos,
+    };
+    onSaveSchedule({
+      ...target,
+      customTabs: [...(target.customTabs ?? []), newTab],
+      updatedAtIso: new Date().toISOString(),
+    });
+    onNotify?.(`Grupo "${label}" guardado dentro de "${target.title}".`);
+  };
+
+  const handleDeleteProgramDayGroup = (scheduleId: string, tabId: string) => {
+    const target = schedules.find((s) => s.id === scheduleId);
+    if (!target) return;
+    const targetLocked = (target.isLocked ?? true) && !unlockedIds.has(target.id);
+    if (targetLocked) {
+      onNotify?.('Pulsa "Editar" en ese programa para quitar sub-grupos.');
+      return;
+    }
+    onSaveSchedule({
+      ...target,
+      customTabs: (target.customTabs ?? []).filter((t) => t.id !== tabId),
+      updatedAtIso: new Date().toISOString(),
+    });
+    if (effectiveDocTabId === `custom:${tabId}`) {
+      setActiveDocTabId('general');
+    }
+  };
+
   const handleCreateDocTabSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
 
     if (newTabMode === 'new_day') {
       const iso = newDayIso.trim();
@@ -537,6 +648,7 @@ export function SpecialMassesView({
         effectiveRules,
         seedOffset,
         true,
+        schedules,
       );
 
       if (newTabLabel.trim()) {
@@ -632,7 +744,7 @@ export function SpecialMassesView({
     dayIso: string,
     updater: (d: SpecialMassDay) => SpecialMassDay,
   ) => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
     const next: SpecialMassSchedule = {
       ...activeSchedule,
       days: activeSchedule.days.map((d) => (d.isoDate === dayIso ? updater(d) : d)),
@@ -646,7 +758,7 @@ export function SpecialMassesView({
     target: SpecialDayRoleTarget,
     value: string,
   ) => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
     if (value.trim()) {
       const conflict = findSpecialMassDayConflict(
         activeSchedule,
@@ -676,7 +788,7 @@ export function SpecialMassesView({
     slotIdx: 0 | 1,
     brotherName: string,
   ) => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
     const grp = activeSchedule.groups.find((g) => g.id === groupId);
     if (!grp) return;
     if (brotherName.trim()) {
@@ -704,7 +816,7 @@ export function SpecialMassesView({
   };
 
   const handleDayGroupChange = (dayIso: string, newGroupId: string) => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
     const reconciled = reconcileSpecialMassDayOnGroupChange(
       activeSchedule,
       dayIso,
@@ -716,7 +828,7 @@ export function SpecialMassesView({
   };
 
   const handleAutoAssign = (preserveExistingGroups: boolean) => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || !guardWritable()) return;
     const nextOffset = seedOffset + 1;
     setSeedOffset(nextOffset);
     const updated = generateSpecialMassSchedule(
@@ -725,16 +837,18 @@ export function SpecialMassesView({
       effectiveRules,
       nextOffset,
       preserveExistingGroups,
+      schedules,
     );
     onSaveSchedule(updated);
     onNotify?.(
       preserveExistingGroups
-        ? 'Roles diarios reasignados (lectores, ofrendas, cruz y turiferario mixtos; tamaños verificados).'
-        : 'Grupos (2 acólitos c/u por tamaño) y roles diarios mixtos generados sin contradicciones.',
+        ? 'Roles diarios reasignados con rotación histórica (lectores, ofrendas, cruz y turiferario mixtos).'
+        : 'Grupos (2 acólitos c/u por tamaño) y roles diarios mixtos generados usando historial.',
     );
   };
 
   const applyDocPolicyUpdate = (nextSchedule: SpecialMassSchedule, reconcile: boolean) => {
+    if (!guardWritable()) return;
     const nextScopes: RuleAndExemptionScope[] = [
       ...(activeFolder ? [activeFolder] : []),
       nextSchedule,
@@ -752,7 +866,12 @@ export function SpecialMassesView({
     reconcileActiveDoc: boolean,
   ) => {
     onUpdateFolder(nextFolder);
-    if (reconcileActiveDoc && activeSchedule && activeSchedule.folderId === nextFolder.id) {
+    if (
+      reconcileActiveDoc &&
+      activeSchedule &&
+      activeSchedule.folderId === nextFolder.id &&
+      !isReadOnly
+    ) {
       const nextScopes: RuleAndExemptionScope[] = [nextFolder, activeSchedule];
       const nextEffRules = resolveEffectiveRules(rules, nextScopes);
       const nextEffBros = resolveEffectiveBrothers(brothers, exemptionGroups, nextScopes);
@@ -797,7 +916,7 @@ export function SpecialMassesView({
           <div className="flex items-start justify-between gap-2">
             <div className="space-y-0.5">
               <h1 className="font-serif text-2xl font-bold text-slate-900">
-                Misas especiales
+                Special Masses
               </h1>
               <p className="text-xs text-slate-500">
                 Carpetas por solemnidad · Sin oratorios · Grupos de 2 acólitos
@@ -1071,8 +1190,8 @@ export function SpecialMassesView({
           </div>
         )}
 
-        {/* 2. Documentos dentro de la carpeta */}
-        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+        {/* 2. Crear programa nuevo + Historial unificado (por carpeta y general) */}
+        <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-slate-900 truncate">
               Carpeta: {activeFolder?.name ?? 'Sin carpeta'}
@@ -1080,7 +1199,7 @@ export function SpecialMassesView({
             <button
               type="button"
               onClick={() => setCreatingSchedule((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
             >
               <Plus className="w-3.5 h-3.5" />
               Nuevo programa
@@ -1130,9 +1249,26 @@ export function SpecialMassesView({
                   />
                 </div>
               </div>
+              <div className="space-y-1.5">
+                <label className="block text-[11px] text-slate-600">
+                  Formato inicial de diseño
+                </label>
+                <select
+                  aria-label="Formato inicial de diseño"
+                  value={newSchedPresetId}
+                  onChange={(e) => setNewSchedPresetId(e.target.value)}
+                  className="w-full bg-white border border-slate-200 rounded px-2 py-1.5 text-xs"
+                >
+                  {designPresets.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
               <div className="flex items-center justify-between gap-2">
                 <select
-                  aria-label="Color de encabezado"
+                  aria-label="Color base"
                   value={newSchedAccent}
                   onChange={(e) =>
                     setNewSchedAccent(
@@ -1141,7 +1277,7 @@ export function SpecialMassesView({
                   }
                   className="bg-white border border-slate-200 rounded px-2 py-1 text-xs"
                 >
-                  <option value="crimson">Título Carmesí (Navidad)</option>
+                  <option value="crimson">Título Carmesí</option>
                   <option value="indigo">Título Índigo</option>
                   <option value="emerald">Título Verde</option>
                 </select>
@@ -1163,56 +1299,24 @@ export function SpecialMassesView({
               </div>
             </form>
           )}
-
-          {folderSchedules.length === 0 ? (
-            <div className="px-3 py-4 text-xs text-slate-500 border border-dashed border-slate-200 rounded-md text-center">
-              Esta carpeta aún no tiene programas. Pulsa <strong>Nuevo programa</strong> para crear uno sin oratorios y con grupos.
-            </div>
-          ) : (
-            <div className="space-y-1.5">
-              {folderSchedules.map((sched) => {
-                const isActive = activeSchedule?.id === sched.id;
-                return (
-                  <div
-                    key={sched.id}
-                    className={`px-3 py-2 rounded-md border flex items-center justify-between gap-2 ${
-                      isActive
-                        ? 'border-indigo-600 bg-indigo-50/60'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedScheduleId(sched.id);
-                        setActiveDocTabId('general');
-                        setFocusedDayIso(sched.days[0]?.isoDate ?? '');
-                      }}
-                      className="flex-1 min-w-0 text-left"
-                    >
-                      <div className="text-xs font-semibold text-slate-900 truncate">
-                        {sched.title}
-                      </div>
-                      <div className="text-[11px] text-slate-500 tabular-nums truncate">
-                        {sched.startDate} → {sched.endDate} · {sched.days.length} días
-                      </div>
-                    </button>
-                    {folderSchedules.length > 1 && (
-                      <button
-                        type="button"
-                        aria-label={`Eliminar ${sched.title}`}
-                        onClick={() => onDeleteSchedule(sched.id)}
-                        className="p-1 text-slate-400 hover:text-rose-600 shrink-0"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
         </div>
+
+        <SpecialMassHistoryPanel
+          folders={folders}
+          allSchedules={schedules}
+          activeFolderId={effectiveFolderId}
+          activeScheduleId={activeSchedule?.id ?? null}
+          onSelectProgram={(folderId, scheduleId, docTabId, dayIso) => {
+            setSelectedFolderId(folderId);
+            setSelectedScheduleId(scheduleId);
+            setActiveDocTabId(docTabId || 'general');
+            const target = schedules.find((s) => s.id === scheduleId);
+            setFocusedDayIso(dayIso || target?.days[0]?.isoDate || '');
+          }}
+          onDeleteProgram={onDeleteSchedule}
+          onAddProgramDayGroup={handleAddProgramDayGroup}
+          onDeleteProgramDayGroup={handleDeleteProgramDayGroup}
+        />
 
         {/* 3. Grupos de 2 acólitos por grupo */}
         {activeSchedule && (
@@ -1318,11 +1422,12 @@ export function SpecialMassesView({
                           <select
                             key={slotIdx}
                             aria-label={`${grp.label} Acólito ${slotIdx + 1}`}
+                            disabled={isReadOnly}
                             value={grp.acolytes[slotIdx]}
                             onChange={(e) =>
                               handleGroupAcolyteChange(grp.id, slotIdx, e.target.value)
                             }
-                            className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600"
+                            className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-500"
                           >
                             <option value="">— Acólito {slotIdx + 1} —</option>
                             {opts.map((b) => (
@@ -1344,16 +1449,18 @@ export function SpecialMassesView({
             <div className="flex flex-col gap-2 pt-1">
               <button
                 type="button"
+                disabled={isReadOnly}
                 onClick={() => handleAutoAssign(false)}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 Generar grupos y rotación completa
               </button>
               <button
                 type="button"
+                disabled={isReadOnly}
                 onClick={() => handleAutoAssign(true)}
-                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 transition-colors"
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-md hover:bg-indigo-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
                 Reasignar roles diarios (mantener grupos)
@@ -1440,6 +1547,8 @@ export function SpecialMassesView({
               currentOverrides={activeSchedule.ruleOverrides}
               currentCustomRules={activeSchedule.customRules}
               brothers={brothers}
+              readOnly={isReadOnly}
+              onUnlockReadOnly={handleUnlockEdit}
               onSetRuleOverride={(ruleId, enabled) => {
                 const nextOverrides = { ...(activeSchedule.ruleOverrides ?? {}) };
                 if (enabled === undefined) delete nextOverrides[ruleId];
@@ -1497,6 +1606,8 @@ export function SpecialMassesView({
               inheritedScopes={folderScopes}
               currentOverrides={activeSchedule.exemptionGroupOverrides}
               defaultExpandedCards={false}
+              readOnly={isReadOnly}
+              onUnlockReadOnly={handleUnlockEdit}
               onToggleScopeOverride={(groupId, nextVal) => {
                 const nextOverrides = {
                   ...(activeSchedule.exemptionGroupOverrides ?? {}),
@@ -1539,7 +1650,7 @@ export function SpecialMassesView({
                   Pestañas de publicación dentro de este documento
                 </span>
                 <div className="flex items-center gap-2 shrink-0">
-                  {hiddenDaySet.size > 0 && (
+                  {hiddenDaySet.size > 0 && !isReadOnly && (
                     <button
                       type="button"
                       onClick={handleRestoreAllDayTabs}
@@ -1551,13 +1662,19 @@ export function SpecialMassesView({
                   )}
                   <button
                     type="button"
+                    disabled={isReadOnly}
                     onClick={() => {
+                      if (!guardWritable()) return;
                       setCreatingDocTab((v) => !v);
                       if (!newDayGroupId && activeSchedule.groups[0]) {
                         setNewDayGroupId(activeSchedule.groups[0].id);
                       }
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border whitespace-nowrap shrink-0 ${
+                      isReadOnly
+                        ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                        : 'border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
+                    }`}
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Generar pestaña
@@ -1596,24 +1713,26 @@ export function SpecialMassesView({
                           setActiveDocTabId(tabId);
                           setFocusedDayIso(day.isoDate);
                         }}
-                        className="pl-2.5 pr-1.5 py-1.5 text-xs font-medium whitespace-nowrap tabular-nums"
+                        className={`${isReadOnly ? 'px-2.5' : 'pl-2.5 pr-1.5'} py-1.5 text-xs font-medium whitespace-nowrap tabular-nums`}
                         title={formatSingleDaySubtitle(day)}
                       >
                         {formatDayTabShortLabel(day)}
                         {day.feastLabel ? ' ★' : ''}
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Eliminar pestaña ${formatDayTabShortLabel(day)}`}
-                        onClick={() => handleHideDayTab(day.isoDate)}
-                        className={`pr-1.5 pl-0.5 py-1.5 text-xs transition-opacity ${
-                          isActive
-                            ? 'text-indigo-200 hover:text-white'
-                            : 'text-slate-400 hover:text-rose-600'
-                        }`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          aria-label={`Eliminar pestaña ${formatDayTabShortLabel(day)}`}
+                          onClick={() => handleHideDayTab(day.isoDate)}
+                          className={`pr-1.5 pl-0.5 py-1.5 text-xs transition-opacity ${
+                            isActive
+                              ? 'text-indigo-200 hover:text-white'
+                              : 'text-slate-400 hover:text-rose-600'
+                          }`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -1636,22 +1755,24 @@ export function SpecialMassesView({
                           setActiveDocTabId(tabId);
                           if (ct.dayIsos[0]) setFocusedDayIso(ct.dayIsos[0]);
                         }}
-                        className="pl-2.5 pr-1.5 py-1.5 text-xs font-medium whitespace-nowrap"
+                        className={`${isReadOnly ? 'px-2.5' : 'pl-2.5 pr-1.5'} py-1.5 text-xs font-medium whitespace-nowrap`}
                       >
                         {ct.label}
                       </button>
-                      <button
-                        type="button"
-                        aria-label={`Eliminar pestaña ${ct.label}`}
-                        onClick={() => handleDeleteCustomTab(ct.id)}
-                        className={`pr-1.5 pl-0.5 py-1.5 text-xs ${
-                          isActive
-                            ? 'text-slate-300 hover:text-white'
-                            : 'text-slate-400 hover:text-rose-600'
-                        }`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          aria-label={`Eliminar pestaña ${ct.label}`}
+                          onClick={() => handleDeleteCustomTab(ct.id)}
+                          className={`pr-1.5 pl-0.5 py-1.5 text-xs ${
+                            isActive
+                              ? 'text-slate-300 hover:text-white'
+                              : 'text-slate-400 hover:text-rose-600'
+                          }`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -1805,240 +1926,477 @@ export function SpecialMassesView({
               )}
             </div>
 
-            {/* Top Controls (no-print) */}
-            <div className="no-print bg-white border border-slate-200 rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                {effectiveDocTabId === 'general' && hasChristmasOctaveWindow && (
-                  <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+            {/* Read-Only Protection Banner + Top Controls (no-print) */}
+            <div className="no-print bg-white border border-slate-200 rounded-lg px-4 py-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
+                <div className="flex items-center gap-2 text-xs min-w-0">
+                  {isReadOnly ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                      <span className="font-medium text-slate-700 truncate">
+                        Solo lectura (historial) · Pulsa Editar para modificar este programa
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-medium text-emerald-700 truncate">
+                      Modo edición activo · Recuerda guardar en el historial al terminar
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isReadOnly ? (
                     <button
                       type="button"
-                      onClick={() => setRangeFilter('all')}
-                      className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                        rangeFilter === 'all'
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      onClick={handleUnlockEdit}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
                     >
-                      Todo Navidad (21 Dic – 5 Ene)
+                      <Pencil className="w-3.5 h-3.5" />
+                      Editar
                     </button>
+                  ) : (
                     <button
                       type="button"
-                      onClick={() => setRangeFilter('octave')}
-                      className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
-                        rangeFilter === 'octave'
-                          ? 'bg-white text-slate-900 shadow-sm'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
+                      onClick={handleSaveAndLockSchedule}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
                     >
-                      Vista Octava (26 Dic – 5 Ene)
+                      <Save className="w-3.5 h-3.5" />
+                      Guardar en historial
                     </button>
-                  </div>
-                )}
+                  )}
 
-                {!isSingleDayView && (
-                  <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none px-2">
-                    <input
-                      type="checkbox"
-                      checked={showDailyMatrix}
-                      onChange={(e) => setShowDailyMatrix(e.target.checked)}
-                      className="rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
-                    />
-                    Tabla diaria completa
-                  </label>
-                )}
-
-                {isSingleDayView && focusedDay && (
-                  <span className="text-xs font-medium text-indigo-800">
-                    Publicando día individual: {focusedDay.weekdayLabel} {focusedDay.dayNumber}
-                  </span>
-                )}
+                  <button
+                    type="button"
+                    onClick={() => setDesignStudioOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                      designStudioOpen
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Palette className="w-3.5 h-3.5 text-indigo-700" />
+                    {designStudioOpen ? 'Ocultar diseño' : 'Formatos y diseño'}
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={handleCopyTsv}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  {copiedTsv ? (
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {effectiveDocTabId === 'general' && hasChristmasOctaveWindow && (
+                    <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+                      <button
+                        type="button"
+                        onClick={() => setRangeFilter('all')}
+                        className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                          rangeFilter === 'all'
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Todo Navidad (21 Dic – 5 Ene)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setRangeFilter('octave')}
+                        className={`px-2.5 py-1 text-xs font-medium rounded transition-colors whitespace-nowrap ${
+                          rangeFilter === 'octave'
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Vista Octava (26 Dic – 5 Ene)
+                      </button>
+                    </div>
                   )}
-                  {copiedTsv ? 'Copiado' : 'Copiar TSV'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadSpecialMassXlsx(
-                      activeSchedule,
-                      brothers,
-                      visibleDays,
-                      focusedDay,
-                      currentExportOptions,
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap shrink-0"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  Excel (.xlsx)
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    downloadSpecialMassCsv(
-                      activeSchedule,
-                      brothers,
-                      visibleDays,
-                      focusedDay,
-                      currentExportOptions,
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  CSV
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  Imprimir / PDF
-                </button>
+
+                  {!isSingleDayView && (
+                    <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none px-2">
+                      <input
+                        type="checkbox"
+                        checked={showDailyMatrix}
+                        onChange={(e) => setShowDailyMatrix(e.target.checked)}
+                        className="rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
+                      />
+                      Tabla diaria completa
+                    </label>
+                  )}
+
+                  {isSingleDayView && focusedDay && (
+                    <span className="text-xs font-medium text-indigo-800">
+                      Publicando día individual: {focusedDay.weekdayLabel} {focusedDay.dayNumber}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyTsv}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    {copiedTsv ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    {copiedTsv ? 'Copiado' : 'Copiar TSV'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadSpecialMassXlsx(
+                        activeSchedule,
+                        brothers,
+                        visibleDays,
+                        focusedDay,
+                        currentExportOptions,
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap shrink-0"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      downloadSpecialMassCsv(
+                        activeSchedule,
+                        brothers,
+                        visibleDays,
+                        focusedDay,
+                        currentExportOptions,
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Imprimir / PDF
+                  </button>
+                </div>
               </div>
             </div>
 
-            {/* Printable Christmas / Special Liturgy Sheet */}
+            {designStudioOpen && (
+              <SpecialMassDesignEditor
+                design={activeDesign}
+                activePresetId={activeSchedule.designPresetId}
+                scheduleTitle={activeSchedule.title}
+                daysCount={activeSchedule.days.length}
+                presets={designPresets}
+                readOnly={isReadOnly}
+                onUnlockReadOnly={handleUnlockEdit}
+                onChangeDesign={(nextDesign, presetId) => {
+                  if (!guardWritable()) return;
+                  onSaveSchedule({
+                    ...activeSchedule,
+                    design: nextDesign,
+                    designPresetId: presetId,
+                    updatedAtIso: new Date().toISOString(),
+                  });
+                }}
+                onSavePreset={onSaveDesignPreset}
+                onDeletePreset={onDeleteDesignPreset}
+                onNotify={onNotify}
+              />
+            )}
+
+            {/* Printable Special Liturgy Sheet styled dynamically via activeDesign */}
             <div
-              className="print-sheet bg-white text-black border border-slate-200 rounded-sm px-6 py-8 md:px-10 md:py-10 overflow-x-auto"
-              style={{ fontFamily: '"Sorts Mill Goudy", Georgia, serif' }}
+              className={`print-sheet print-design-frame rounded-sm overflow-x-auto transition-colors ${
+                activeDesign.density === 'compact'
+                  ? 'px-5 py-6 md:px-8 md:py-7'
+                  : activeDesign.density === 'airy'
+                    ? 'px-7 py-10 md:px-12 md:py-12'
+                    : 'px-6 py-8 md:px-10 md:py-10'
+              }`}
+              style={{
+                fontFamily: getFontCssStack(activeDesign.fontFamily),
+                backgroundColor: activeDesign.paperBgColor,
+                color: activeDesign.textColor,
+                borderStyle:
+                  activeDesign.borderStyle === 'none'
+                    ? 'none'
+                    : activeDesign.borderStyle === 'double'
+                      ? 'double'
+                      : 'solid',
+                borderWidth:
+                  activeDesign.borderStyle === 'none'
+                    ? '0px'
+                    : activeDesign.borderStyle === 'double'
+                      ? '4px'
+                      : activeDesign.borderStyle === 'ornate'
+                        ? '2px'
+                        : '1px',
+                borderColor: activeDesign.borderColor,
+                boxShadow:
+                  activeDesign.borderStyle === 'ornate'
+                    ? `inset 0 0 0 4px ${activeDesign.paperBgColor}, inset 0 0 0 6px ${activeDesign.accentColor}40`
+                    : undefined,
+              }}
             >
-              <div className="min-w-[680px] max-w-[860px] mx-auto space-y-5">
-                {/* Header matching Christmas_octave_47af1239.pdf */}
-                <div className="text-center space-y-1 leading-tight">
-                  <p className="text-[13px] font-bold tracking-normal">Thy Kingdom Come!</p>
+              <div
+                className={`min-w-[680px] max-w-[860px] mx-auto ${
+                  activeDesign.density === 'compact'
+                    ? 'space-y-3.5'
+                    : activeDesign.density === 'airy'
+                      ? 'space-y-7'
+                      : 'space-y-5'
+                }`}
+              >
+                {/* Header */}
+                <div
+                  className={`text-center space-y-1.5 leading-tight rounded-sm transition-colors ${
+                    activeDesign.headerStyle === 'framed-banner'
+                      ? 'px-5 py-4 border'
+                      : activeDesign.headerStyle === 'top-band'
+                        ? 'px-5 py-4 border-t-4 border-b'
+                        : ''
+                  }`}
+                  style={
+                    activeDesign.headerStyle === 'minimal'
+                      ? undefined
+                      : {
+                          backgroundColor: activeDesign.headerBgColor,
+                          borderColor: activeDesign.borderColor,
+                          borderTopColor:
+                            activeDesign.headerStyle === 'top-band'
+                              ? activeDesign.accentColor
+                              : activeDesign.borderColor,
+                        }
+                  }
+                >
+                  {activeDesign.mottoTop.trim() && (
+                    <p
+                      className="font-bold tracking-normal"
+                      style={{
+                        fontSize: `${Math.max(11, activeDesign.bodySizePx - 2)}px`,
+                        color: activeDesign.subtitleColor,
+                      }}
+                    >
+                      {activeDesign.mottoTop}
+                    </p>
+                  )}
+
+                  {activeDesign.badgeLabel?.trim() && (
+                    <div className="pt-0.5">
+                      <span
+                        className="inline-block px-2.5 py-0.5 text-[10px] font-sans font-bold uppercase tracking-[0.16em] border rounded-sm"
+                        style={{
+                          color: activeDesign.accentColor,
+                          borderColor: `${activeDesign.accentColor}66`,
+                          backgroundColor: activeDesign.paperBgColor,
+                        }}
+                      >
+                        {activeDesign.badgeLabel}
+                      </span>
+                    </div>
+                  )}
+
                   <input
                     type="text"
                     aria-label="Special Liturgy Sheet Title"
+                    disabled={isReadOnly}
                     value={activeSchedule.title}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      if (!guardWritable()) return;
                       onSaveSchedule({
                         ...activeSchedule,
                         title: e.target.value,
                         updatedAtIso: new Date().toISOString(),
-                      })
-                    }
-                    className={`print:hidden w-full text-center text-[25px] md:text-[28px] font-normal tracking-wide uppercase bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none ${
-                      ACCENT_TITLE_COLORS[activeSchedule.accentColor]
+                      });
+                    }}
+                    style={{
+                      fontSize: `${activeDesign.titleSizePx}px`,
+                      color: activeDesign.titleColor,
+                    }}
+                    className={`print:hidden w-full text-center font-normal tracking-wide uppercase bg-transparent border border-transparent focus:outline-none ${
+                      isReadOnly
+                        ? 'cursor-default'
+                        : 'hover:border-slate-300/70 focus:border-slate-400'
                     }`}
                   />
                   <h2
-                    className={`hidden print:block w-full text-center text-[27px] font-normal tracking-wide uppercase ${
-                      ACCENT_TITLE_COLORS[activeSchedule.accentColor]
-                    }`}
+                    className="hidden print:block w-full text-center font-normal tracking-wide uppercase"
+                    style={{
+                      fontSize: `${activeDesign.titleSizePx}px`,
+                      color: activeDesign.titleColor,
+                    }}
                   >
                     {activeSchedule.title}
                   </h2>
+
                   {/* Ornamental Divider Flourish */}
-                  <div className="flex justify-center pt-0.5 pb-1" aria-hidden="true">
-                    <svg
-                      width="360"
-                      height="18"
-                      viewBox="0 0 360 18"
-                      fill="none"
-                      xmlns="http://www.w3.org/2000/svg"
-                      className="max-w-full"
+                  {activeDesign.flourishStyle === 'classic-cross' && (
+                    <div className="flex justify-center pt-0.5 pb-1" aria-hidden="true">
+                      <svg
+                        width="360"
+                        height="18"
+                        viewBox="0 0 360 18"
+                        fill="none"
+                        xmlns="http://www.w3.org/2000/svg"
+                        className="max-w-full"
+                      >
+                        <path
+                          d="M12 9H155M205 9H348"
+                          stroke={activeDesign.accentColor}
+                          strokeWidth="0.9"
+                          strokeOpacity="0.7"
+                        />
+                        <path
+                          d="M162 9C168 4 174 4 180 9C186 14 192 14 198 9M180 3V15"
+                          stroke={activeDesign.textColor}
+                          strokeWidth="1.2"
+                          strokeLinecap="round"
+                        />
+                        <circle cx="180" cy="9" r="2.2" fill={activeDesign.accentColor} />
+                      </svg>
+                    </div>
+                  )}
+
+                  {activeDesign.flourishStyle === 'double-rule' && (
+                    <div
+                      className="mx-auto w-72 max-w-full pt-1 pb-1.5 space-y-1"
+                      aria-hidden="true"
                     >
-                      <path
-                        d="M12 9H155M205 9H348"
-                        stroke={ACCENT_STROKE_COLORS[activeSchedule.accentColor]}
-                        strokeWidth="0.9"
-                        strokeOpacity="0.65"
+                      <div
+                        className="h-[1.5px]"
+                        style={{ backgroundColor: activeDesign.accentColor }}
                       />
-                      <path
-                        d="M162 9C168 4 174 4 180 9C186 14 192 14 198 9M180 3V15"
-                        stroke="#111827"
-                        strokeWidth="1.2"
-                        strokeLinecap="round"
+                      <div
+                        className="h-[0.5px] opacity-70"
+                        style={{ backgroundColor: activeDesign.borderColor }}
                       />
-                      <circle
-                        cx="180"
-                        cy="9"
-                        r="2.2"
-                        fill={ACCENT_STROKE_COLORS[activeSchedule.accentColor]}
+                    </div>
+                  )}
+
+                  {activeDesign.flourishStyle === 'minimal-line' && (
+                    <div className="mx-auto w-44 max-w-full pt-1 pb-1.5" aria-hidden="true">
+                      <div
+                        className="h-[1.5px]"
+                        style={{ backgroundColor: activeDesign.accentColor }}
                       />
-                    </svg>
-                  </div>
+                    </div>
+                  )}
+
                   {effectiveDocTabId === 'general' ? (
                     <>
                       <input
                         type="text"
                         aria-label="Special Liturgy Subtitle"
+                        disabled={isReadOnly}
                         value={activeSchedule.subtitle}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          if (!guardWritable()) return;
                           onSaveSchedule({
                             ...activeSchedule,
                             subtitle: e.target.value,
                             updatedAtIso: new Date().toISOString(),
-                          })
-                        }
-                        className="print:hidden w-full text-center text-[15px] italic text-slate-700 bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none"
+                          });
+                        }}
+                        style={{
+                          fontSize: `${activeDesign.subtitleSizePx}px`,
+                          color: activeDesign.subtitleColor,
+                        }}
+                        className={`print:hidden w-full text-center italic bg-transparent border border-transparent focus:outline-none ${
+                          isReadOnly
+                            ? 'cursor-default'
+                            : 'hover:border-slate-300/70 focus:border-slate-400'
+                        }`}
                       />
-                      <p className="hidden print:block w-full text-center text-[15px] italic text-slate-700">
+                      <p
+                        className="hidden print:block w-full text-center italic"
+                        style={{
+                          fontSize: `${activeDesign.subtitleSizePx}px`,
+                          color: activeDesign.subtitleColor,
+                        }}
+                      >
                         {activeSchedule.subtitle}
                       </p>
                     </>
                   ) : (
-                    <p className="w-full text-center text-[15px] italic text-slate-700">
+                    <p
+                      className="w-full text-center italic"
+                      style={{
+                        fontSize: `${activeDesign.subtitleSizePx}px`,
+                        color: activeDesign.subtitleColor,
+                      }}
+                    >
                       {displayedSubtitle}
                     </p>
                   )}
                 </div>
 
-                {/* Main 2-Column Layout matching Christmas_octave_47af1239.pdf */}
-                <div className="grid grid-cols-12 gap-8 pt-3 items-start">
+                {/* Main 2-Column Layout */}
+                <div
+                  className="grid grid-cols-12 gap-8 pt-3 items-start"
+                  style={{ fontSize: `${activeDesign.bodySizePx}px` }}
+                >
                   {/* Left Column: Homily, Altar Servers (Community), Gifts */}
-                  <div className="col-span-5 space-y-6">
+                  <div
+                    className={`col-span-5 ${
+                      activeDesign.density === 'compact'
+                        ? 'space-y-4'
+                        : activeDesign.density === 'airy'
+                          ? 'space-y-7'
+                          : 'space-y-6'
+                    }`}
+                  >
                     {/* Homily */}
                     <div
-                      className={`space-y-1 text-[16px] ${
+                      className={`space-y-1 ${
                         isSingleDayView && displayedHomilies.length === 0
                           ? 'print:hidden'
                           : ''
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 pb-1">
-                        <span className="text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]">
+                        <span
+                          className="font-bold underline underline-offset-4 decoration-[1.25px]"
+                          style={{
+                            fontSize: `${activeDesign.headingSizePx}px`,
+                            color: activeDesign.titleColor,
+                            textDecorationColor: activeDesign.accentColor,
+                          }}
+                        >
                           Homily
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onSaveSchedule({
-                              ...activeSchedule,
-                              homilies: [
-                                ...activeSchedule.homilies,
-                                {
-                                  id: `xmas-hom-${Date.now()}`,
-                                  date:
-                                    focusedDay?.isoDate ?? activeSchedule.startDate,
-                                  priest: 'T.B.D.',
-                                },
-                              ],
-                              updatedAtIso: new Date().toISOString(),
-                            })
-                          }
-                          className="no-print inline-flex items-center gap-1 text-[11px] font-sans font-medium text-indigo-700 hover:underline"
-                        >
-                          <CalendarPlus className="w-3 h-3" />
-                          Añadir
-                        </button>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!guardWritable()) return;
+                              onSaveSchedule({
+                                ...activeSchedule,
+                                homilies: [
+                                  ...activeSchedule.homilies,
+                                  {
+                                    id: `xmas-hom-${Date.now()}`,
+                                    date: focusedDay?.isoDate ?? activeSchedule.startDate,
+                                    priest: 'T.B.D.',
+                                  },
+                                ],
+                                updatedAtIso: new Date().toISOString(),
+                              });
+                            }}
+                            className="no-print inline-flex items-center gap-1 text-[11px] font-sans font-medium text-indigo-700 hover:underline"
+                          >
+                            <CalendarPlus className="w-3 h-3" />
+                            Añadir
+                          </button>
+                        )}
                       </div>
 
                       {displayedHomilies.length === 0 ? (
-                        <div className="print:hidden text-[14px] italic text-slate-400">
+                        <div className="print:hidden text-[14px] italic opacity-55">
                           {isSingleDayView
                             ? 'Sin homilía este día'
                             : 'Sin homilías programadas'}
@@ -2047,37 +2405,46 @@ export function SpecialMassesView({
                         displayedHomilies.map((h) => (
                           <div
                             key={h.id}
-                            className="group flex items-center justify-between gap-2 text-[15px]"
+                            className="group flex items-center justify-between gap-2"
+                            style={{ fontSize: `${activeDesign.bodySizePx}px` }}
                           >
-                            <label className="relative cursor-pointer font-bold tabular-nums shrink-0">
-                              <span className="hover:underline">
+                            <label
+                              className={`relative font-bold tabular-nums shrink-0 ${
+                                isReadOnly ? 'cursor-default' : 'cursor-pointer'
+                              }`}
+                            >
+                              <span className={isReadOnly ? '' : 'hover:underline'}>
                                 {formatHomilyDateLabel(h.date)}
                               </span>
-                              <input
-                                type="date"
-                                value={h.date}
-                                min={activeSchedule.startDate}
-                                max={activeSchedule.endDate}
-                                onChange={(e) => {
-                                  if (!e.target.value) return;
-                                  onSaveSchedule({
-                                    ...activeSchedule,
-                                    homilies: activeSchedule.homilies.map((item) =>
-                                      item.id === h.id
-                                        ? { ...item, date: e.target.value }
-                                        : item,
-                                    ),
-                                    updatedAtIso: new Date().toISOString(),
-                                  });
-                                }}
-                                className="no-print absolute inset-0 opacity-0 cursor-pointer"
-                              />
+                              {!isReadOnly && (
+                                <input
+                                  type="date"
+                                  value={h.date}
+                                  min={activeSchedule.startDate}
+                                  max={activeSchedule.endDate}
+                                  onChange={(e) => {
+                                    if (!guardWritable() || !e.target.value) return;
+                                    onSaveSchedule({
+                                      ...activeSchedule,
+                                      homilies: activeSchedule.homilies.map((item) =>
+                                        item.id === h.id
+                                          ? { ...item, date: e.target.value }
+                                          : item,
+                                      ),
+                                      updatedAtIso: new Date().toISOString(),
+                                    });
+                                  }}
+                                  className="no-print absolute inset-0 opacity-0 cursor-pointer"
+                                />
+                              )}
                             </label>
                             <div className="flex items-center gap-1 flex-1 min-w-0">
                               <select
                                 aria-label={`Homily priest ${h.date}`}
+                                disabled={isReadOnly}
                                 value={h.priest}
-                                onChange={(e) =>
+                                onChange={(e) => {
+                                  if (!guardWritable()) return;
                                   onSaveSchedule({
                                     ...activeSchedule,
                                     homilies: activeSchedule.homilies.map((item) =>
@@ -2086,9 +2453,17 @@ export function SpecialMassesView({
                                         : item,
                                     ),
                                     updatedAtIso: new Date().toISOString(),
-                                  })
-                                }
-                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                  });
+                                }}
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                  isReadOnly
+                                    ? 'cursor-default'
+                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                                }`}
                               >
                                 <option value="T.B.D.">T.B.D.</option>
                                 {h.priest &&
@@ -2102,25 +2477,34 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
-                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                              <span
+                                className="hidden print:inline-block w-full px-1 py-0.5"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                              >
                                 {h.priest}
                               </span>
-                              <button
-                                type="button"
-                                aria-label="Eliminar homilía"
-                                onClick={() =>
-                                  onSaveSchedule({
-                                    ...activeSchedule,
-                                    homilies: activeSchedule.homilies.filter(
-                                      (item) => item.id !== h.id,
-                                    ),
-                                    updatedAtIso: new Date().toISOString(),
-                                  })
-                                }
-                                className="no-print opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 font-sans text-xs px-1"
-                              >
-                                ×
-                              </button>
+                              {!isReadOnly && (
+                                <button
+                                  type="button"
+                                  aria-label="Eliminar homilía"
+                                  onClick={() => {
+                                    if (!guardWritable()) return;
+                                    onSaveSchedule({
+                                      ...activeSchedule,
+                                      homilies: activeSchedule.homilies.filter(
+                                        (item) => item.id !== h.id,
+                                      ),
+                                      updatedAtIso: new Date().toISOString(),
+                                    });
+                                  }}
+                                  className="no-print opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 font-sans text-xs px-1"
+                                >
+                                  ×
+                                </button>
+                              )}
                             </div>
                           </div>
                         ))
@@ -2129,9 +2513,16 @@ export function SpecialMassesView({
 
                     {/* Altar Servers -> Community (synced to focused day & group) */}
                     {focusedDay && (
-                      <div className="space-y-3 text-[16px]">
+                      <div className="space-y-3">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]">
+                          <span
+                            className="font-bold underline underline-offset-4 decoration-[1.25px]"
+                            style={{
+                              fontSize: `${activeDesign.headingSizePx}px`,
+                              color: activeDesign.titleColor,
+                              textDecorationColor: activeDesign.accentColor,
+                            }}
+                          >
                             Altar Servers
                           </span>
                           <span className="no-print text-[11px] font-sans text-indigo-800 font-medium">
@@ -2141,7 +2532,12 @@ export function SpecialMassesView({
                         </div>
 
                         <div className="space-y-1">
-                          <div className="text-[18px] font-bold pb-0.5 underline underline-offset-4 decoration-[1.25px]">
+                          <div
+                            className="font-bold pb-0.5 underline underline-offset-4 decoration-[1.25px]"
+                            style={{
+                              fontSize: `${Math.max(15, activeDesign.headingSizePx - 1)}px`,
+                            }}
+                          >
                             Community
                           </div>
 
@@ -2151,6 +2547,7 @@ export function SpecialMassesView({
                             <div className="col-span-7">
                               <select
                                 aria-label="Cross-Bearer"
+                                disabled={isReadOnly}
                                 value={focusedDay.crossBearer}
                                 onChange={(e) =>
                                   handleAssignDayRole(
@@ -2159,7 +2556,15 @@ export function SpecialMassesView({
                                     e.target.value,
                                   )
                                 }
-                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                  isReadOnly
+                                    ? 'cursor-default'
+                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                                }`}
                               >
                                 <option value=""> </option>
                                 {getEligibleOptionsForDay(
@@ -2173,7 +2578,13 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
-                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                              <span
+                                className="hidden print:inline-block w-full px-1 py-0.5"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                              >
                                 {focusedDay.crossBearer.trim()
                                   ? formatSheetName(
                                       resolveCanonicalBrotherName(
@@ -2189,7 +2600,7 @@ export function SpecialMassesView({
                           {/* Altar Server 1 & 2 from the day's Group */}
                           <div className="grid grid-cols-12 items-center">
                             <span className="col-span-5 font-bold">Altar Server</span>
-                            <span className="col-span-7 px-1 py-0.5 text-[15px]">
+                            <span className="col-span-7 px-1 py-0.5">
                               {focusedGroup?.acolytes[0]
                                 ? formatSheetName(
                                     resolveCanonicalBrotherName(
@@ -2202,7 +2613,7 @@ export function SpecialMassesView({
                           </div>
                           <div className="grid grid-cols-12 items-center">
                             <span className="col-span-5 font-bold">Altar Server</span>
-                            <span className="col-span-7 px-1 py-0.5 text-[15px]">
+                            <span className="col-span-7 px-1 py-0.5">
                               {focusedGroup?.acolytes[1]
                                 ? formatSheetName(
                                     resolveCanonicalBrotherName(
@@ -2220,6 +2631,7 @@ export function SpecialMassesView({
                             <div className="col-span-7">
                               <select
                                 aria-label="Thurifer"
+                                disabled={isReadOnly}
                                 value={focusedDay.thurifer}
                                 onChange={(e) =>
                                   handleAssignDayRole(
@@ -2228,7 +2640,15 @@ export function SpecialMassesView({
                                     e.target.value,
                                   )
                                 }
-                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                  isReadOnly
+                                    ? 'cursor-default'
+                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                                }`}
                               >
                                 <option value=""> </option>
                                 {getEligibleOptionsForDay(
@@ -2242,7 +2662,13 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
-                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                              <span
+                                className="hidden print:inline-block w-full px-1 py-0.5"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                              >
                                 {focusedDay.thurifer.trim()
                                   ? formatSheetName(
                                       resolveCanonicalBrotherName(
@@ -2259,19 +2685,37 @@ export function SpecialMassesView({
                         {/* Gifts (2 slots, mixed Humanists & Novices allowed) */}
                         <div className="pt-2 space-y-0.5">
                           <div className="grid grid-cols-12 items-center">
-                            <span className="col-span-5 font-bold text-[18px]">
-                              <span className="underline underline-offset-4 decoration-[1.25px]">
+                            <span
+                              className="col-span-5 font-bold"
+                              style={{
+                                fontSize: `${Math.max(15, activeDesign.headingSizePx - 1)}px`,
+                                color: activeDesign.titleColor,
+                              }}
+                            >
+                              <span
+                                className="underline underline-offset-4 decoration-[1.25px]"
+                                style={{ textDecorationColor: activeDesign.accentColor }}
+                              >
                                 Gifts
                               </span>
                             </span>
                             <div className="col-span-7">
                               <select
                                 aria-label="Gifts 1"
+                                disabled={isReadOnly}
                                 value={focusedDay.gifts[0]}
                                 onChange={(e) =>
                                   handleAssignDayRole(focusedDay, 'gift0', e.target.value)
                                 }
-                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                  isReadOnly
+                                    ? 'cursor-default'
+                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                                }`}
                               >
                                 <option value=""> </option>
                                 {getEligibleOptionsForDay(
@@ -2285,7 +2729,13 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
-                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                              <span
+                                className="hidden print:inline-block w-full px-1 py-0.5"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                              >
                                 {focusedDay.gifts[0]?.trim()
                                   ? formatSheetName(
                                       resolveCanonicalBrotherName(
@@ -2302,11 +2752,20 @@ export function SpecialMassesView({
                             <div className="col-span-7">
                               <select
                                 aria-label="Gifts 2"
+                                disabled={isReadOnly}
                                 value={focusedDay.gifts[1]}
                                 onChange={(e) =>
                                   handleAssignDayRole(focusedDay, 'gift1', e.target.value)
                                 }
-                                className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                  isReadOnly
+                                    ? 'cursor-default'
+                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                                }`}
                               >
                                 <option value=""> </option>
                                 {getEligibleOptionsForDay(
@@ -2320,7 +2779,13 @@ export function SpecialMassesView({
                                   </option>
                                 ))}
                               </select>
-                              <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                              <span
+                                className="hidden print:inline-block w-full px-1 py-0.5"
+                                style={{
+                                  fontSize: `${activeDesign.bodySizePx}px`,
+                                  color: activeDesign.textColor,
+                                }}
+                              >
                                 {focusedDay.gifts[1]?.trim()
                                   ? formatSheetName(
                                       resolveCanonicalBrotherName(
@@ -2339,11 +2804,27 @@ export function SpecialMassesView({
 
                   {/* Right Column: Readers (mixed Humanists & Novices allowed) */}
                   <div className="col-span-7 space-y-2">
-                    <div className="text-left text-[19px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]">
+                    <div
+                      className="text-left font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
+                      style={{
+                        fontSize: `${activeDesign.headingSizePx}px`,
+                        color: activeDesign.titleColor,
+                        textDecorationColor: activeDesign.accentColor,
+                      }}
+                    >
                       Readers
                     </div>
 
-                    <div className="space-y-1 text-[15px]">
+                    <div
+                      className={
+                        activeDesign.density === 'compact'
+                          ? 'space-y-0.5'
+                          : activeDesign.density === 'airy'
+                            ? 'space-y-2'
+                            : 'space-y-1'
+                      }
+                      style={{ fontSize: `${activeDesign.bodySizePx}px` }}
+                    >
                       {visibleDays.map((day) => {
                         const isFocused = focusedDay?.isoDate === day.isoDate;
                         const markerIdx = getDayIndexForMarker(day.weekdayLabel);
@@ -2368,8 +2849,13 @@ export function SpecialMassesView({
                           <div
                             key={day.isoDate}
                             onClick={() => setFocusedDayIso(day.isoDate)}
+                            style={
+                              isFocused
+                                ? { backgroundColor: activeDesign.tableTintColor }
+                                : undefined
+                            }
                             className={`rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
-                              isFocused ? 'bg-slate-100/80 print:bg-transparent' : 'hover:bg-slate-50'
+                              isFocused ? 'print:bg-transparent' : 'hover:opacity-95'
                             }`}
                           >
                             <div className="flex items-start gap-2">
@@ -2381,8 +2867,17 @@ export function SpecialMassesView({
                               </span>
                               <div className="flex-1 min-w-0 space-y-0.5">
                                 {day.feastLabel && (
-                                  <div className="italic font-bold leading-tight text-[14px]">
-                                    <span className="border-b border-dotted border-slate-500">
+                                  <div
+                                    className="italic font-bold leading-tight"
+                                    style={{
+                                      fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
+                                      color: activeDesign.titleColor,
+                                    }}
+                                  >
+                                    <span
+                                      className="border-b border-dotted"
+                                      style={{ borderColor: activeDesign.accentColor }}
+                                    >
                                       {day.feastLabel}
                                     </span>
                                     {day.feastSubLabel && (
@@ -2393,11 +2888,20 @@ export function SpecialMassesView({
                                 <div className="flex items-center gap-1.5">
                                   <select
                                     aria-label={`Reader ${day.weekdayLabel} ${day.dayNumber}`}
+                                    disabled={isReadOnly}
                                     value={day.reader1}
                                     onChange={(e) =>
                                       handleAssignDayRole(day, 'reader1', e.target.value)
                                     }
-                                    className="print:hidden flex-1 min-w-0 bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                    style={{
+                                      fontSize: `${activeDesign.bodySizePx}px`,
+                                      color: activeDesign.textColor,
+                                    }}
+                                    className={`print:hidden flex-1 min-w-0 bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                      isReadOnly
+                                        ? 'cursor-default'
+                                        : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                                    }`}
                                   >
                                     <option value=""> </option>
                                     {opts1.map((opt) => (
@@ -2409,7 +2913,13 @@ export function SpecialMassesView({
                                       </option>
                                     ))}
                                   </select>
-                                  <span className="hidden print:inline-block flex-1 min-w-0 px-1 py-0.5 text-[15px] text-black">
+                                  <span
+                                    className="hidden print:inline-block flex-1 min-w-0 px-1 py-0.5"
+                                    style={{
+                                      fontSize: `${activeDesign.bodySizePx}px`,
+                                      color: activeDesign.textColor,
+                                    }}
+                                  >
                                     {day.reader1.trim()
                                       ? formatReaderDisplayLabel(
                                           formatSheetName(
@@ -2424,11 +2934,16 @@ export function SpecialMassesView({
                                   </span>
                                   <select
                                     aria-label={`Grupo ${day.weekdayLabel} ${day.dayNumber}`}
+                                    disabled={isReadOnly}
                                     value={day.groupId}
                                     onChange={(e) =>
                                       handleDayGroupChange(day.isoDate, e.target.value)
                                     }
-                                    className="no-print w-[108px] shrink-0 bg-white border border-slate-200 rounded px-1.5 py-0.5 font-sans text-[11px] text-slate-700 focus:outline-none focus:border-indigo-600"
+                                    className={`no-print w-[108px] shrink-0 border border-slate-200 rounded px-1.5 py-0.5 font-sans text-[11px] focus:outline-none ${
+                                      isReadOnly
+                                        ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                        : 'bg-white text-slate-700 focus:border-indigo-600'
+                                    }`}
                                   >
                                     {activeSchedule.groups.map((g) => (
                                       <option key={g.id} value={g.id}>
@@ -2441,11 +2956,20 @@ export function SpecialMassesView({
                                   <>
                                     <select
                                       aria-label={`Reader 2 ${day.weekdayLabel} ${day.dayNumber}`}
+                                      disabled={isReadOnly}
                                       value={day.reader2}
                                       onChange={(e) =>
                                         handleAssignDayRole(day, 'reader2', e.target.value)
                                       }
-                                      className="print:hidden w-full bg-transparent border border-transparent hover:border-slate-300 focus:border-slate-500 px-1 py-0.5 text-[15px] text-black focus:outline-none appearance-none cursor-pointer"
+                                      style={{
+                                        fontSize: `${activeDesign.bodySizePx}px`,
+                                        color: activeDesign.textColor,
+                                      }}
+                                      className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                        isReadOnly
+                                          ? 'cursor-default'
+                                          : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                                      }`}
                                     >
                                       <option value=""> </option>
                                       {opts2.map((opt) => (
@@ -2457,7 +2981,13 @@ export function SpecialMassesView({
                                         </option>
                                       ))}
                                     </select>
-                                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[15px] text-black">
+                                    <span
+                                      className="hidden print:inline-block w-full px-1 py-0.5"
+                                      style={{
+                                        fontSize: `${activeDesign.bodySizePx}px`,
+                                        color: activeDesign.textColor,
+                                      }}
+                                    >
                                       {day.reader2.trim()
                                         ? formatSheetName(
                                             resolveCanonicalBrotherName(
@@ -2480,22 +3010,47 @@ export function SpecialMassesView({
 
                 {/* Daily Group Matrix (Acolytes, Readers, Gifts, Cross/Thurifer per day — zero Oratories) */}
                 {!isSingleDayView && showDailyMatrix && (
-                  <div className="pt-4 border-t border-slate-200 space-y-2">
-                    <div className="text-[15px] font-bold text-center underline underline-offset-4 decoration-[1px]">
+                  <div
+                    className="pt-4 border-t space-y-2"
+                    style={{ borderColor: activeDesign.borderColor }}
+                  >
+                    <div
+                      className="font-bold text-center underline underline-offset-4 decoration-[1px]"
+                      style={{
+                        fontSize: `${Math.max(14, activeDesign.bodySizePx)}px`,
+                        color: activeDesign.titleColor,
+                        textDecorationColor: activeDesign.accentColor,
+                      }}
+                    >
                       Daily Assignments by Group (Acolytes, Readers &amp; Gifts)
                     </div>
-                    <table className="w-full border-collapse text-[12.5px] leading-snug">
+                    <table
+                      className={`w-full border-collapse text-[12.5px] leading-snug ${
+                        activeDesign.showMatrixBorder ? 'border' : ''
+                      }`}
+                      style={
+                        activeDesign.showMatrixBorder
+                          ? { borderColor: activeDesign.borderColor }
+                          : undefined
+                      }
+                    >
                       <thead>
-                        <tr className="border-b border-slate-300 text-left font-bold">
-                          <th className="py-1.5 pr-2">Day</th>
+                        <tr
+                          className="border-b text-left font-bold"
+                          style={{
+                            borderColor: activeDesign.borderColor,
+                            backgroundColor: activeDesign.tableTintColor,
+                          }}
+                        >
+                          <th className="py-1.5 px-2">Day</th>
                           <th className="py-1.5 px-2">Group</th>
                           <th className="py-1.5 px-2">Acolytes (2)</th>
                           <th className="py-1.5 px-2">Gifts (2)</th>
-                          <th className="py-1.5 pl-2">Cross-Bearer &amp; Thurifer</th>
+                          <th className="py-1.5 px-2">Cross-Bearer &amp; Thurifer</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200/70">
-                        {visibleDays.map((day) => {
+                      <tbody>
+                        {visibleDays.map((day, rowIdx) => {
                           const grp = groupById.get(day.groupId);
                           const fmtDayBro = (raw: string) =>
                             raw.trim()
@@ -2527,21 +3082,29 @@ export function SpecialMassesView({
                             'thurifer',
                             day.thurifer,
                           );
+                          const isRowFocused = focusedDay?.isoDate === day.isoDate;
 
                           return (
                             <tr
                               key={`mat-${day.isoDate}`}
                               onClick={() => setFocusedDayIso(day.isoDate)}
-                              className={
-                                focusedDay?.isoDate === day.isoDate
-                                  ? 'bg-slate-100/70 print:bg-transparent'
-                                  : ''
-                              }
+                              style={{
+                                borderBottom: `1px solid ${activeDesign.borderColor}66`,
+                                backgroundColor: isRowFocused
+                                  ? activeDesign.tableTintColor
+                                  : rowIdx % 2 === 1 && activeDesign.showMatrixBorder
+                                    ? `${activeDesign.tableTintColor}88`
+                                    : undefined,
+                              }}
+                              className={isRowFocused ? 'print:bg-transparent' : ''}
                             >
-                              <td className="py-1 pr-2 font-bold whitespace-nowrap tabular-nums">
+                              <td className="py-1 px-2 font-bold whitespace-nowrap tabular-nums">
                                 {day.weekdayLabel.slice(0, 3)} {day.dayNumber}
                                 {day.feastLabel ? (
-                                  <div className="text-[11px] font-normal italic text-slate-600 max-w-[115px] truncate">
+                                  <div
+                                    className="text-[11px] font-normal italic max-w-[115px] truncate"
+                                    style={{ color: activeDesign.subtitleColor }}
+                                  >
                                     {day.feastLabel}
                                   </div>
                                 ) : null}
@@ -2563,11 +3126,17 @@ export function SpecialMassesView({
                                 <div className="print:hidden space-y-0.5">
                                   <select
                                     aria-label={`Gifts 1 ${day.isoDate}`}
+                                    disabled={isReadOnly}
                                     value={day.gifts[0]}
                                     onChange={(e) =>
                                       handleAssignDayRole(day, 'gift0', e.target.value)
                                     }
-                                    className="w-full bg-transparent border border-transparent hover:border-slate-300 px-0.5 text-[12.5px] focus:outline-none appearance-none cursor-pointer"
+                                    style={{ color: activeDesign.textColor }}
+                                    className={`w-full bg-transparent border border-transparent px-0.5 text-[12.5px] focus:outline-none appearance-none ${
+                                      isReadOnly
+                                        ? 'cursor-default'
+                                        : 'hover:border-slate-300 cursor-pointer'
+                                    }`}
                                   >
                                     <option value="">—</option>
                                     {g0Opts.map((opt) => (
@@ -2581,11 +3150,17 @@ export function SpecialMassesView({
                                   </select>
                                   <select
                                     aria-label={`Gifts 2 ${day.isoDate}`}
+                                    disabled={isReadOnly}
                                     value={day.gifts[1]}
                                     onChange={(e) =>
                                       handleAssignDayRole(day, 'gift1', e.target.value)
                                     }
-                                    className="w-full bg-transparent border border-transparent hover:border-slate-300 px-0.5 text-[12.5px] focus:outline-none appearance-none cursor-pointer"
+                                    style={{ color: activeDesign.textColor }}
+                                    className={`w-full bg-transparent border border-transparent px-0.5 text-[12.5px] focus:outline-none appearance-none ${
+                                      isReadOnly
+                                        ? 'cursor-default'
+                                        : 'hover:border-slate-300 cursor-pointer'
+                                    }`}
                                   >
                                     <option value="">—</option>
                                     {g1Opts.map((opt) => (
@@ -2603,10 +3178,11 @@ export function SpecialMassesView({
                                   <div>{fmtDayBro(day.gifts[1])}</div>
                                 </div>
                               </td>
-                              <td className="py-1 pl-2">
+                              <td className="py-1 px-2">
                                 <div className="print:hidden space-y-0.5">
                                   <select
                                     aria-label={`Cross-Bearer ${day.isoDate}`}
+                                    disabled={isReadOnly}
                                     value={day.crossBearer}
                                     onChange={(e) =>
                                       handleAssignDayRole(
@@ -2615,7 +3191,12 @@ export function SpecialMassesView({
                                         e.target.value,
                                       )
                                     }
-                                    className="w-full bg-transparent border border-transparent hover:border-slate-300 px-0.5 text-[12.5px] focus:outline-none appearance-none cursor-pointer"
+                                    style={{ color: activeDesign.textColor }}
+                                    className={`w-full bg-transparent border border-transparent px-0.5 text-[12.5px] focus:outline-none appearance-none ${
+                                      isReadOnly
+                                        ? 'cursor-default'
+                                        : 'hover:border-slate-300 cursor-pointer'
+                                    }`}
                                   >
                                     <option value="">Cross: —</option>
                                     {cbOpts.map((opt) => (
@@ -2629,6 +3210,7 @@ export function SpecialMassesView({
                                   </select>
                                   <select
                                     aria-label={`Thurifer ${day.isoDate}`}
+                                    disabled={isReadOnly}
                                     value={day.thurifer}
                                     onChange={(e) =>
                                       handleAssignDayRole(
@@ -2637,7 +3219,12 @@ export function SpecialMassesView({
                                         e.target.value,
                                       )
                                     }
-                                    className="w-full bg-transparent border border-transparent hover:border-slate-300 px-0.5 text-[12.5px] focus:outline-none appearance-none cursor-pointer"
+                                    style={{ color: activeDesign.textColor }}
+                                    className={`w-full bg-transparent border border-transparent px-0.5 text-[12.5px] focus:outline-none appearance-none ${
+                                      isReadOnly
+                                        ? 'cursor-default'
+                                        : 'hover:border-slate-300 cursor-pointer'
+                                    }`}
                                   >
                                     <option value="">Thur: —</option>
                                     {thOpts.map((opt) => (
@@ -2667,28 +3254,60 @@ export function SpecialMassesView({
                   </div>
                 )}
 
-                {/* Notes & Closing matching PDF */}
+                {/* Notes & Closing */}
                 <div className="pt-4 space-y-2 text-center">
-                  <div className="text-[19px] font-bold">Notes</div>
+                  <div
+                    className="font-bold"
+                    style={{
+                      fontSize: `${activeDesign.headingSizePx}px`,
+                      color: activeDesign.titleColor,
+                    }}
+                  >
+                    Notes
+                  </div>
                   <textarea
                     aria-label="Special Mass Notes"
+                    readOnly={isReadOnly}
                     rows={Math.max(3, activeSchedule.notes.split('\n').length + 1)}
                     value={activeSchedule.notes}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      if (!guardWritable()) return;
                       onSaveSchedule({
                         ...activeSchedule,
                         notes: e.target.value,
                         updatedAtIso: new Date().toISOString(),
-                      })
-                    }
-                    className="print:hidden w-full text-center text-[16px] leading-relaxed text-black bg-transparent border border-transparent hover:border-slate-200 focus:border-slate-400 focus:outline-none resize-none"
+                      });
+                    }}
+                    style={{
+                      fontSize: `${Math.max(13, activeDesign.bodySizePx)}px`,
+                      color: activeDesign.textColor,
+                    }}
+                    className={`print:hidden w-full text-center leading-relaxed bg-transparent border border-transparent focus:outline-none resize-none ${
+                      isReadOnly
+                        ? 'cursor-default'
+                        : 'hover:border-slate-300/70 focus:border-slate-400'
+                    }`}
                   />
-                  <div className="hidden print:block w-full text-center text-[16px] leading-relaxed text-black whitespace-pre-wrap">
+                  <div
+                    className="hidden print:block w-full text-center leading-relaxed whitespace-pre-wrap"
+                    style={{
+                      fontSize: `${Math.max(13, activeDesign.bodySizePx)}px`,
+                      color: activeDesign.textColor,
+                    }}
+                  >
                     {activeSchedule.notes}
                   </div>
-                  <p className="text-[14px] font-bold pt-1">
-                    Through the Kingdom of Christ to the Glory of God!
-                  </p>
+                  {activeDesign.mottoBottom.trim() && (
+                    <p
+                      className="font-bold pt-1"
+                      style={{
+                        fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
+                        color: activeDesign.subtitleColor,
+                      }}
+                    >
+                      {activeDesign.mottoBottom}
+                    </p>
+                  )}
                 </div>
               </div>
             </div>
