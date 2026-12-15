@@ -22,6 +22,8 @@ interface SpecialMassHistoryPanelProps {
   allSchedules: SpecialMassSchedule[];
   activeFolderId: string;
   activeScheduleId: string | null;
+  defaultScopeMode?: 'folder' | 'general';
+  headingLabel?: string;
   onSelectProgram: (
     folderId: string,
     scheduleId: string,
@@ -47,12 +49,14 @@ export function SpecialMassHistoryPanel({
   allSchedules,
   activeFolderId,
   activeScheduleId,
+  defaultScopeMode = 'folder',
+  headingLabel = 'History',
   onSelectProgram,
   onDeleteProgram,
   onAddProgramDayGroup,
   onDeleteProgramDayGroup,
 }: SpecialMassHistoryPanelProps) {
-  const [scopeMode, setScopeMode] = useState<'folder' | 'general'>('folder');
+  const [scopeMode, setScopeMode] = useState<'folder' | 'general'>(defaultScopeMode);
   const [searchQuery, setSearchQuery] = useState('');
   const [generalFolderFilter, setGeneralFolderFilter] = useState<string>('all');
   const [expandedProgramIds, setExpandedProgramIds] = useState<Set<string>>(
@@ -131,7 +135,7 @@ export function SpecialMassHistoryPanel({
           <div className="flex items-center gap-1.5 min-w-0">
             <History className="w-4 h-4 text-indigo-700 shrink-0" />
             <h2 className="text-sm font-semibold text-slate-900 truncate">
-              Historial de programas
+              {headingLabel}
             </h2>
           </div>
           <span className="text-[11px] text-slate-500 tabular-nums shrink-0">

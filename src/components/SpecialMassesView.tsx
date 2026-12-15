@@ -1,11 +1,15 @@
 import {
+  ArrowLeft,
   CalendarPlus,
   Check,
+  ChevronRight,
   Copy,
   Download,
   FileSpreadsheet,
   Folder,
+  FolderOpen,
   FolderPlus,
+  History,
   Lock,
   Palette,
   Pencil,
@@ -14,8 +18,10 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -69,8 +75,12 @@ import {
 import { ExemptionGroupsPanel } from './ExemptionGroupsPanel';
 import { formatReaderDisplayLabel } from './ScheduleSheet';
 import { ScopedRulesPanel } from './ScopedRulesPanel';
-import { SpecialMassDesignEditor } from './SpecialMassDesignEditor';
+import {
+  SpecialMassDesignEditor,
+  SpecialMassFormatToolbar,
+} from './SpecialMassDesignEditor';
 import { SpecialMassHistoryPanel } from './SpecialMassHistoryPanel';
+import { SpecialMassUploadModal } from './SpecialMassUploadModal';
 
 interface SpecialMassesViewProps {
   folders: SpecialMassFolder[];
@@ -205,8 +215,15 @@ export function SpecialMassesView({
       !unlockedIds.has(activeSchedule.id),
   );
 
-  // Design studio UI state
+  // Root navigation: folder-first directory vs History vs inside a selected folder
+  const [rootViewMode, setRootViewMode] = useState<'folders' | 'history' | 'inside_folder'>('folders');
+
+  // Design studio, Docs/Slides toolbar & Upload modal UI state
   const [designStudioOpen, setDesignStudioOpen] = useState(false);
+  const [designStudioInitialTab, setDesignStudioInitialTab] = useState<'formats' | 'editor' | 'generator'>('formats');
+  const [toolbarOpen, setToolbarOpen] = useState(false);
+  const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  const [uploadModalMode, setUploadModalMode] = useState<'schedule' | 'design'>('schedule');
 
   // Folder UI states
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -431,6 +448,7 @@ export function SpecialMassesView({
     setNewFolderName('');
     setNewFolderDesc('');
     setCreatingFolder(false);
+    setRootViewMode('inside_folder');
   };
 
   const handleUnlockEdit = () => {
@@ -907,30 +925,395 @@ export function SpecialMassesView({
     [activeSchedule],
   );
 
-  return (
-    <div className="max-w-7xl mx-auto grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-      {/* Left Rail: Folders, Documents, Group Config & Validation */}
-      <aside className="no-print xl:col-span-4 space-y-5">
-        {/* 1. Carpetas */}
-        <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-          <div className="flex items-start justify-between gap-2">
-            <div className="space-y-0.5">
+  const uploadModalElement = uploadModalOpen ? (
+    <SpecialMassUploadModal
+      folders={folders}
+      defaultFolderId={effectiveFolderId}
+      designPresets={designPresets}
+      activeSchedule={rootViewMode === 'inside_folder' ? activeSchedule : null}
+      activeScheduleReadOnly={isReadOnly}
+      effectiveBrothers={
+        rootViewMode === 'inside_folder' ? effectiveBrothers : folderEffectiveBrothers
+      }
+      effectiveRules={
+        rootViewMode === 'inside_folder' ? effectiveRules : folderEffectiveRules
+      }
+      priorSchedules={schedules}
+      initialMode={uploadModalMode}
+      onClose={() => setUploadModalOpen(false)}
+      onCreateScheduleFromTemplate={(generated) => {
+        onCreateSchedule(generated);
+        setUnlockedIds((prev) => new Set(prev).add(generated.id));
+        setSelectedFolderId(generated.folderId);
+        setSelectedScheduleId(generated.id);
+        setActiveDocTabId('general');
+        setFocusedDayIso(generated.days[0]?.isoDate ?? '');
+        setRootViewMode('inside_folder');
+      }}
+      onSaveDesignPreset={onSaveDesignPreset}
+      onApplyDesignToActive={(nextDesign, presetId) => {
+        if (!activeSchedule) return;
+        onSaveSchedule({
+          ...activeSchedule,
+          design: nextDesign,
+          designPresetId: presetId,
+          updatedAtIso: new Date().toISOString(),
+        });
+      }}
+      onNotify={onNotify}
+    />
+  ) : null;
+
+  if (rootViewMode !== 'inside_folder') {
+    return (
+      <div className="max-w-6xl mx-auto space-y-6">
+        {uploadModalElement}
+
+        {/* Root Special Masses Header: Folders + History + Upload/Paste + New Folder */}
+        <div className="bg-white border border-slate-200 rounded-lg p-6 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
               <h1 className="font-serif text-2xl font-bold text-slate-900">
                 Special Masses
               </h1>
               <p className="text-xs text-slate-500">
-                Carpetas por solemnidad · Sin oratorios · Grupos de 2 acólitos
+                Selecciona una carpeta para ver o crear programas, abre History o sube un diseño prehecho.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setCreatingFolder((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
-            >
-              <FolderPlus className="w-3.5 h-3.5" />
-              Nueva carpeta
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-100 rounded-md">
+                <button
+                  type="button"
+                  onClick={() => setRootViewMode('folders')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                    rootViewMode === 'folders'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Folder className="w-3.5 h-3.5 text-indigo-700" />
+                  Folders ({folders.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRootViewMode('history')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded transition-colors whitespace-nowrap ${
+                    rootViewMode === 'history'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5 text-indigo-700" />
+                  History ({schedules.length})
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setUploadModalMode('schedule');
+                  setUploadModalOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5 text-indigo-700" />
+                Subir / Pegar diseño o programa
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setRootViewMode('folders');
+                  setCreatingFolder((v) => !v);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                Nueva carpeta
+              </button>
+            </div>
           </div>
+
+          {creatingFolder && (
+            <form
+              onSubmit={handleCreateFolderSubmit}
+              className="p-4 bg-slate-50 border border-slate-200 rounded-md space-y-3"
+            >
+              <div className="text-xs font-semibold text-slate-900">
+                Crear nueva carpeta en Special Masses
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  required
+                  value={newFolderName}
+                  onChange={(e) => setNewFolderName(e.target.value)}
+                  placeholder="Nombre (ej. Semana Santa, Pascua, Retiros...)"
+                  maxLength={60}
+                  className="w-full bg-white border border-slate-200 rounded px-3 py-2 text-xs focus:outline-none focus:border-indigo-600"
+                />
+                <input
+                  type="text"
+                  value={newFolderDesc}
+                  onChange={(e) => setNewFolderDesc(e.target.value)}
+                  placeholder="Descripción breve (opcional)"
+                  maxLength={90}
+                  className="w-full bg-white border border-slate-200 rounded px-3 py-2 text-xs focus:outline-none focus:border-indigo-600"
+                />
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCreatingFolder(false)}
+                  className="px-3 py-1.5 text-xs text-slate-600 hover:text-slate-900"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 text-xs font-semibold text-white bg-indigo-700 rounded hover:bg-indigo-800"
+                >
+                  Crear y abrir carpeta
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+
+        {rootViewMode === 'folders' ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {folders.map((folder) => {
+              const items = schedules.filter((s) => s.folderId === folder.id);
+              const latest = [...items].sort((a, b) =>
+                b.updatedAtIso.localeCompare(a.updatedAtIso),
+              )[0];
+              const isRenaming = renamingFolderId === folder.id;
+
+              return (
+                <div
+                  key={folder.id}
+                  className="bg-white border border-slate-200 rounded-lg p-5 flex flex-col justify-between gap-4 hover:border-indigo-300 transition-colors"
+                >
+                  {isRenaming ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        if (renameFolderValue.trim()) {
+                          onRenameFolder(folder.id, renameFolderValue.trim());
+                        }
+                        setRenamingFolderId(null);
+                      }}
+                      className="space-y-2"
+                    >
+                      <input
+                        type="text"
+                        value={renameFolderValue}
+                        onChange={(e) => setRenameFolderValue(e.target.value)}
+                        className="w-full bg-white border border-indigo-300 rounded px-2.5 py-1.5 text-xs focus:outline-none"
+                        autoFocus
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setRenamingFolderId(null)}
+                          className="px-2 py-1 text-xs text-slate-500"
+                        >
+                          Cancelar
+                        </button>
+                        <button
+                          type="submit"
+                          className="px-3 py-1 text-xs font-medium bg-indigo-700 text-white rounded"
+                        >
+                          Guardar
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFolderId(folder.id);
+                          const firstInFolder = schedules.find(
+                            (s) => s.folderId === folder.id,
+                          );
+                          if (firstInFolder) {
+                            setSelectedScheduleId(firstInFolder.id);
+                            setActiveDocTabId('general');
+                            setFocusedDayIso(firstInFolder.days[0]?.isoDate ?? '');
+                          }
+                          setRootViewMode('inside_folder');
+                        }}
+                        className="text-left space-y-2.5 group"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="p-2.5 rounded-md bg-indigo-50 text-indigo-700 group-hover:bg-indigo-100 transition-colors">
+                            <FolderOpen className="w-5 h-5" />
+                          </div>
+                          <span className="text-xs font-medium text-indigo-700 inline-flex items-center gap-1 pt-1">
+                            Abrir
+                            <ChevronRight className="w-3.5 h-3.5" />
+                          </span>
+                        </div>
+                        <div>
+                          <h2 className="font-serif text-lg font-bold text-slate-900 group-hover:text-indigo-800 transition-colors">
+                            {folder.name}
+                          </h2>
+                          {folder.description && (
+                            <p className="text-xs text-slate-500 mt-0.5 line-clamp-2">
+                              {folder.description}
+                            </p>
+                          )}
+                        </div>
+                        <div className="text-xs text-slate-500 tabular-nums pt-1">
+                          {items.length}{' '}
+                          {items.length === 1 ? 'programa guardado' : 'programas guardados'}
+                          {latest ? ` · Último: ${latest.title}` : ''}
+                        </div>
+                      </button>
+
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedFolderId(folder.id);
+                            const firstInFolder = schedules.find(
+                              (s) => s.folderId === folder.id,
+                            );
+                            if (firstInFolder) {
+                              setSelectedScheduleId(firstInFolder.id);
+                              setActiveDocTabId('general');
+                              setFocusedDayIso(firstInFolder.days[0]?.isoDate ?? '');
+                            }
+                            setRootViewMode('inside_folder');
+                          }}
+                          className="font-semibold text-indigo-700 hover:underline"
+                        >
+                          Entrar a la carpeta
+                        </button>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            aria-label={`Renombrar carpeta ${folder.name}`}
+                            onClick={() => {
+                              setRenamingFolderId(folder.id);
+                              setRenameFolderValue(folder.name);
+                            }}
+                            className="p-1 text-slate-400 hover:text-slate-700"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          {!folder.isBuiltIn && folders.length > 1 && (
+                            <button
+                              type="button"
+                              aria-label={`Eliminar carpeta ${folder.name}`}
+                              onClick={() => onDeleteFolder(folder.id)}
+                              className="p-1 text-slate-400 hover:text-rose-600"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <SpecialMassHistoryPanel
+            folders={folders}
+            allSchedules={schedules}
+            activeFolderId={effectiveFolderId}
+            activeScheduleId={activeSchedule?.id ?? null}
+            defaultScopeMode="general"
+            headingLabel="History · Saved Special Masses"
+            onSelectProgram={(folderId, scheduleId, docTabId, dayIso) => {
+              setSelectedFolderId(folderId);
+              setSelectedScheduleId(scheduleId);
+              setActiveDocTabId(docTabId || 'general');
+              const target = schedules.find((s) => s.id === scheduleId);
+              setFocusedDayIso(dayIso || target?.days[0]?.isoDate || '');
+              setRootViewMode('inside_folder');
+            }}
+            onDeleteProgram={onDeleteSchedule}
+            onAddProgramDayGroup={handleAddProgramDayGroup}
+            onDeleteProgramDayGroup={handleDeleteProgramDayGroup}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="max-w-7xl mx-auto space-y-4">
+      {uploadModalElement}
+
+      {/* Top Folder Breadcrumb Bar */}
+      <div className="no-print bg-white border border-slate-200 rounded-lg px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setRootViewMode('folders')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 font-semibold rounded border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Carpetas
+          </button>
+          <span className="text-slate-400">/</span>
+          <span className="font-serif text-base font-bold text-slate-900">
+            {activeFolder?.name ?? 'Carpeta'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setRootViewMode('history')}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <History className="w-3.5 h-3.5 text-indigo-700" />
+            History ({schedules.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setUploadModalMode('schedule');
+              setUploadModalOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Subir / Pegar diseño o programa
+          </button>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+        {/* Left Rail: Folders, Documents, Group Config & Validation */}
+        <aside className="no-print xl:col-span-4 space-y-5">
+          {/* 1. Carpetas */}
+          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+            <div className="flex items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <h1 className="font-serif text-xl font-bold text-slate-900">
+                  Carpetas
+                </h1>
+                <p className="text-xs text-slate-500">
+                  Sin oratorios · Grupos de 2 acólitos
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreatingFolder((v) => !v)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+              >
+                <FolderPlus className="w-3.5 h-3.5" />
+                Nueva carpeta
+              </button>
+            </div>
 
           {creatingFolder && (
             <form
@@ -1306,6 +1689,8 @@ export function SpecialMassesView({
           allSchedules={schedules}
           activeFolderId={effectiveFolderId}
           activeScheduleId={activeSchedule?.id ?? null}
+          defaultScopeMode="folder"
+          headingLabel="History"
           onSelectProgram={(folderId, scheduleId, docTabId, dayIso) => {
             setSelectedFolderId(folderId);
             setSelectedScheduleId(scheduleId);
@@ -1967,7 +2352,23 @@ export function SpecialMassesView({
 
                   <button
                     type="button"
-                    onClick={() => setDesignStudioOpen((v) => !v)}
+                    onClick={() => setToolbarOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                      toolbarOpen
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-700" />
+                    {toolbarOpen ? 'Ocultar barra' : 'Barra de herramientas'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDesignStudioInitialTab('formats');
+                      setDesignStudioOpen((v) => !v);
+                    }}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
                       designStudioOpen
                         ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
@@ -1975,7 +2376,19 @@ export function SpecialMassesView({
                     }`}
                   >
                     <Palette className="w-3.5 h-3.5 text-indigo-700" />
-                    {designStudioOpen ? 'Ocultar diseño' : 'Formatos y diseño'}
+                    {designStudioOpen ? 'Ocultar diseñador' : 'Formatos y chat IA'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUploadModalMode('design');
+                      setUploadModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Subir diseño
                   </button>
                 </div>
               </div>
@@ -2085,14 +2498,42 @@ export function SpecialMassesView({
               </div>
             </div>
 
+            {toolbarOpen && (
+              <SpecialMassFormatToolbar
+                design={activeDesign}
+                readOnly={isReadOnly}
+                onUnlockReadOnly={handleUnlockEdit}
+                onChangeDesign={(nextDesign, presetId) => {
+                  if (!guardWritable()) return;
+                  onSaveSchedule({
+                    ...activeSchedule,
+                    design: nextDesign,
+                    designPresetId: presetId,
+                    updatedAtIso: new Date().toISOString(),
+                  });
+                }}
+                onOpenFullStudio={() => {
+                  setDesignStudioInitialTab('generator');
+                  setDesignStudioOpen(true);
+                }}
+                onOpenUploadModal={() => {
+                  setUploadModalMode('design');
+                  setUploadModalOpen(true);
+                }}
+                onNotify={onNotify}
+              />
+            )}
+
             {designStudioOpen && (
               <SpecialMassDesignEditor
+                key={designStudioInitialTab}
                 design={activeDesign}
                 activePresetId={activeSchedule.designPresetId}
                 scheduleTitle={activeSchedule.title}
                 daysCount={activeSchedule.days.length}
                 presets={designPresets}
                 readOnly={isReadOnly}
+                initialTab={designStudioInitialTab}
                 onUnlockReadOnly={handleUnlockEdit}
                 onChangeDesign={(nextDesign, presetId) => {
                   if (!guardWritable()) return;
@@ -2105,6 +2546,10 @@ export function SpecialMassesView({
                 }}
                 onSavePreset={onSaveDesignPreset}
                 onDeletePreset={onDeleteDesignPreset}
+                onOpenUploadModal={() => {
+                  setUploadModalMode('schedule');
+                  setUploadModalOpen(true);
+                }}
                 onNotify={onNotify}
               />
             )}
@@ -3313,6 +3758,7 @@ export function SpecialMassesView({
             </div>
           </>
         )}
+      </div>
       </div>
     </div>
   );

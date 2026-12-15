@@ -3,8 +3,11 @@ import {
   Copy,
   Download,
   Lock,
+  MessageSquare,
   Palette,
   Plus,
+  RotateCcw,
+  Send,
   Sparkles,
   Trash2,
   Type,
@@ -25,8 +28,239 @@ import {
   generateOfflineLiturgicalDesign,
   LiturgicalSeasonMood,
   parseImportedDesignPresetJson,
+  refineOfflineLiturgicalDesign,
   SPECIAL_MASS_FONT_OPTIONS,
 } from '../utils/specialMassDesign';
+
+export interface SpecialMassFormatToolbarProps {
+  design: SpecialMassDesignConfig;
+  readOnly: boolean;
+  onUnlockReadOnly: () => void;
+  onChangeDesign: (nextDesign: SpecialMassDesignConfig, presetId?: string) => void;
+  onOpenFullStudio: () => void;
+  onOpenUploadModal: () => void;
+  onNotify?: (message: string) => void;
+}
+
+export function SpecialMassFormatToolbar({
+  design,
+  readOnly,
+  onUnlockReadOnly,
+  onChangeDesign,
+  onOpenFullStudio,
+  onOpenUploadModal,
+  onNotify,
+}: SpecialMassFormatToolbarProps) {
+  const patch = (partial: Partial<SpecialMassDesignConfig>) => {
+    if (readOnly) {
+      onNotify?.('Documento en solo lectura. Pulsa "Editar" para modificar el formato.');
+      return;
+    }
+    onChangeDesign({ ...design, ...partial }, undefined);
+  };
+
+  return (
+    <div className="no-print bg-slate-50 border border-slate-300 rounded-md px-3 py-2 flex flex-wrap items-center gap-2 text-xs shadow-xs">
+      <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+        <Type className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+        <select
+          aria-label="Fuente (Barra de formato)"
+          disabled={readOnly}
+          value={design.fontFamily}
+          onChange={(e) =>
+            patch({ fontFamily: e.target.value as SpecialMassFontFamily })
+          }
+          className="bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-400 max-w-[175px]"
+        >
+          {SPECIAL_MASS_FONT_OPTIONS.map((f) => (
+            <option key={f.value} value={f.value}>
+              {f.value}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Title size A- / A+ */}
+      <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+        <span className="text-[11px] font-medium text-slate-500">Título</span>
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Reducir título"
+          onClick={() => patch({ titleSizePx: Math.max(20, design.titleSizePx - 1) })}
+          className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50 font-semibold"
+        >
+          A-
+        </button>
+        <span className="w-7 text-center font-mono text-[11px] tabular-nums text-slate-800">
+          {design.titleSizePx}
+        </span>
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Agrandar título"
+          onClick={() => patch({ titleSizePx: Math.min(38, design.titleSizePx + 1) })}
+          className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50 font-semibold"
+        >
+          A+
+        </button>
+      </div>
+
+      {/* Body size A- / A+ */}
+      <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+        <span className="text-[11px] font-medium text-slate-500">Texto</span>
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Reducir texto"
+          onClick={() => patch({ bodySizePx: Math.max(12, design.bodySizePx - 1) })}
+          className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50"
+        >
+          -
+        </button>
+        <span className="w-6 text-center font-mono text-[11px] tabular-nums text-slate-800">
+          {design.bodySizePx}
+        </span>
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Agrandar texto"
+          onClick={() => patch({ bodySizePx: Math.min(19, design.bodySizePx + 1) })}
+          className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50"
+        >
+          +
+        </button>
+      </div>
+
+      {/* Color swatches */}
+      <div className="flex items-center gap-1.5 pr-2 border-r border-slate-200">
+        {(
+          [
+            { key: 'titleColor', label: 'Tít', title: 'Color del título' },
+            { key: 'textColor', label: 'Ink', title: 'Color del texto' },
+            { key: 'accentColor', label: 'Ac', title: 'Color de acento y líneas' },
+            { key: 'paperBgColor', label: 'Papel', title: 'Color de fondo de hoja' },
+            { key: 'headerBgColor', label: 'Cab', title: 'Color de cabecera' },
+          ] as const
+        ).map((c) => (
+          <label
+            key={c.key}
+            title={c.title}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-white border border-slate-200 rounded cursor-pointer hover:border-indigo-400"
+          >
+            <input
+              type="color"
+              disabled={readOnly}
+              value={design[c.key]}
+              onChange={(e) => patch({ [c.key]: e.target.value })}
+              className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
+            />
+            <span className="text-[10px] font-medium text-slate-600">{c.label}</span>
+          </label>
+        ))}
+      </div>
+
+      {/* Structure quick selects */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <select
+          aria-label="Marco (Barra)"
+          disabled={readOnly}
+          value={design.borderStyle}
+          onChange={(e) =>
+            patch({ borderStyle: e.target.value as SpecialMassBorderStyle })
+          }
+          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-800 disabled:bg-slate-100"
+        >
+          <option value="none">Sin marco</option>
+          <option value="thin">Marco fino</option>
+          <option value="double">Doble marco</option>
+          <option value="ornate">Marco solemne</option>
+        </select>
+
+        <select
+          aria-label="Cabecera (Barra)"
+          disabled={readOnly}
+          value={design.headerStyle}
+          onChange={(e) =>
+            patch({ headerStyle: e.target.value as SpecialMassHeaderStyle })
+          }
+          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-800 disabled:bg-slate-100"
+        >
+          <option value="minimal">Cabecera abierta</option>
+          <option value="framed-banner">Cabecera recuadro</option>
+          <option value="top-band">Banda superior</option>
+        </select>
+
+        <select
+          aria-label="Adorno (Barra)"
+          disabled={readOnly}
+          value={design.flourishStyle}
+          onChange={(e) =>
+            patch({ flourishStyle: e.target.value as SpecialMassFlourishStyle })
+          }
+          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-800 disabled:bg-slate-100"
+        >
+          <option value="classic-cross">Cruz ornamental</option>
+          <option value="double-rule">Doble filete</option>
+          <option value="minimal-line">Línea limpia</option>
+          <option value="none">Sin adorno</option>
+        </select>
+
+        <select
+          aria-label="Espaciado (Barra)"
+          disabled={readOnly}
+          value={design.density}
+          onChange={(e) =>
+            patch({ density: e.target.value as SpecialMassDensity })
+          }
+          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-800 disabled:bg-slate-100"
+        >
+          <option value="compact">Compacto</option>
+          <option value="standard">Estándar</option>
+          <option value="airy">Amplio</option>
+        </select>
+      </div>
+
+      <div className="ml-auto flex items-center gap-1.5">
+        {readOnly && (
+          <button
+            type="button"
+            onClick={onUnlockReadOnly}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-amber-100 border border-amber-300 text-amber-900 rounded hover:bg-amber-200"
+          >
+            <Lock className="w-3 h-3" />
+            Desbloquear
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onOpenUploadModal}
+          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
+        >
+          <Upload className="w-3 h-3 text-indigo-700" />
+          Subir diseño
+        </button>
+        <button
+          type="button"
+          onClick={onOpenFullStudio}
+          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-indigo-50 border border-indigo-200 text-indigo-800 rounded hover:bg-indigo-100"
+        >
+          <Sparkles className="w-3 h-3" />
+          Chat IA / Formatos
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface ChatTurn {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  presetName?: string;
+  source?: 'ai' | 'offline';
+  designSnapshot?: SpecialMassDesignConfig;
+}
 
 interface SpecialMassDesignEditorProps {
   design: SpecialMassDesignConfig;
@@ -35,6 +269,7 @@ interface SpecialMassDesignEditorProps {
   daysCount: number;
   presets: SpecialMassDesignPreset[];
   readOnly: boolean;
+  initialTab?: 'formats' | 'editor' | 'generator';
   onUnlockReadOnly: () => void;
   onChangeDesign: (nextDesign: SpecialMassDesignConfig, presetId?: string) => void;
   onSavePreset: (
@@ -44,10 +279,19 @@ interface SpecialMassDesignEditorProps {
     source: SpecialMassDesignPreset['source'],
   ) => string;
   onDeletePreset: (presetId: string) => void;
+  onOpenUploadModal?: () => void;
   onNotify?: (message: string) => void;
 }
 
 type StudioTab = 'formats' | 'editor' | 'generator';
+
+const QUICK_REFINEMENTS = [
+  'Haz el título más grande y en dorado',
+  'Usa papel marfil con tipografía Cinzel romana',
+  'Cambia a tonos azul mariano con cabecera recuadro',
+  'Compacta el espaciado para varios días',
+  'Pon doble marco y bordes de tabla resaltados',
+];
 
 export function SpecialMassDesignEditor({
   design,
@@ -56,13 +300,15 @@ export function SpecialMassDesignEditor({
   daysCount,
   presets,
   readOnly,
+  initialTab = 'formats',
   onUnlockReadOnly,
   onChangeDesign,
   onSavePreset,
   onDeletePreset,
+  onOpenUploadModal,
   onNotify,
 }: SpecialMassDesignEditorProps) {
-  const [studioTab, setStudioTab] = useState<StudioTab>('formats');
+  const [studioTab, setStudioTab] = useState<StudioTab>(initialTab);
 
   // Add / save format states
   const [addingFormat, setAddingFormat] = useState(false);
@@ -72,18 +318,17 @@ export function SpecialMassDesignEditor({
   const [importJsonText, setImportJsonText] = useState('');
   const [copiedJson, setCopiedJson] = useState(false);
 
-  // Generator states (AI + Offline)
+  // Interactive Conversational Generator (AI + Offline)
   const [genPrompt, setGenPrompt] = useState('');
   const [seasonMood, setSeasonMood] = useState<LiturgicalSeasonMood>('auto');
   const [aiLoading, setAiLoading] = useState(false);
   const [genError, setGenError] = useState<string | null>(null);
-  const [lastGeneratedMeta, setLastGeneratedMeta] = useState<{
-    name: string;
-    rationale: string;
-    source: 'ai' | 'offline';
-    design: SpecialMassDesignConfig;
-  } | null>(null);
+  const [chatTurns, setChatTurns] = useState<ChatTurn[]>([]);
   const [offlineVariant, setOfflineVariant] = useState(0);
+
+  const lastAssistantTurn = [...chatTurns]
+    .reverse()
+    .find((t) => t.role === 'assistant' && t.designSnapshot);
 
   const patchDesign = (patch: Partial<SpecialMassDesignConfig>) => {
     if (readOnly) {
@@ -132,6 +377,35 @@ export function SpecialMassDesignEditor({
     onNotify?.(`Formato "${parsed.name}" agregado e importado.`);
   };
 
+  const handleUploadJsonFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      setImportJsonText(text);
+      const parsed = parseImportedDesignPresetJson(text);
+      if (parsed) {
+        const savedId = onSavePreset(
+          parsed.name || file.name.replace(/\.json$/i, ''),
+          parsed.description,
+          parsed.design,
+          'custom',
+        );
+        if (!readOnly) {
+          onChangeDesign(parsed.design, savedId);
+        }
+        setImportingJson(false);
+        onNotify?.(`Archivo "${file.name}" importado y aplicado.`);
+      } else {
+        setImportingJson(true);
+        onNotify?.('El archivo no tiene un formato JSON válido; revísalo abajo.');
+      }
+    } catch {
+      onNotify?.('No se pudo leer el archivo seleccionado.');
+    }
+    e.target.value = '';
+  };
+
   const handleCopyDesignJson = async () => {
     const payload = JSON.stringify(
       {
@@ -153,22 +427,46 @@ export function SpecialMassDesignEditor({
     }
   };
 
-  const handleGenerateWithAi = async () => {
+  const handleSendAiTurn = async (customText?: string, startFresh = false) => {
     if (readOnly) {
-      onNotify?.('Pulsa "Editar" primero para aplicar un nuevo diseño.');
+      onNotify?.('Pulsa "Editar" primero para aplicar cambios de diseño.');
       return;
     }
+    const promptText = (customText ?? genPrompt).trim();
+    if (!promptText && seasonMood === 'auto' && !startFresh) {
+      onNotify?.('Escribe qué diseño o cambio deseas pedirle al generador.');
+      return;
+    }
+    const displayMsg =
+      promptText ||
+      (startFresh
+        ? `Nuevo diseño base (${seasonMood})`
+        : 'Sugerir una nueva variación litúrgica');
+
+    const userTurn: ChatTurn = {
+      id: `u-${Date.now()}`,
+      role: 'user',
+      text: displayMsg,
+    };
+    const nextHistory = startFresh ? [userTurn] : [...chatTurns, userTurn];
+    setChatTurns(nextHistory);
+    if (!customText) setGenPrompt('');
     setAiLoading(true);
     setGenError(null);
+
     try {
       const response = await fetch('/api/gemini/special-mass-design', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          prompt: genPrompt.trim(),
+          prompt: displayMsg,
           seasonMood,
           scheduleTitle,
           daysCount,
+          currentDesign: startFresh ? undefined : design,
+          conversationHistory: startFresh
+            ? []
+            : nextHistory.map((m) => ({ role: m.role, text: m.text })),
         }),
       });
       const data = (await response.json()) as {
@@ -185,13 +483,18 @@ export function SpecialMassDesignEditor({
         ...data.design,
       };
       onChangeDesign(nextDesign, undefined);
-      setLastGeneratedMeta({
-        name: data.presetName || 'Diseño IA',
-        rationale: data.designRationale || 'Diseño generado con IA.',
-        source: 'ai',
-        design: nextDesign,
-      });
-      onNotify?.(`Diseño "${data.presetName || 'IA'}" aplicado a la hoja.`);
+      setChatTurns((prev) => [
+        ...prev,
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text: data.designRationale || 'Cambios aplicados al diseño de la hoja.',
+          presetName: data.presetName || 'Diseño IA',
+          source: 'ai',
+          designSnapshot: nextDesign,
+        },
+      ]);
+      onNotify?.(`Diseño "${data.presetName || 'IA'}" aplicado en vivo.`);
     } catch (err) {
       setGenError(
         err instanceof Error
@@ -203,30 +506,50 @@ export function SpecialMassDesignEditor({
     }
   };
 
-  const handleGenerateOffline = () => {
+  const handleSendOfflineTurn = (customText?: string, startFresh = false) => {
     if (readOnly) {
-      onNotify?.('Pulsa "Editar" primero para aplicar un nuevo diseño.');
+      onNotify?.('Pulsa "Editar" primero para aplicar cambios de diseño.');
       return;
     }
+    const promptText = (customText ?? genPrompt).trim();
     const nextVariant = offlineVariant + 1;
     setOfflineVariant(nextVariant);
     setGenError(null);
-    const result = generateOfflineLiturgicalDesign({
-      prompt: genPrompt.trim() || scheduleTitle,
-      seasonMood,
-      variantIndex: nextVariant,
-    });
+
+    const isRefinement = !startFresh && chatTurns.length > 0 && promptText.length > 0;
+    const result = isRefinement
+      ? refineOfflineLiturgicalDesign({
+          currentDesign: design,
+          prompt: promptText,
+          seasonMood,
+        })
+      : generateOfflineLiturgicalDesign({
+          prompt: promptText || scheduleTitle,
+          seasonMood,
+          variantIndex: nextVariant,
+        });
+
     const nextDesign: SpecialMassDesignConfig = {
       ...design,
       ...result.design,
     };
     onChangeDesign(nextDesign, undefined);
-    setLastGeneratedMeta({
-      name: result.presetName,
-      rationale: result.designRationale,
-      source: 'offline',
-      design: nextDesign,
-    });
+
+    const userMsg =
+      promptText || `Generar diseño local (variación #${nextVariant})`;
+    setChatTurns((prev) => [
+      ...(startFresh ? [] : prev),
+      { id: `u-${Date.now()}`, role: 'user', text: userMsg },
+      {
+        id: `a-${Date.now() + 1}`,
+        role: 'assistant',
+        text: result.designRationale,
+        presetName: result.presetName,
+        source: 'offline',
+        designSnapshot: nextDesign,
+      },
+    ]);
+    if (!customText) setGenPrompt('');
     onNotify?.(`Diseño local "${result.presetName}" aplicado.`);
   };
 
@@ -237,10 +560,10 @@ export function SpecialMassDesignEditor({
           <Palette className="w-4 h-4 text-indigo-700 shrink-0" />
           <div>
             <h3 className="text-xs font-semibold text-slate-900">
-              Formatos, editor visual y generador de diseños
+              Formatos, editor visual y diseñador interactivo
             </h3>
             <p className="text-[11px] text-slate-500">
-              Personaliza fuente, tamaños, colores, marcos y guarda formatos reutilizables
+              Pide cambios iterativos al generador (IA o local), edita colores/fuentes o sube un formato
             </p>
           </div>
         </div>
@@ -250,7 +573,7 @@ export function SpecialMassDesignEditor({
             [
               { id: 'formats', label: `Formatos (${presets.length})` },
               { id: 'editor', label: 'Editar fuente y colores' },
-              { id: 'generator', label: 'Generador IA / Offline' },
+              { id: 'generator', label: 'Chat Diseño (IA / Offline)' },
             ] as const
           ).map((t) => (
             <button
@@ -290,9 +613,19 @@ export function SpecialMassDesignEditor({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs text-slate-600">
-                Selecciona un formato para aplicarlo a la hoja actual o agrega uno nuevo.
+                Elige un formato, sube un archivo `.json` o pega un programa prehecho.
               </span>
               <div className="flex flex-wrap items-center gap-1.5">
+                {onOpenUploadModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenUploadModal}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Subir / Pegar diseño o programa
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -302,7 +635,7 @@ export function SpecialMassDesignEditor({
                   className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap"
                 >
                   <Plus className="w-3.5 h-3.5" />
-                  Agregar formato
+                  Guardar actual como formato
                 </button>
                 <button
                   type="button"
@@ -380,8 +713,20 @@ export function SpecialMassDesignEditor({
                 onSubmit={handleImportFormatJson}
                 className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-2"
               >
-                <div className="text-xs font-semibold text-slate-800">
-                  Pegar formato JSON (de otro calendario o respaldo)
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-800">
+                    Subir archivo .json o pegar JSON de formato
+                  </div>
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-white border border-slate-300 rounded cursor-pointer hover:bg-slate-100">
+                    <Upload className="w-3 h-3 text-indigo-700" />
+                    Elegir archivo .json
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      onChange={handleUploadJsonFile}
+                      className="hidden"
+                    />
+                  </label>
                 </div>
                 <textarea
                   rows={4}
@@ -451,7 +796,8 @@ export function SpecialMassDesignEditor({
                         </div>
                       </div>
                       <div className="text-[11px] text-slate-500 line-clamp-2">
-                        {preset.description || `${preset.design.fontFamily} · ${preset.design.bodySizePx}px`}
+                        {preset.description ||
+                          `${preset.design.fontFamily} · ${preset.design.bodySizePx}px`}
                       </div>
                       <div className="text-[10px] text-slate-500">
                         {preset.design.fontFamily} · {preset.design.borderStyle} ·{' '}
@@ -737,102 +1083,205 @@ export function SpecialMassDesignEditor({
 
         {studioTab === 'generator' && (
           <div className="space-y-3">
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-              <div className="md:col-span-8 space-y-1">
-                <label className="block text-[11px] font-semibold text-slate-700">
-                  Describe el diseño que buscas (para IA o generador local)
-                </label>
-                <textarea
-                  rows={2}
-                  value={genPrompt}
-                  onChange={(e) => setGenPrompt(e.target.value)}
-                  placeholder="Ej. Estilo solemne navideño en papel marfil con letras romanas, título carmesí y detalles dorados..."
-                  className="w-full bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-600"
-                />
+            {/* Conversational thread */}
+            <div className="border border-slate-200 rounded-md bg-slate-50/70 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <MessageSquare className="w-3.5 h-3.5 text-indigo-700" />
+                  Conversación de diseño interactiva
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="Tiempo litúrgico del diseño"
+                    value={seasonMood}
+                    onChange={(e) =>
+                      setSeasonMood(e.target.value as LiturgicalSeasonMood)
+                    }
+                    className="bg-white border border-slate-200 rounded px-2 py-1 text-[11px] text-slate-700"
+                  >
+                    <option value="auto">Tiempo: Automático</option>
+                    <option value="christmas">Navidad / Adviento</option>
+                    <option value="lent_holy_week">Semana Santa / Cuaresma</option>
+                    <option value="easter">Pascua / Epifanía</option>
+                    <option value="marian">Fiestas Marianas</option>
+                    <option value="pentecost">Pentecostés / Mártires</option>
+                    <option value="ordinary">Tiempo Ordinario</option>
+                    <option value="modern">Editorial Moderno</option>
+                  </select>
+                  {chatTurns.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setChatTurns([])}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] text-slate-500 hover:text-slate-900 bg-white border border-slate-200 rounded"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      Reiniciar chat
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="md:col-span-4 space-y-1">
-                <label className="block text-[11px] font-semibold text-slate-700">
-                  Tiempo / carácter litúrgico
-                </label>
-                <select
-                  aria-label="Tiempo litúrgico del diseño"
-                  value={seasonMood}
-                  onChange={(e) =>
-                    setSeasonMood(e.target.value as LiturgicalSeasonMood)
-                  }
-                  className="w-full bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs"
-                >
-                  <option value="auto">Automático (según descripción)</option>
-                  <option value="christmas">Navidad / Adviento</option>
-                  <option value="lent_holy_week">Semana Santa / Cuaresma</option>
-                  <option value="easter">Pascua / Epifanía</option>
-                  <option value="marian">Fiestas Marianas</option>
-                  <option value="pentecost">Pentecostés / Mártires</option>
-                  <option value="ordinary">Tiempo Ordinario / Retiros</option>
-                  <option value="modern">Editorial Moderno Limpio</option>
-                </select>
+
+              {chatTurns.length === 0 ? (
+                <div className="text-xs text-slate-500 py-2">
+                  Pide un estilo inicial o solicita cambios concretos sobre el diseño actual (por ejemplo: cambiar colores, tipografía, tamaño, marcos o espaciado). Cada respuesta actualiza la hoja en vivo y puedes seguir pidiendo ajustes.
+                </div>
+              ) : (
+                <div className="max-h-56 overflow-y-auto space-y-2 pr-1">
+                  {chatTurns.map((turn) => (
+                    <div
+                      key={turn.id}
+                      className={`rounded-md px-3 py-2 text-xs ${
+                        turn.role === 'user'
+                          ? 'bg-indigo-700 text-white ml-8'
+                          : 'bg-white border border-slate-200 text-slate-800 mr-4 space-y-1.5'
+                      }`}
+                    >
+                      {turn.role === 'assistant' && turn.presetName && (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900">
+                            {turn.presetName}{' '}
+                            <span className="font-normal text-[11px] text-indigo-700">
+                              · {turn.source === 'ai' ? 'IA' : 'Local'}
+                            </span>
+                          </span>
+                          {turn.designSnapshot && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={readOnly}
+                                onClick={() => {
+                                  if (turn.designSnapshot) {
+                                    onChangeDesign(turn.designSnapshot, undefined);
+                                    onNotify?.(`Versión "${turn.presetName}" reaplicada.`);
+                                  }
+                                }}
+                                className="text-[11px] font-medium text-indigo-700 hover:underline disabled:opacity-50"
+                              >
+                                Aplicar esta versión
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!turn.designSnapshot) return;
+                                  const savedId = onSavePreset(
+                                    turn.presetName || 'Diseño generado',
+                                    turn.text,
+                                    turn.designSnapshot,
+                                    turn.source ?? 'ai',
+                                  );
+                                  if (!readOnly) {
+                                    onChangeDesign(turn.designSnapshot, savedId);
+                                  }
+                                }}
+                                className="text-[11px] font-medium text-emerald-700 hover:underline"
+                              >
+                                Guardar en Formatos
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <p className="leading-relaxed">{turn.text}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* Quick refinement chips */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {QUICK_REFINEMENTS.map((chip) => (
+                  <button
+                    key={chip}
+                    type="button"
+                    disabled={readOnly || aiLoading}
+                    onClick={() => setGenPrompt(chip)}
+                    className="px-2 py-1 text-[11px] bg-white border border-slate-200 rounded text-slate-700 hover:border-indigo-400 hover:text-indigo-800 disabled:opacity-50 text-left"
+                  >
+                    {chip}
+                  </button>
+                ))}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={aiLoading || readOnly}
-                onClick={handleGenerateWithAi}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                {aiLoading ? 'Generando con IA...' : 'Generar diseño con IA'}
-              </button>
+            {/* Prompt input & dual action buttons (AI vs Offline) */}
+            <div className="space-y-2">
+              <textarea
+                rows={2}
+                value={genPrompt}
+                onChange={(e) => setGenPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSendAiTurn();
+                  }
+                }}
+                placeholder={
+                  chatTurns.length > 0
+                    ? 'Pide un cambio al diseño actual (ej. "Cambia el título a dorado y pon doble marco", "Haz la letra más compacta")...'
+                    : 'Describe el estilo que deseas crear o modificar (ej. "Navidad solemne con papel marfil y letras Cinzel")...'
+                }
+                className="w-full bg-white border border-slate-200 rounded px-3 py-2 text-xs focus:outline-none focus:border-indigo-600"
+              />
 
-              <button
-                type="button"
-                disabled={readOnly}
-                onClick={handleGenerateOffline}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200/70 transition-colors disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap"
-              >
-                <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
-                Generar sin IA (variación #{offlineVariant + 1})
-              </button>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={aiLoading || readOnly}
+                    onClick={() => handleSendAiTurn()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    {chatTurns.length > 0 ? (
+                      <Send className="w-3.5 h-3.5" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5" />
+                    )}
+                    {aiLoading
+                      ? 'Aplicando con IA...'
+                      : chatTurns.length > 0
+                        ? 'Pedir cambio con IA'
+                        : 'Generar diseño con IA'}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => handleSendOfflineTurn()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-800 bg-slate-100 border border-slate-200 rounded-md hover:bg-slate-200/70 transition-colors disabled:opacity-55 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
+                    {chatTurns.length > 0 && genPrompt.trim()
+                      ? 'Aplicar cambio sin IA'
+                      : `Variación local sin IA (#${offlineVariant + 1})`}
+                  </button>
+                </div>
+
+                {lastAssistantTurn?.designSnapshot && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const snap = lastAssistantTurn.designSnapshot;
+                      if (!snap) return;
+                      const savedId = onSavePreset(
+                        lastAssistantTurn.presetName || 'Diseño guardado',
+                        lastAssistantTurn.text,
+                        snap,
+                        lastAssistantTurn.source ?? 'ai',
+                      );
+                      if (!readOnly) onChangeDesign(snap, savedId);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-50 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Guardar diseño en Formatos
+                  </button>
+                )}
+              </div>
             </div>
 
             {genError && (
               <div className="px-3 py-2 rounded border border-rose-200 bg-rose-50 text-xs text-rose-800">
                 {genError}
-              </div>
-            )}
-
-            {lastGeneratedMeta && (
-              <div className="p-3 rounded-md border border-indigo-200 bg-indigo-50/40 flex flex-wrap items-center justify-between gap-2">
-                <div className="space-y-0.5 min-w-0">
-                  <div className="text-xs font-semibold text-slate-900">
-                    {lastGeneratedMeta.name}{' '}
-                    <span className="text-[11px] font-normal text-indigo-700">
-                      · {lastGeneratedMeta.source === 'ai' ? 'Generado con IA' : 'Generador local'}
-                    </span>
-                  </div>
-                  <p className="text-[11px] text-slate-600">
-                    {lastGeneratedMeta.rationale}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const savedId = onSavePreset(
-                      lastGeneratedMeta.name,
-                      lastGeneratedMeta.rationale,
-                      lastGeneratedMeta.design,
-                      lastGeneratedMeta.source,
-                    );
-                    if (!readOnly) {
-                      onChangeDesign(lastGeneratedMeta.design, savedId);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-50 shrink-0 whitespace-nowrap"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  Guardar en Formatos
-                </button>
               </div>
             )}
           </div>

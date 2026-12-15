@@ -620,3 +620,360 @@ export function parseImportedDesignPresetJson(
     return null;
   }
 }
+
+export function refineOfflineLiturgicalDesign(params: {
+  currentDesign: SpecialMassDesignConfig;
+  prompt: string;
+  seasonMood: LiturgicalSeasonMood;
+}): {
+  presetName: string;
+  designRationale: string;
+  design: SpecialMassDesignConfig;
+} {
+  const lower = params.prompt.toLowerCase();
+  const next: SpecialMassDesignConfig = { ...params.currentDesign };
+  const changes: string[] = [];
+
+  // 1. Font family changes
+  if (/cinzel|roman/.test(lower)) {
+    next.fontFamily = 'Cinzel';
+    changes.push('tipografía Cinzel romana');
+  } else if (/cormorant|garamond/.test(lower)) {
+    next.fontFamily = 'Cormorant Garamond';
+    changes.push('tipografía Cormorant Garamond');
+  } else if (/playfair/.test(lower)) {
+    next.fontFamily = 'Playfair Display';
+    changes.push('tipografía Playfair Display');
+  } else if (/lora/.test(lower)) {
+    next.fontFamily = 'Lora';
+    changes.push('tipografía Lora');
+  } else if (/jakarta/.test(lower)) {
+    next.fontFamily = 'Plus Jakarta Sans';
+    changes.push('tipografía Plus Jakarta Sans');
+  } else if (/dm sans|sans|modern/.test(lower)) {
+    next.fontFamily = 'DM Sans';
+    changes.push('tipografía DM Sans moderna');
+  } else if (/goudy|cl[aá]sic|original/.test(lower)) {
+    next.fontFamily = 'Sorts Mill Goudy';
+    changes.push('tipografía Sorts Mill Goudy');
+  }
+
+  // 2. Size adjustments
+  if (/t[ií]tulo.*(m[aá]s grande|mayor|sube|aumenta|grande)|bigger title|larger title/.test(lower)) {
+    next.titleSizePx = Math.min(38, next.titleSizePx + 3);
+    changes.push(`título a ${next.titleSizePx}px`);
+  } else if (/t[ií]tulo.*(m[aá]s peque|menor|baja|reduce|chico)|smaller title/.test(lower)) {
+    next.titleSizePx = Math.max(20, next.titleSizePx - 3);
+    changes.push(`título a ${next.titleSizePx}px`);
+  }
+
+  if (/(letra|texto|cuerpo).*(m[aá]s grande|mayor|aumenta)|bigger text|larger text/.test(lower)) {
+    next.bodySizePx = Math.min(19, next.bodySizePx + 1);
+    next.subtitleSizePx = Math.min(22, next.subtitleSizePx + 1);
+    next.headingSizePx = Math.min(24, next.headingSizePx + 1);
+    changes.push(`texto a ${next.bodySizePx}px`);
+  } else if (/(letra|texto|cuerpo).*(m[aá]s peque|menor|reduce|chica)|smaller text/.test(lower)) {
+    next.bodySizePx = Math.max(12, next.bodySizePx - 1);
+    next.subtitleSizePx = Math.max(12, next.subtitleSizePx - 1);
+    next.headingSizePx = Math.max(15, next.headingSizePx - 1);
+    changes.push(`texto a ${next.bodySizePx}px`);
+  }
+
+  // 3. Paper background color
+  if (/marfil|ivory|pergamino|crema|c[aá]lid/.test(lower)) {
+    next.paperBgColor = '#fffdf7';
+    next.headerBgColor = '#fef3c7';
+    next.tableTintColor = '#fefce8';
+    changes.push('papel marfil cálido');
+  } else if (/papel blanco|fondo blanco|white paper|limpio/.test(lower)) {
+    next.paperBgColor = '#ffffff';
+    next.tableTintColor = '#f8fafc';
+    changes.push('papel blanco puro');
+  }
+
+  // 4. Color theme / accent shifts
+  if (/dorado|oro|gold/.test(lower)) {
+    next.accentColor = '#b45309';
+    next.borderColor = '#d97706';
+    if (!/azul|morado|verde|carmes[ií]|rojo/.test(lower)) {
+      next.titleColor = '#7c2d12';
+    }
+    changes.push('acentos dorados');
+  }
+  if (/azul|blue|marian|celeste/.test(lower)) {
+    next.titleColor = '#1e3a8a';
+    next.accentColor = '#2563eb';
+    next.headerBgColor = '#eff6ff';
+    next.tableTintColor = '#eff6ff';
+    next.borderColor = '#93c5fd';
+    changes.push('paleta azul mariano');
+  } else if (/morado|p[uú]rpura|violeta|purple|cuaresma/.test(lower)) {
+    next.titleColor = '#581c87';
+    next.accentColor = '#7e22ce';
+    next.headerBgColor = '#faf5ff';
+    next.tableTintColor = '#faf5ff';
+    next.borderColor = '#d8b4fe';
+    changes.push('paleta púrpura litúrgica');
+  } else if (/verde|green|ordinario/.test(lower)) {
+    next.titleColor = '#065f46';
+    next.accentColor = '#059669';
+    next.headerBgColor = '#ecfdf5';
+    next.tableTintColor = '#ecfdf5';
+    next.borderColor = '#6ee7b7';
+    changes.push('paleta verde');
+  } else if (/carmes[ií]|rojo|crimson|red|navidad|escarlata/.test(lower)) {
+    next.titleColor = '#991b1b';
+    next.accentColor = '#b91c1c';
+    next.headerBgColor = '#fef2f2';
+    next.tableTintColor = '#fff1f2';
+    next.borderColor = '#fca5a5';
+    changes.push('paleta carmesí');
+  } else if (/negro|gris|sobrio|black|monocrom/.test(lower)) {
+    next.titleColor = '#0f172a';
+    next.accentColor = '#334155';
+    next.headerBgColor = '#f8fafc';
+    next.tableTintColor = '#f1f5f9';
+    next.borderColor = '#cbd5e1';
+    changes.push('paleta sobria monocroma');
+  }
+
+  // 5. Borders, Header, Flourish, Density, Matrix
+  if (/sin marco|quita.*marco|no border|sin borde/.test(lower)) {
+    next.borderStyle = 'none';
+    changes.push('sin marco exterior');
+  } else if (/doble marco|marco doble|double/.test(lower)) {
+    next.borderStyle = 'double';
+    changes.push('doble marco');
+  } else if (/ornat|solemne.*marco|marco.*solemne/.test(lower)) {
+    next.borderStyle = 'ornate';
+    changes.push('marco solemne');
+  } else if (/marco fino|l[ií]nea fina/.test(lower)) {
+    next.borderStyle = 'thin';
+    changes.push('marco de línea fina');
+  }
+
+  if (/banda superior|top band|franja/.test(lower)) {
+    next.headerStyle = 'top-band';
+    changes.push('cabecera con banda superior');
+  } else if (/recuadro.*cabecera|cabecera.*recuadro|banner|cuadro/.test(lower)) {
+    next.headerStyle = 'framed-banner';
+    changes.push('cabecera enmarcada');
+  } else if (/cabecera abierta|cabecera simple|cabecera limpia/.test(lower)) {
+    next.headerStyle = 'minimal';
+    changes.push('cabecera abierta');
+  }
+
+  if (/sin adorno|quita.*adorno|sin cruz/.test(lower)) {
+    next.flourishStyle = 'none';
+    changes.push('sin adorno divisor');
+  } else if (/cruz/.test(lower)) {
+    next.flourishStyle = 'classic-cross';
+    changes.push('cruz ornamental');
+  } else if (/doble filete|doble l[ií]nea/.test(lower)) {
+    next.flourishStyle = 'double-rule';
+    changes.push('doble filete divisor');
+  } else if (/l[ií]nea simple|l[ií]nea limpia/.test(lower)) {
+    next.flourishStyle = 'minimal-line';
+    changes.push('línea divisoria limpia');
+  }
+
+  if (/compact|reduc.*espacio|menos espacio/.test(lower)) {
+    next.density = 'compact';
+    changes.push('espaciado compacto');
+  } else if (/amplio|aire|espacioso|m[aá]s espacio/.test(lower)) {
+    next.density = 'airy';
+    changes.push('espaciado amplio');
+  } else if (/est[aá]ndar/.test(lower)) {
+    next.density = 'standard';
+    changes.push('espaciado estándar');
+  }
+
+  if (/sin bordes.*tabla|oculta.*bordes.*tabla|quita.*tabla/.test(lower)) {
+    next.showMatrixBorder = false;
+    changes.push('tabla sin bordes marcados');
+  } else if (/bordes.*tabla|resalta.*tabla|cuadr[ií]cula/.test(lower)) {
+    next.showMatrixBorder = true;
+    changes.push('tabla con bordes resaltados');
+  }
+
+  if (/sin sello|quita.*sello/.test(lower)) {
+    next.badgeLabel = '';
+    changes.push('sin sello superior');
+  }
+
+  // If no specific keyword matched, create a fresh complementary local variation
+  if (changes.length === 0) {
+    return generateOfflineLiturgicalDesign({
+      prompt: params.prompt,
+      seasonMood: params.seasonMood,
+      variantIndex: Math.floor(Date.now() / 1000) % 12,
+    });
+  }
+
+  return {
+    presetName: 'Diseño ajustado',
+    designRationale: `Cambios aplicados localmente: ${changes.join(', ')}.`,
+    design: next,
+  };
+}
+
+const WEEKDAYS_TEMPLATE_EN = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+function matchGroupTokenToId(raw: string): string | null {
+  const lower = raw.toLowerCase();
+  const numMatch = lower.match(/\bg\s*([123])\b|\bgrupo\s*([123])\b/);
+  if (!numMatch) return null;
+  const gNum = numMatch[1] ?? numMatch[2];
+  if (/novic/.test(lower)) return `g${gNum}-novicios`;
+  if (/humanist/.test(lower)) return `g${gNum}-humanistas`;
+  return `g${gNum}-humanistas`;
+}
+
+export interface ParsedTemplateDaySpec {
+  isoDate: string;
+  dayNumber: number;
+  weekdayLabel: string;
+  groupId: string;
+  feastLabel?: string;
+}
+
+export function parsePastedSpecialMassTemplate(
+  rawText: string,
+  startYear: number,
+  startMonth: number, // 1..12
+): {
+  days: ParsedTemplateDaySpec[];
+  startDate: string;
+  endDate: string;
+  explicitGroupCount: number;
+} {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) {
+    return { days: [], startDate: '', endDate: '', explicitGroupCount: 0 };
+  }
+
+  interface RawEntry {
+    isoExplicit?: string;
+    dayNum?: number;
+    groupId?: string;
+    feastLabel?: string;
+  }
+
+  const entries: RawEntry[] = [];
+
+  for (const line of lines) {
+    const isoMatch = line.match(/^(\d{4}-\d{2}-\d{2})(?:\s+(.*))?$/);
+    if (isoMatch) {
+      const rest = (isoMatch[2] ?? '').trim();
+      const groupId = matchGroupTokenToId(rest) ?? undefined;
+      const feastClean = rest
+        .replace(/\b(?:g|grupo)\s*[123]\s*(?:humanistas?|novicios?)?\b/gi, '')
+        .replace(/^[-—·,|:\s]+/, '')
+        .trim();
+      entries.push({
+        isoExplicit: isoMatch[1],
+        groupId,
+        feastLabel: feastClean || undefined,
+      });
+      continue;
+    }
+
+    const dayMatch = line.match(/^(?:[a-zA-Z]{2,9}\s+)?(\d{1,2})(?:\s+(.*))?$/);
+    if (dayMatch) {
+      const dayNum = Number(dayMatch[1]);
+      if (dayNum >= 1 && dayNum <= 31) {
+        const rest = (dayMatch[2] ?? '').trim();
+        const groupId = matchGroupTokenToId(rest) ?? undefined;
+        const feastClean = rest
+          .replace(/\b(?:g|grupo)\s*[123]\s*(?:humanistas?|novicios?)?\b/gi, '')
+          .replace(/^[-—·,|:\s]+/, '')
+          .trim();
+        entries.push({
+          dayNum,
+          groupId,
+          feastLabel: feastClean || undefined,
+        });
+        continue;
+      }
+    }
+
+    // Group-only line applies to the most recent day entry (e.g. "21\ng1 humanistas")
+    const grpOnly = matchGroupTokenToId(line);
+    if (grpOnly && entries.length > 0) {
+      const last = entries[entries.length - 1];
+      last.groupId = grpOnly;
+      const feastExtra = line
+        .replace(/\b(?:g|grupo)\s*[123]\s*(?:humanistas?|novicios?)?\b/gi, '')
+        .replace(/^[-—·,|:\s]+/, '')
+        .trim();
+      if (feastExtra && !last.feastLabel) {
+        last.feastLabel = feastExtra;
+      }
+    }
+  }
+
+  let curYear = startYear;
+  let curMonth = startMonth; // 1..12
+  let prevDayNum: number | null = null;
+  let currentGroupId = 'g1-humanistas';
+  let explicitGroupCount = 0;
+
+  const seenIso = new Set<string>();
+  const resolved: ParsedTemplateDaySpec[] = [];
+
+  for (const e of entries) {
+    if (e.groupId) {
+      currentGroupId = e.groupId;
+      explicitGroupCount += 1;
+    }
+
+    let isoDate = e.isoExplicit;
+    if (!isoDate && e.dayNum !== undefined) {
+      if (prevDayNum !== null && e.dayNum < prevDayNum) {
+        curMonth += 1;
+        if (curMonth > 12) {
+          curMonth = 1;
+          curYear += 1;
+        }
+      }
+      prevDayNum = e.dayNum;
+      const mm = String(curMonth).padStart(2, '0');
+      const dd = String(e.dayNum).padStart(2, '0');
+      isoDate = `${curYear}-${mm}-${dd}`;
+    }
+
+    if (!isoDate || seenIso.has(isoDate)) continue;
+    const d = new Date(`${isoDate}T00:00:00Z`);
+    if (Number.isNaN(d.getTime())) continue;
+
+    seenIso.add(isoDate);
+    resolved.push({
+      isoDate,
+      dayNumber: d.getUTCDate(),
+      weekdayLabel: WEEKDAYS_TEMPLATE_EN[d.getUTCDay()] ?? 'Day',
+      groupId: currentGroupId,
+      ...(e.feastLabel ? { feastLabel: e.feastLabel } : {}),
+    });
+  }
+
+  resolved.sort((a, b) => a.isoDate.localeCompare(b.isoDate));
+  return {
+    days: resolved,
+    startDate: resolved[0]?.isoDate ?? '',
+    endDate: resolved[resolved.length - 1]?.isoDate ?? '',
+    explicitGroupCount,
+  };
+}
+

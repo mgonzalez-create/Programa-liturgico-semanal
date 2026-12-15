@@ -96,6 +96,8 @@ async function startServer() {
       seasonMood?: unknown;
       scheduleTitle?: unknown;
       daysCount?: unknown;
+      currentDesign?: unknown;
+      conversationHistory?: unknown;
     };
 
     const userPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
@@ -104,8 +106,24 @@ async function startServer() {
       typeof body.scheduleTitle === 'string' ? body.scheduleTitle.trim() : 'SPECIAL LITURGY SCHEDULES';
     const daysCount = clampNum(body.daysCount, 1, 60, 7);
 
+    const hasCurrentDesign =
+      body.currentDesign && typeof body.currentDesign === 'object' && !Array.isArray(body.currentDesign);
+    const currentDesignJson = hasCurrentDesign ? JSON.stringify(body.currentDesign) : '';
+
+    const historyLines = Array.isArray(body.conversationHistory)
+      ? body.conversationHistory
+          .slice(-8)
+          .map((m) => {
+            if (!m || typeof m !== 'object') return null;
+            const role = (m as { role?: unknown }).role === 'assistant' ? 'Designer' : 'User';
+            const text = typeof (m as { text?: unknown }).text === 'string' ? (m as { text: string }).text.trim() : '';
+            return text ? `${role}: ${text}` : null;
+          })
+          .filter((line): line is string => Boolean(line))
+      : [];
+
     if (!userPrompt && !seasonMood) {
-      res.status(400).json({ error: 'Describe el estilo o solemnidad que deseas diseñar.' });
+      res.status(400).json({ error: 'Describe el estilo o cambio de diseño que deseas.' });
       return;
     }
 
@@ -116,19 +134,28 @@ async function startServer() {
       });
 
       const systemInstruction =
-        'You are a master Catholic liturgical print typographer and editorial sheet designer. ' +
+        'You are a master Catholic liturgical print typographer and interactive editorial sheet designer. ' +
         'Design print-ready, high-contrast, dignified liturgical schedule sheet formats for seminary/community chapels. ' +
-        'Ensure paperBgColor is light/printable (high contrast with textColor #111827 or dark ink) and titleColor + accentColor look dignified and harmonious. ' +
-        'Return only valid JSON matching the requested schema. Do not include HTML or markdown.';
+        'When currentDesign is provided, preserve all existing properties of currentDesign EXCEPT the ones the user asked to change or improve. ' +
+        'Ensure paperBgColor is light/printable (high contrast with dark ink textColor) and titleColor + accentColor look dignified and harmonious. ' +
+        'Always respond in JSON matching the schema, explaining the applied change clearly in Spanish in designRationale.';
 
       const promptInput = [
         `Schedule title: "${scheduleTitle}" (${daysCount} days).`,
         `Liturgical mood / season preference: "${seasonMood}".`,
+        currentDesignJson
+          ? `Current active sheet design JSON (modify iteratively based on user feedback):\n${currentDesignJson}`
+          : 'Starting from scratch.',
+        historyLines.length > 0
+          ? `Previous conversation:\n${historyLines.join('\n')}`
+          : '',
         userPrompt
-          ? `User creative direction: "${userPrompt}".`
+          ? `Latest user request: "${userPrompt}".`
           : 'Create an original, dignified liturgical print sheet layout.',
         'Choose harmonious typography from the allowed font list, balanced font sizes, borderStyle, flourishStyle, headerStyle, density, badgeLabel (short Latin or English solemnity seal, optional), and print-safe color hex values.',
-      ].join('\n');
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
       const interaction = await withRetry(() =>
         ai.interactions.create({
