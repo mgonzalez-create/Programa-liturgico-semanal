@@ -72,7 +72,10 @@ import {
   sortHumanistsForEucharisticHour,
   validateSchedule,
 } from './utils/schedulerEngine';
-import { generateSpecialMassSchedule } from './utils/specialMassEngine';
+import {
+  generateSpecialMassSchedule,
+  sanitizeSpecialMassScheduleGroups,
+} from './utils/specialMassEngine';
 
 type NavTab =
   | 'calendar'
@@ -505,12 +508,18 @@ const INITIAL_PREACHED_EUCHARISTIC_IDS = new Set([
 ]);
 
 function migrateBrothers(list: Brother[]): Brother[] {
+  const officialById = new Map(OFFICIAL_BROTHERS.map((ob) => [ob.id, ob]));
   return list.map((b) => {
-    const isH1Novice = b.group === 'novice' && b.year === 'H1';
-    const isH2Novice = b.group === 'novice' && b.year === 'H2';
+    const official = officialById.get(b.id);
+    const syncedGroup = official ? official.group : b.group;
+    const syncedYear = official ? official.year : b.year;
+    const isH1Novice = syncedGroup === 'novice' && syncedYear === 'H1';
+    const isH2Novice = syncedGroup === 'novice' && syncedYear === 'H2';
     const needsLangInit = b.canReadEs === undefined || b.canReadEn === undefined;
     return {
       ...b,
+      group: syncedGroup,
+      year: syncedYear,
       canRead: needsLangInit
         ? isH1Novice
           ? false
@@ -642,6 +651,14 @@ export default function App() {
     migratePriests(loadLocal(LS_KEYS.priests, OFFICIAL_PRIESTS)),
   );
 
+  const [exemptionGroups, setExemptionGroups] = useState<ExemptionGroup[]>(() => {
+    const stored = loadLocal<ExemptionGroup[] | null>(LS_KEYS.exemptionGroups, null);
+    const legacy = loadLocal<
+      Partial<Record<'sacristans' | 'organists' | 'chantDirectors', string[]>>
+    >(LS_KEYS.roleGroups, {});
+    return migrateExemptionGroups(stored, legacy);
+  });
+
   const [specialFolders, setSpecialFolders] = useState<SpecialMassFolder[]>(() => {
     const stored = loadLocal<SpecialMassFolder[]>(LS_KEYS.specialFolders, []);
     if (Array.isArray(stored) && stored.length > 0) return stored;
@@ -650,9 +667,25 @@ export default function App() {
 
   const [specialMasses, setSpecialMasses] = useState<SpecialMassSchedule[]>(() => {
     const stored = loadLocal<SpecialMassSchedule[]>(LS_KEYS.specialMasses, []);
+    const sanitizeForSchedule = (sched: SpecialMassSchedule): SpecialMassSchedule => {
+      const folder = specialFolders.find((f) => f.id === sched.folderId);
+      const scopes = [...(folder ? [folder] : []), sched];
+      const effBros = resolveEffectiveBrothers(brothers, exemptionGroups, scopes);
+      const effRules = resolveEffectiveRules(rules, scopes);
+      return sanitizeSpecialMassScheduleGroups(sched, effBros, effRules);
+    };
+
     if (!Array.isArray(stored) || stored.length === 0) {
-      return [createInitialChristmasSchedule(brothers, rules)];
+      const defFolder = specialFolders[0] ?? DEFAULT_SPECIAL_FOLDERS[0];
+      const effBros = resolveEffectiveBrothers(
+        brothers,
+        exemptionGroups,
+        defFolder ? [defFolder] : [],
+      );
+      const effRules = resolveEffectiveRules(rules, defFolder ? [defFolder] : []);
+      return [createInitialChristmasSchedule(effBros, effRules)];
     }
+
     let needsMixedMigration = false;
     let needsG1SaMigration = false;
     try {
@@ -662,32 +695,37 @@ export default function App() {
       needsMixedMigration = false;
       needsG1SaMigration = false;
     }
-    if (!needsMixedMigration && !needsG1SaMigration) return stored;
-    return stored.map((s) => {
-      if (s.id !== CHRISTMAS_SCHEDULE_ID) return s;
-      const g1PinnedGroups = s.groups.map((g) => {
-        if (g.id === 'g1-humanistas') {
-          return {
-            ...g,
-            acolytes: ['Br. Santiago Donaire', 'Br. Alfredo Arias González'] as [
-              string,
-              string,
-            ],
-          };
-        }
-        const cleaned = g.acolytes.map((a) =>
-          /santiago\s+donaire|alfredo\s+arias/i.test(a) ? '' : a,
-        ) as [string, string];
-        return { ...g, acolytes: cleaned };
-      });
-      return generateSpecialMassSchedule(
-        { ...s, groups: g1PinnedGroups },
-        brothers,
-        rules,
-        0,
-        !needsMixedMigration,
-      );
-    });
+
+    const migrated =
+      !needsMixedMigration && !needsG1SaMigration
+        ? stored
+        : stored.map((s) => {
+            if (s.id !== CHRISTMAS_SCHEDULE_ID) return s;
+            const g1PinnedGroups = s.groups.map((g) => {
+              if (g.id === 'g1-humanistas') {
+                return {
+                  ...g,
+                  acolytes: ['Br. Santiago Donaire', 'Br. Alfredo Arias González'] as [
+                    string,
+                    string,
+                  ],
+                };
+              }
+              const cleaned = g.acolytes.map((a) =>
+                /santiago\s+donaire|alfredo\s+arias/i.test(a) ? '' : a,
+              ) as [string, string];
+              return { ...g, acolytes: cleaned };
+            });
+            return generateSpecialMassSchedule(
+              { ...s, groups: g1PinnedGroups },
+              brothers,
+              rules,
+              0,
+              !needsMixedMigration,
+            );
+          });
+
+    return migrated.map(sanitizeForSchedule);
   });
 
   useEffect(() => {
@@ -874,14 +912,6 @@ export default function App() {
   const [homilyDraftDate, setHomilyDraftDate] = useState('');
   const [lcDirectivesOpen, setLcDirectivesOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [exemptionGroups, setExemptionGroups] = useState<ExemptionGroup[]>(() => {
-    const stored = loadLocal<ExemptionGroup[] | null>(LS_KEYS.exemptionGroups, null);
-    const legacy = loadLocal<
-      Partial<Record<'sacristans' | 'organists' | 'chantDirectors', string[]>>
-    >(LS_KEYS.roleGroups, {});
-    return migrateExemptionGroups(stored, legacy);
-  });
-
   useEffect(() => {
     try {
       localStorage.setItem(LS_KEYS.exemptionGroups, JSON.stringify(exemptionGroups));
@@ -1005,6 +1035,19 @@ export default function App() {
           if (cloud.rules) setRules(nextRules);
           if (cloud.chapels) setChapels(nextChapels);
           if (cloud.priests) setPriests(nextPriests);
+          if (cloud.brothers || cloud.rules) {
+            setSpecialMasses((prev) =>
+              prev.map((sched) => {
+                const folder = specialFolders.find((f) => f.id === sched.folderId);
+                const scopes = [...(folder ? [folder] : []), sched];
+                return sanitizeSpecialMassScheduleGroups(
+                  sched,
+                  resolveEffectiveBrothers(nextBrothers, exemptionGroups, scopes),
+                  resolveEffectiveRules(nextRules, scopes),
+                );
+              }),
+            );
+          }
           if (cloud.schedules.length > 0) {
             const migratedCloud = cloud.schedules.map((s) => migrateScheduleOrder(s, nextBrothers));
             const localSaved = loadLocal<WeeklySchedule[]>(LS_KEYS.schedules, []).map((s) =>

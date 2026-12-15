@@ -21,6 +21,16 @@ const WEEKDAYS_EN = [
   'Saturday',
 ];
 
+export function inferSpecialGroupCohort(group: Pick<SpecialMassGroup, 'id' | 'label' | 'cohort'>): BrotherGroup {
+  if (/novic/i.test(group.id) || /novic/i.test(group.label)) {
+    return 'novice';
+  }
+  if (/humanist/i.test(group.id) || /humanist/i.test(group.label)) {
+    return 'humanist';
+  }
+  return group.cohort === 'novice' ? 'novice' : 'humanist';
+}
+
 export function createDefaultSpecialMassGroups(): SpecialMassGroup[] {
   return [
     { id: 'g1-humanistas', code: 'G1', label: 'G1 Humanistas', cohort: 'humanist', acolytes: ['', ''] },
@@ -270,6 +280,7 @@ export function generateSpecialMassSchedule(
 
     const nextGroups = groups.map((g) => ({
       ...g,
+      cohort: inferSpecialGroupCohort(g),
       acolytes: [...g.acolytes] as [string, string],
     }));
 
@@ -278,7 +289,11 @@ export function generateSpecialMassSchedule(
         g.acolytes.forEach((a) => {
           const r = resolveCanonicalBrotherName(a, brothers) ?? a;
           const n = normalizeLiturgyName(r);
-          if (n) usedByCohort[g.cohort].add(n);
+          if (!n) return;
+          const bro = activeBrothers.find((b) => normalizeLiturgyName(b.name) === n);
+          if (bro && bro.group === g.cohort && !excluded.has(n)) {
+            usedByCohort[g.cohort].add(n);
+          }
         });
       }
     }
@@ -288,6 +303,8 @@ export function generateSpecialMassSchedule(
       groupIdx: number,
       pinnedFirst?: Brother,
     ): [string, string] => {
+      const validPinned =
+        pinnedFirst && pinnedFirst.group === cohort ? pinnedFirst : undefined;
       const eligible = activeBrothers.filter(
         (b) => b.group === cohort && !excluded.has(normalizeLiturgyName(b.name)),
       );
@@ -298,20 +315,20 @@ export function generateSpecialMassSchedule(
       if (pool.length === 0) return ['', ''];
 
       if (cohort === 'humanist' && sizeRuleEnabled) {
-        if (pinnedFirst && pinnedFirst.size !== null) {
+        if (validPinned && validPinned.size !== null) {
           const sameSizeUnused = pool.filter(
             (b) =>
-              b.id !== pinnedFirst.id &&
-              b.size === pinnedFirst.size &&
+              b.id !== validPinned.id &&
+              b.size === validPinned.size &&
               !usedByCohort.humanist.has(normalizeLiturgyName(b.name)),
           );
           const sameSizeAny = pool.filter(
-            (b) => b.id !== pinnedFirst.id && b.size === pinnedFirst.size,
+            (b) => b.id !== validPinned.id && b.size === validPinned.size,
           );
           const partner = sameSizeUnused[0] ?? sameSizeAny[0];
           if (partner) {
             usedByCohort.humanist.add(normalizeLiturgyName(partner.name));
-            return [pinnedFirst.name, partner.name];
+            return [validPinned.name, partner.name];
           }
         }
 
@@ -360,7 +377,7 @@ export function generateSpecialMassSchedule(
       const rotated = source.map(
         (_, i) => source[(i + seedOffset + groupIdx * 2) % source.length],
       );
-      const first = pinnedFirst ?? rotated[0];
+      const first = validPinned ?? rotated[0];
       if (first) usedByCohort[cohort].add(normalizeLiturgyName(first.name));
       const second =
         rotated.find(
@@ -373,26 +390,19 @@ export function generateSpecialMassSchedule(
     };
 
     nextGroups.forEach((g, idx) => {
-      const bro0 =
-        preserveExistingGroups && g.acolytes[0].trim()
-          ? activeBrothers.find(
-              (b) =>
-                normalizeLiturgyName(b.name) ===
-                  normalizeLiturgyName(g.acolytes[0]) &&
-                b.group === g.cohort &&
-                !excluded.has(normalizeLiturgyName(b.name)),
-            )
-          : undefined;
-      const bro1 =
-        preserveExistingGroups && g.acolytes[1].trim()
-          ? activeBrothers.find(
-              (b) =>
-                normalizeLiturgyName(b.name) ===
-                  normalizeLiturgyName(g.acolytes[1]) &&
-                b.group === g.cohort &&
-                !excluded.has(normalizeLiturgyName(b.name)),
-            )
-          : undefined;
+      const findValidSlotBro = (raw: string): Brother | undefined => {
+        if (!raw.trim()) return undefined;
+        const canon = resolveCanonicalBrotherName(raw, brothers) ?? raw;
+        const norm = normalizeLiturgyName(canon);
+        return activeBrothers.find(
+          (b) =>
+            normalizeLiturgyName(b.name) === norm &&
+            b.group === g.cohort &&
+            !excluded.has(normalizeLiturgyName(b.name)),
+        );
+      };
+      const bro0 = preserveExistingGroups ? findValidSlotBro(g.acolytes[0]) : undefined;
+      const bro1 = preserveExistingGroups ? findValidSlotBro(g.acolytes[1]) : undefined;
 
       const sizeOk =
         !sizeRuleEnabled ||
@@ -401,8 +411,9 @@ export function generateSpecialMassSchedule(
 
       if (bro0 && bro1 && bro0.id !== bro1.id && sizeOk) {
         g.acolytes = [bro0.name, bro1.name];
-      } else if (bro0) {
-        g.acolytes = pickAcolytePair(g.cohort, idx, bro0);
+      } else if (bro0 || bro1) {
+        const pinned = bro0 ?? bro1;
+        g.acolytes = pickAcolytePair(g.cohort, idx, pinned);
       } else {
         g.acolytes = pickAcolytePair(g.cohort, idx);
       }
@@ -724,6 +735,7 @@ export function reconcileSpecialMassWithPolicy(
 
   // Validate group acolytes first and replace only invalid/excluded/mismatched ones
   const nextGroups = schedule.groups.map((g) => {
+    const cohort = inferSpecialGroupCohort(g);
     const kept: [string, string] = ['', ''];
     const bros: Array<Brother | undefined> = [undefined, undefined];
 
@@ -733,14 +745,14 @@ export function reconcileSpecialMassWithPolicy(
       const canon = resolveCanonicalBrotherName(clean, brothers) ?? clean;
       const n = normalizeLiturgyName(canon);
       const bro = activePool.find(
-        (b) => normalizeLiturgyName(b.name) === n && b.group === g.cohort,
+        (b) => normalizeLiturgyName(b.name) === n && b.group === cohort,
       );
       if (bro && !excluded.has(n)) {
         if (idx === 1 && bros[0]) {
           if (bros[0].id === bro.id) return;
           if (
             sizeRuleEnabled &&
-            g.cohort === 'humanist' &&
+            cohort === 'humanist' &&
             (bros[0].size === null || bro.size !== bros[0].size)
           ) {
             return;
@@ -748,21 +760,21 @@ export function reconcileSpecialMassWithPolicy(
         }
         kept[idx] = bro.name;
         bros[idx] = bro;
-        usedAcolytesByCohort[g.cohort].add(n);
+        usedAcolytesByCohort[cohort].add(n);
       }
     });
 
-    // Refill missing slots
+    // Refill missing slots strictly from matching cohort
     ([0, 1] as const).forEach((idx) => {
       if (kept[idx]) return;
       const partner = bros[idx === 0 ? 1 : 0];
       const candidates = activePool.filter((b) => {
         const n = normalizeLiturgyName(b.name);
-        if (b.group !== g.cohort || excluded.has(n)) return false;
+        if (b.group !== cohort || excluded.has(n)) return false;
         if (partner && partner.id === b.id) return false;
         if (
           sizeRuleEnabled &&
-          g.cohort === 'humanist' &&
+          cohort === 'humanist' &&
           partner?.size !== null &&
           partner?.size !== undefined &&
           b.size !== partner.size
@@ -772,16 +784,16 @@ export function reconcileSpecialMassWithPolicy(
         return true;
       });
       const chosen =
-        candidates.find((b) => !usedAcolytesByCohort[g.cohort].has(normalizeLiturgyName(b.name))) ??
+        candidates.find((b) => !usedAcolytesByCohort[cohort].has(normalizeLiturgyName(b.name))) ??
         candidates[0];
       if (chosen) {
         kept[idx] = chosen.name;
         bros[idx] = chosen;
-        usedAcolytesByCohort[g.cohort].add(normalizeLiturgyName(chosen.name));
+        usedAcolytesByCohort[cohort].add(normalizeLiturgyName(chosen.name));
       }
     });
 
-    return { ...g, acolytes: kept };
+    return { ...g, cohort, acolytes: kept };
   });
 
   let reconciled: SpecialMassSchedule = {
@@ -802,6 +814,124 @@ export function reconcileSpecialMassWithPolicy(
   return reconciled;
 }
 
+/**
+ * Startup/load sanitizer: ensures every group's cohort strictly matches its identity
+ * (Novicios -> novice, Humanistas -> humanist) and replaces any wrong-cohort, missing,
+ * duplicate, or invalid group acolytes without touching valid assignments.
+ */
+export function sanitizeSpecialMassScheduleGroups(
+  schedule: SpecialMassSchedule,
+  brothers: Brother[],
+  rules: LiturgicalRule[],
+): SpecialMassSchedule {
+  const excluded = getSpecialExcludedNormSet(brothers, rules);
+  const sizeRuleEnabled = isAltarSizeRuleEnabled(rules);
+  const activePool = brothers.filter((b) => b.active);
+
+  const usedByCohort: Record<BrotherGroup, Set<string>> = {
+    humanist: new Set(),
+    novice: new Set(),
+  };
+
+  let groupsChanged = false;
+  const changedGroupIds = new Set<string>();
+
+  const nextGroups = schedule.groups.map((g) => {
+    const cohort = inferSpecialGroupCohort(g);
+    if (g.cohort !== cohort) {
+      groupsChanged = true;
+      changedGroupIds.add(g.id);
+    }
+
+    const kept: [string, string] = ['', ''];
+    const bros: Array<Brother | undefined> = [undefined, undefined];
+
+    g.acolytes.forEach((raw, idx) => {
+      const clean = raw.trim();
+      if (!clean) return;
+      const canon = resolveCanonicalBrotherName(clean, brothers) ?? clean;
+      const n = normalizeLiturgyName(canon);
+      const bro = activePool.find(
+        (b) => normalizeLiturgyName(b.name) === n && b.group === cohort,
+      );
+      if (bro && !excluded.has(n)) {
+        if (idx === 1 && bros[0]) {
+          if (bros[0].id === bro.id) return;
+          if (
+            sizeRuleEnabled &&
+            cohort === 'humanist' &&
+            (bros[0].size === null || bro.size !== bros[0].size)
+          ) {
+            return;
+          }
+        }
+        kept[idx] = bro.name;
+        bros[idx] = bro;
+        usedByCohort[cohort].add(n);
+      }
+    });
+
+    ([0, 1] as const).forEach((idx) => {
+      if (kept[idx]) return;
+      const partner = bros[idx === 0 ? 1 : 0];
+      const candidates = activePool.filter((b) => {
+        const n = normalizeLiturgyName(b.name);
+        if (b.group !== cohort || excluded.has(n)) return false;
+        if (partner && partner.id === b.id) return false;
+        if (
+          sizeRuleEnabled &&
+          cohort === 'humanist' &&
+          partner?.size !== null &&
+          partner?.size !== undefined &&
+          b.size !== partner.size
+        ) {
+          return false;
+        }
+        return true;
+      });
+      const chosen =
+        candidates.find((b) => !usedByCohort[cohort].has(normalizeLiturgyName(b.name))) ??
+        candidates[0];
+      if (chosen) {
+        kept[idx] = chosen.name;
+        bros[idx] = chosen;
+        usedByCohort[cohort].add(normalizeLiturgyName(chosen.name));
+      }
+    });
+
+    if (
+      normalizeLiturgyName(kept[0]) !== normalizeLiturgyName(g.acolytes[0]) ||
+      normalizeLiturgyName(kept[1]) !== normalizeLiturgyName(g.acolytes[1])
+    ) {
+      groupsChanged = true;
+      changedGroupIds.add(g.id);
+    }
+
+    return { ...g, cohort, acolytes: kept };
+  });
+
+  if (!groupsChanged) return schedule;
+
+  let nextSchedule: SpecialMassSchedule = {
+    ...schedule,
+    groups: nextGroups,
+    updatedAtIso: new Date().toISOString(),
+  };
+
+  for (const day of nextSchedule.days) {
+    if (changedGroupIds.has(day.groupId)) {
+      nextSchedule = reconcileSpecialMassDayOnGroupChange(
+        nextSchedule,
+        day.isoDate,
+        day.groupId,
+        brothers,
+        rules,
+      );
+    }
+  }
+  return nextSchedule;
+}
+
 export function reconcileSpecialMassOnGroupAcolyteChange(
   schedule: SpecialMassSchedule,
   groupId: string,
@@ -810,11 +940,29 @@ export function reconcileSpecialMassOnGroupAcolyteChange(
   brothers: Brother[],
   rules: LiturgicalRule[],
 ): SpecialMassSchedule {
+  const targetGroup = schedule.groups.find((g) => g.id === groupId);
+  if (!targetGroup) return schedule;
+  const normalizedTarget: SpecialMassGroup = {
+    ...targetGroup,
+    cohort: inferSpecialGroupCohort(targetGroup),
+  };
+
+  if (brotherName.trim()) {
+    const conflict = findSpecialGroupAcolyteConflict(
+      normalizedTarget,
+      slotIdx,
+      brotherName,
+      brothers,
+      rules,
+    );
+    if (conflict) return schedule;
+  }
+
   const nextGroups = schedule.groups.map((g) => {
     if (g.id !== groupId) return g;
     const nextAcolytes: [string, string] = [...g.acolytes] as [string, string];
     nextAcolytes[slotIdx] = brotherName;
-    return { ...g, acolytes: nextAcolytes };
+    return { ...g, cohort: normalizedTarget.cohort, acolytes: nextAcolytes };
   });
 
   const updatedSchedule: SpecialMassSchedule = {
@@ -852,6 +1000,14 @@ export function validateSpecialMassSchedule(
 
   // 1. Validate group definitions (strict cohort + exact Humanist size match)
   for (const g of schedule.groups) {
+    const expectedCohort = inferSpecialGroupCohort(g);
+    if (g.cohort !== expectedCohort) {
+      violations.push({
+        id: `sp-grp-cohort-def-${g.id}`,
+        severity: 'error',
+        message: `${g.label}: la cohorte del grupo debe ser ${expectedCohort === 'novice' ? 'Novicios' : 'Humanistas'}.`,
+      });
+    }
     const [a0, a1] = g.acolytes;
     if (!a0.trim() || !a1.trim()) {
       violations.push({
@@ -870,8 +1026,9 @@ export function validateSpecialMassSchedule(
     const groupBros: Brother[] = [];
     [a0, a1].forEach((a, idx) => {
       if (!a.trim()) return;
+      const canon = resolveCanonicalBrotherName(a, brothers) ?? a;
       const bro = brothers.find(
-        (b) => normalizeLiturgyName(b.name) === normalizeLiturgyName(a),
+        (b) => normalizeLiturgyName(b.name) === normalizeLiturgyName(canon),
       );
       if (!bro || !bro.active) {
         violations.push({
@@ -881,11 +1038,11 @@ export function validateSpecialMassSchedule(
         });
       } else {
         groupBros.push(bro);
-        if (bro.group !== g.cohort) {
+        if (bro.group !== expectedCohort) {
           violations.push({
             id: `sp-grp-cohort-${g.id}-${idx}`,
             severity: 'error',
-            message: `${g.label}: ${bro.name} no es ${g.cohort === 'novice' ? 'Novicio' : 'Humanista'}.`,
+            message: `${g.label}: ${bro.name} no es ${expectedCohort === 'novice' ? 'Novicio' : 'Humanista'}.`,
           });
         }
         if (excluded.has(normalizeLiturgyName(bro.name))) {
@@ -898,7 +1055,7 @@ export function validateSpecialMassSchedule(
       }
     });
 
-    if (g.cohort === 'humanist' && sizeRuleEnabled && groupBros.length === 2) {
+    if (expectedCohort === 'humanist' && sizeRuleEnabled && groupBros.length === 2) {
       if (
         groupBros[0].size === null ||
         groupBros[1].size === null ||

@@ -42,6 +42,7 @@ import {
   findSpecialMassDayConflict,
   generateSpecialMassSchedule,
   getHumanistGroupSize,
+  inferSpecialGroupCohort,
   reconcileSpecialMassDayOnGroupChange,
   reconcileSpecialMassOnGroupAcolyteChange,
   reconcileSpecialMassWithPolicy,
@@ -676,6 +677,21 @@ export function SpecialMassesView({
     brotherName: string,
   ) => {
     if (!activeSchedule) return;
+    const grp = activeSchedule.groups.find((g) => g.id === groupId);
+    if (!grp) return;
+    if (brotherName.trim()) {
+      const conflict = findSpecialGroupAcolyteConflict(
+        { ...grp, cohort: inferSpecialGroupCohort(grp) },
+        slotIdx,
+        brotherName,
+        effectiveBrothers,
+        effectiveRules,
+      );
+      if (conflict) {
+        onNotify?.(conflict);
+        return;
+      }
+    }
     const reconciled = reconcileSpecialMassOnGroupAcolyteChange(
       activeSchedule,
       groupId,
@@ -1217,19 +1233,29 @@ export function SpecialMassesView({
 
             <div className="space-y-3">
               {activeSchedule.groups.map((grp) => {
-                const grpSize = getHumanistGroupSize(grp, effectiveBrothers);
+                const cohort = inferSpecialGroupCohort(grp);
+                const normalizedGrp = { ...grp, cohort };
+                const grpSize = getHumanistGroupSize(normalizedGrp, effectiveBrothers);
+                const hasCohortMismatch = grp.acolytes.some((raw) => {
+                  if (!raw.trim()) return false;
+                  const canon = resolveCanonicalBrotherName(raw, effectiveBrothers) ?? raw;
+                  const bro = effectiveBrothers.find(
+                    (b) => normalizeLiturgyName(b.name) === normalizeLiturgyName(canon),
+                  );
+                  return !bro || bro.group !== cohort;
+                });
                 const eligibleForSlot = (slotIdx: 0 | 1) => {
                   const curVal = grp.acolytes[slotIdx];
                   const curNorm = normalizeLiturgyName(
                     resolveCanonicalBrotherName(curVal, effectiveBrothers) ?? curVal,
                   );
                   return activeBrothers.filter((b) => {
-                    if (b.group !== grp.cohort) return false;
+                    if (b.group !== cohort) return false;
                     const bn = normalizeLiturgyName(b.name);
                     if (bn === curNorm) return true;
                     return (
                       findSpecialGroupAcolyteConflict(
-                        grp,
+                        normalizedGrp,
                         slotIdx,
                         b.name,
                         effectiveBrothers,
@@ -1246,15 +1272,45 @@ export function SpecialMassesView({
                 return (
                   <div
                     key={grp.id}
-                    className="p-2.5 rounded-md border border-slate-200 bg-slate-50/60 space-y-2"
+                    className={`p-2.5 rounded-md border space-y-2 ${
+                      hasCohortMismatch
+                        ? 'border-rose-300 bg-rose-50/60'
+                        : 'border-slate-200 bg-slate-50/60'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-slate-900">{grp.label}</span>
-                      <span className="text-[11px] text-slate-500 tabular-nums">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-semibold text-slate-900 truncate">{grp.label}</span>
+                        <span className="text-[10px] font-medium text-slate-500">
+                          ({cohort === 'novice' ? 'Solo Novicios' : 'Solo Humanistas'})
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
                         {grpSize !== null ? `T${grpSize} · ` : ''}
                         {assignedDaysCount} {assignedDaysCount === 1 ? 'día' : 'días'}
                       </span>
                     </div>
+                    {hasCohortMismatch && (
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-rose-800 bg-rose-100/70 border border-rose-200 rounded px-2 py-1">
+                        <span>Contiene un hermano de otro grupo.</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSaveSchedule(
+                              reconcileSpecialMassWithPolicy(
+                                activeSchedule,
+                                effectiveBrothers,
+                                effectiveRules,
+                              ),
+                            );
+                            onNotify?.(`Grupo ${grp.label} corregido con ${cohort === 'novice' ? 'Novicios' : 'Humanistas'}.`);
+                          }}
+                          className="font-semibold underline hover:text-rose-950 shrink-0"
+                        >
+                          Corregir
+                        </button>
+                      </div>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                       {([0, 1] as const).map((slotIdx) => {
                         const opts = eligibleForSlot(slotIdx);
