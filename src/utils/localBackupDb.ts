@@ -1,3 +1,4 @@
+import { loadCloudData, saveCloudData } from '../supabase';
 import {
   Brother,
   ChapelSlot,
@@ -141,23 +142,18 @@ export interface ServerWorkspaceFetchResult {
 
 export async function fetchServerWorkspace(): Promise<ServerWorkspaceFetchResult> {
   try {
-    const res = await fetch('./api/workspace', {
-      method: 'GET',
-      headers: { Accept: 'application/json' },
-      cache: 'no-store',
-    });
-    const contentType = res.headers.get('content-type') || '';
-    if (!res.ok || !contentType.includes('application/json')) {
-      return { available: false, exists: false, workspace: null };
+    const cloudWorkspace = await loadCloudData<PersistedWorkspaceSnapshot>('ordo_main');
+    if (cloudWorkspace && typeof cloudWorkspace === 'object' && cloudWorkspace.version === 1) {
+      return {
+        available: true,
+        exists: true,
+        workspace: cloudWorkspace,
+      };
     }
-    const data = (await res.json()) as {
-      exists?: boolean;
-      workspace?: PersistedWorkspaceSnapshot | null;
-    };
     return {
       available: true,
-      exists: Boolean(data.exists && data.workspace),
-      workspace: data.workspace ?? null,
+      exists: false,
+      workspace: null,
     };
   } catch {
     return { available: false, exists: false, workspace: null };
@@ -168,17 +164,8 @@ export async function saveServerWorkspace(
   snapshot: PersistedWorkspaceSnapshot,
 ): Promise<{ available: boolean; saved: boolean }> {
   try {
-    const res = await fetch('./api/workspace', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(snapshot),
-    });
-    const contentType = res.headers.get('content-type') || '';
-    if (!res.ok || !contentType.includes('application/json')) {
-      return { available: res.status !== 404 && res.status !== 405, saved: false };
-    }
-    const data = (await res.json()) as { ok?: boolean };
-    return { available: true, saved: Boolean(data.ok) };
+    await saveCloudData(snapshot, 'ordo_main');
+    return { available: true, saved: true };
   } catch {
     return { available: false, saved: false };
   }
