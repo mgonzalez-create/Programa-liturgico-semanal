@@ -12,6 +12,7 @@ interface RosterViewProps {
   onToggleExcludeAcolyte: (id: string) => void;
   onToggleCanRead: (id: string) => void;
   onTogglePreachedEucharisticHour: (id: string) => void;
+  onUpdateBrotherSize?: (id: string, size: number | null) => void;
   onAddBrother: (brother: Brother) => void;
   onDeleteBrother: (id: string) => void;
   onResetRoster: () => void;
@@ -28,6 +29,7 @@ export function RosterView({
   onToggleExcludeAcolyte,
   onToggleCanRead,
   onTogglePreachedEucharisticHour,
+  onUpdateBrotherSize,
   onAddBrother,
   onDeleteBrother,
   onResetRoster,
@@ -82,7 +84,7 @@ export function RosterView({
       name: formattedName,
       group,
       year,
-      size: group === 'humanist' && size ? Number(size) : null,
+      size: size ? Number(size) : null,
       excludeFromAcolyte,
       preachedEucharisticHour: false,
       active: true,
@@ -375,7 +377,30 @@ export function RosterView({
                           {b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year}
                         </td>
                         <td className="py-2 px-3 text-right font-mono text-xs tabular-nums text-slate-700">
-                          {b.size !== null ? b.size : '—'}
+                          {onUpdateBrotherSize ? (
+                            <select
+                              aria-label={`Size for ${b.name}`}
+                              value={b.size !== null ? String(b.size) : ''}
+                              onChange={(e) =>
+                                onUpdateBrotherSize(
+                                  b.id,
+                                  e.target.value === '' ? null : Number(e.target.value),
+                                )
+                              }
+                              className="bg-transparent border border-transparent hover:border-slate-300 focus:border-indigo-600 rounded px-1 py-0.5 text-right font-mono text-xs text-slate-700 focus:outline-none cursor-pointer"
+                            >
+                              <option value="">—</option>
+                              <option value="3">3</option>
+                              <option value="2.5">2.5</option>
+                              <option value="2">2</option>
+                              <option value="1.5">1.5</option>
+                              <option value="1">1</option>
+                            </select>
+                          ) : b.size !== null ? (
+                            b.size
+                          ) : (
+                            '—'
+                          )}
                         </td>
                         <td className="py-2 px-3">
                           <button
@@ -492,22 +517,23 @@ export function RosterView({
             </div>
           </div>
 
-          {group === 'humanist' && (
-            <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700">Size (Altar Servers)</label>
-              <select
-                value={size}
-                onChange={(e) => setSize(e.target.value)}
-                className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
-              >
-                <option value="3">3</option>
-                <option value="2.5">2.5</option>
-                <option value="2">2</option>
-                <option value="1.5">1.5</option>
-                <option value="1">1</option>
-              </select>
-            </div>
-          )}
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-700">
+              Size (Altar Servers / Cross-Bearer)
+            </label>
+            <select
+              value={size}
+              onChange={(e) => setSize(e.target.value)}
+              className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
+            >
+              <option value="">Not set (—)</option>
+              <option value="3">3 (Tallest)</option>
+              <option value="2.5">2.5</option>
+              <option value="2">2</option>
+              <option value="1.5">1.5</option>
+              <option value="1">1</option>
+            </select>
+          </div>
 
           <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
             <input

@@ -1,7 +1,16 @@
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowDown,
+  ArrowLeftRight,
+  ArrowUp,
+  BookmarkPlus,
   Check,
   Copy,
   Download,
+  History,
+  LayoutGrid,
   Lock,
   MessageSquare,
   Palette,
@@ -11,11 +20,17 @@ import {
   Sparkles,
   Trash2,
   Type,
+  Undo2,
   Upload,
   Wand2,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import {
+  DesignVersionEntry,
+  ScheduleLeftSectionKey,
+  SheetColumnRatio,
+  SheetTextAlign,
+  SpecialLeftSectionKey,
   SpecialMassBorderStyle,
   SpecialMassDensity,
   SpecialMassDesignConfig,
@@ -25,6 +40,8 @@ import {
   SpecialMassHeaderStyle,
 } from '../types/liturgy';
 import {
+  DEFAULT_SCHEDULE_LEFT_ORDER,
+  DEFAULT_SPECIAL_LEFT_ORDER,
   generateOfflineLiturgicalDesign,
   LiturgicalSeasonMood,
   parseImportedDesignPresetJson,
@@ -32,14 +49,33 @@ import {
   SPECIAL_MASS_FONT_OPTIONS,
 } from '../utils/specialMassDesign';
 
+const SCHEDULE_SECTION_LABELS: Record<ScheduleLeftSectionKey, string> = {
+  homily: 'Homily',
+  altarServers: 'Altar Servers & Thurifer',
+  gifts: 'Gifts',
+  crossBearer: 'Cross-Bearer',
+  eucharisticHour: 'Eucharistic Hour',
+};
+
+const SPECIAL_SECTION_LABELS: Record<SpecialLeftSectionKey, string> = {
+  homily: 'Homily',
+  group: 'Altar Servers (Community)',
+  gifts: 'Gifts',
+};
+
 export interface SpecialMassFormatToolbarProps {
   design: SpecialMassDesignConfig;
+  sheetKind?: 'weekly' | 'special';
+  designHistory?: DesignVersionEntry[];
   readOnly: boolean;
   onUnlockReadOnly: () => void;
-  onChangeDesign: (nextDesign: SpecialMassDesignConfig, presetId?: string) => void;
+  onChangeDesign: (nextDesign: SpecialMassDesignConfig, presetId?: string, reason?: string) => void;
   onOpenFullStudio: () => void;
   onOpenGeneratorTab?: () => void;
+  onOpenLayoutTab?: () => void;
+  onOpenHistoryTab?: () => void;
   onOpenUploadModal?: () => void;
+  onUndoVersion?: () => void;
   onResetToOriginal?: () => void;
   hasCustomDesign?: boolean;
   onNotify?: (message: string) => void;
@@ -47,36 +83,48 @@ export interface SpecialMassFormatToolbarProps {
 
 export function SpecialMassFormatToolbar({
   design,
+  sheetKind = 'special',
+  designHistory = [],
   readOnly,
   onUnlockReadOnly,
   onChangeDesign,
   onOpenFullStudio,
   onOpenGeneratorTab,
+  onOpenLayoutTab,
+  onOpenHistoryTab,
   onOpenUploadModal,
+  onUndoVersion,
   onResetToOriginal,
   hasCustomDesign = false,
   onNotify,
 }: SpecialMassFormatToolbarProps) {
-  const patch = (partial: Partial<SpecialMassDesignConfig>) => {
+  const patch = (partial: Partial<SpecialMassDesignConfig>, reason = 'Edición en barra') => {
     if (readOnly) {
       onNotify?.('Documento en solo lectura. Pulsa "Editar" para modificar el formato.');
       return;
     }
-    onChangeDesign({ ...design, ...partial }, undefined);
+    onChangeDesign({ ...design, ...partial }, undefined, reason);
   };
+
+  const isUnderline =
+    design.titleUnderline ?? (sheetKind === 'weekly');
+  const isUppercase = (design.titleTransform ?? 'uppercase') === 'uppercase';
+  const headerAlign = design.headerAlign ?? 'center';
 
   return (
     <div className="no-print bg-slate-50 border border-slate-300 rounded-md px-3 py-2 flex flex-wrap items-center gap-2 text-xs shadow-xs">
-      <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+      {/* Primary & Body Fonts */}
+      <div className="flex flex-wrap items-center gap-1.5 pr-2 border-r border-slate-200">
         <Type className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
         <select
-          aria-label="Fuente (Barra de formato)"
+          aria-label="Fuente principal (Barra de formato)"
+          title="Fuente principal (Títulos y encabezados)"
           disabled={readOnly}
           value={design.fontFamily}
           onChange={(e) =>
-            patch({ fontFamily: e.target.value as SpecialMassFontFamily })
+            patch({ fontFamily: e.target.value as SpecialMassFontFamily }, `Fuente: ${e.target.value}`)
           }
-          className="bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-400 max-w-[175px]"
+          className="bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-400 max-w-[155px]"
         >
           {SPECIAL_MASS_FONT_OPTIONS.map((f) => (
             <option key={f.value} value={f.value}>
@@ -84,31 +132,111 @@ export function SpecialMassFormatToolbar({
             </option>
           ))}
         </select>
+
+        <select
+          aria-label="Fuente de cuerpo (Barra de formato)"
+          title="Fuente secundaria para tablas y texto"
+          disabled={readOnly}
+          value={design.bodyFontFamily ?? ''}
+          onChange={(e) =>
+            patch(
+              {
+                bodyFontFamily: e.target.value
+                  ? (e.target.value as SpecialMassFontFamily)
+                  : undefined,
+              },
+              e.target.value ? `Fuente cuerpo: ${e.target.value}` : 'Fuente única',
+            )
+          }
+          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-400 max-w-[140px]"
+        >
+          <option value="">Cuerpo: Igual</option>
+          {SPECIAL_MASS_FONT_OPTIONS.map((f) => (
+            <option key={`body-${f.value}`} value={f.value}>
+              Cuerpo: {f.value}
+            </option>
+          ))}
+        </select>
       </div>
 
-      {/* Title size A- / A+ */}
+      {/* Title size & styles (B / I / U / AA) */}
       <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
         <span className="text-[11px] font-medium text-slate-500">Título</span>
         <button
           type="button"
           disabled={readOnly}
           title="Reducir título"
-          onClick={() => patch({ titleSizePx: Math.max(20, design.titleSizePx - 1) })}
+          onClick={() => patch({ titleSizePx: Math.max(18, design.titleSizePx - 1) })}
           className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50 font-semibold"
         >
           A-
         </button>
-        <span className="w-7 text-center font-mono text-[11px] tabular-nums text-slate-800">
+        <span className="w-6 text-center font-mono text-[11px] tabular-nums text-slate-800">
           {design.titleSizePx}
         </span>
         <button
           type="button"
           disabled={readOnly}
           title="Agrandar título"
-          onClick={() => patch({ titleSizePx: Math.min(38, design.titleSizePx + 1) })}
+          onClick={() => patch({ titleSizePx: Math.min(40, design.titleSizePx + 1) })}
           className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50 font-semibold"
         >
           A+
+        </button>
+
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Título en negrita"
+          onClick={() => patch({ titleBold: !design.titleBold })}
+          className={`px-1.5 py-0.5 border rounded font-bold disabled:opacity-50 ${
+            design.titleBold
+              ? 'bg-indigo-700 border-indigo-700 text-white'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          B
+        </button>
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Título en cursiva"
+          onClick={() => patch({ titleItalic: !design.titleItalic })}
+          className={`px-1.5 py-0.5 border rounded italic font-serif disabled:opacity-50 ${
+            design.titleItalic
+              ? 'bg-indigo-700 border-indigo-700 text-white'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          I
+        </button>
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Subrayado del título"
+          onClick={() => patch({ titleUnderline: !isUnderline })}
+          className={`px-1.5 py-0.5 border rounded underline disabled:opacity-50 ${
+            isUnderline
+              ? 'bg-indigo-700 border-indigo-700 text-white'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          U
+        </button>
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Alternar mayúsculas en título"
+          onClick={() =>
+            patch({ titleTransform: isUppercase ? 'none' : 'uppercase' })
+          }
+          className={`px-1.5 py-0.5 border rounded text-[10px] font-semibold disabled:opacity-50 ${
+            isUppercase
+              ? 'bg-indigo-700 border-indigo-700 text-white'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          AA
         </button>
       </div>
 
@@ -119,7 +247,7 @@ export function SpecialMassFormatToolbar({
           type="button"
           disabled={readOnly}
           title="Reducir texto"
-          onClick={() => patch({ bodySizePx: Math.max(12, design.bodySizePx - 1) })}
+          onClick={() => patch({ bodySizePx: Math.max(11, design.bodySizePx - 1) })}
           className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50"
         >
           -
@@ -131,10 +259,54 @@ export function SpecialMassFormatToolbar({
           type="button"
           disabled={readOnly}
           title="Agrandar texto"
-          onClick={() => patch({ bodySizePx: Math.min(19, design.bodySizePx + 1) })}
+          onClick={() => patch({ bodySizePx: Math.min(20, design.bodySizePx + 1) })}
           className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50"
         >
           +
+        </button>
+      </div>
+
+      {/* Alignment & Column Swap quick buttons */}
+      <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
+        {(
+          [
+            { align: 'left', Icon: AlignLeft, title: 'Cabecera a la izquierda' },
+            { align: 'center', Icon: AlignCenter, title: 'Cabecera centrada' },
+            { align: 'right', Icon: AlignRight, title: 'Cabecera a la derecha' },
+          ] as const
+        ).map((item) => {
+          const AlignIcon = item.Icon;
+          return (
+            <button
+              key={item.align}
+              type="button"
+              disabled={readOnly}
+              title={item.title}
+              onClick={() => patch({ headerAlign: item.align })}
+              className={`p-1 border rounded disabled:opacity-50 ${
+                headerAlign === item.align
+                  ? 'bg-indigo-700 border-indigo-700 text-white'
+                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <AlignIcon className="w-3.5 h-3.5" />
+            </button>
+          );
+        })}
+
+        <button
+          type="button"
+          disabled={readOnly}
+          title="Intercambiar columna izquierda y derecha"
+          onClick={() => patch({ swapColumns: !design.swapColumns }, 'Intercambio de columnas')}
+          className={`inline-flex items-center gap-1 px-1.5 py-1 border rounded text-[11px] font-medium disabled:opacity-50 ${
+            design.swapColumns
+              ? 'bg-indigo-700 border-indigo-700 text-white'
+              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <ArrowLeftRight className="w-3 h-3" />
+          Izq↔Der
         </button>
       </div>
 
@@ -238,6 +410,37 @@ export function SpecialMassFormatToolbar({
             Desbloquear
           </button>
         )}
+        {onUndoVersion && designHistory.length > 0 && !readOnly && (
+          <button
+            type="button"
+            onClick={onUndoVersion}
+            title="Volver a la versión inmediatamente anterior"
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100"
+          >
+            <Undo2 className="w-3 h-3 text-indigo-700" />
+            Deshacer
+          </button>
+        )}
+        {onOpenHistoryTab && (
+          <button
+            type="button"
+            onClick={onOpenHistoryTab}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
+          >
+            <History className="w-3 h-3 text-indigo-700" />
+            Versiones ({designHistory.length})
+          </button>
+        )}
+        {onOpenLayoutTab && (
+          <button
+            type="button"
+            onClick={onOpenLayoutTab}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
+          >
+            <LayoutGrid className="w-3 h-3 text-indigo-700" />
+            Posición
+          </button>
+        )}
         {onResetToOriginal && hasCustomDesign && !readOnly && (
           <button
             type="button"
@@ -282,14 +485,16 @@ interface ChatTurn {
 
 interface SpecialMassDesignEditorProps {
   design: SpecialMassDesignConfig;
+  sheetKind?: 'weekly' | 'special';
   activePresetId?: string;
+  designHistory?: DesignVersionEntry[];
   scheduleTitle: string;
   daysCount: number;
   presets: SpecialMassDesignPreset[];
   readOnly: boolean;
-  initialTab?: 'formats' | 'editor' | 'generator';
+  initialTab?: 'formats' | 'editor' | 'layout' | 'generator' | 'history';
   onUnlockReadOnly: () => void;
-  onChangeDesign: (nextDesign: SpecialMassDesignConfig, presetId?: string) => void;
+  onChangeDesign: (nextDesign: SpecialMassDesignConfig, presetId?: string, reason?: string) => void;
   onSavePreset: (
     name: string,
     description: string | undefined,
@@ -299,23 +504,28 @@ interface SpecialMassDesignEditorProps {
   onDeletePreset: (presetId: string) => void;
   onOpenUploadModal?: () => void;
   onResetToOriginal?: () => void;
+  onRestoreVersion?: (versionId: string) => void;
+  onSaveCheckpoint?: (label?: string) => void;
   hasCustomDesign?: boolean;
   onNotify?: (message: string) => void;
 }
 
-type StudioTab = 'formats' | 'editor' | 'generator';
+type StudioTab = 'formats' | 'editor' | 'layout' | 'generator' | 'history';
 
 const QUICK_REFINEMENTS = [
   'Haz el título más grande y en dorado',
   'Usa papel marfil con tipografía Cinzel romana',
   'Cambia a tonos azul mariano con cabecera recuadro',
-  'Compacta el espaciado para varios días',
+  'Intercambia las columnas de lado',
+  'Mueve las notas arriba y tabla abajo',
   'Pon doble marco y bordes de tabla resaltados',
 ];
 
 export function SpecialMassDesignEditor({
   design,
+  sheetKind = 'special',
   activePresetId,
+  designHistory = [],
   scheduleTitle,
   daysCount,
   presets,
@@ -327,10 +537,13 @@ export function SpecialMassDesignEditor({
   onDeletePreset,
   onOpenUploadModal,
   onResetToOriginal,
+  onRestoreVersion,
+  onSaveCheckpoint,
   hasCustomDesign = false,
   onNotify,
 }: SpecialMassDesignEditorProps) {
   const [studioTab, setStudioTab] = useState<StudioTab>(initialTab);
+  const [checkpointLabel, setCheckpointLabel] = useState('');
 
   useEffect(() => {
     setStudioTab(initialTab);
@@ -357,12 +570,12 @@ export function SpecialMassDesignEditor({
     .reverse()
     .find((t) => t.role === 'assistant' && t.designSnapshot);
 
-  const patchDesign = (patch: Partial<SpecialMassDesignConfig>) => {
+  const patchDesign = (patch: Partial<SpecialMassDesignConfig>, reason = 'Edición manual') => {
     if (readOnly) {
       onNotify?.('Documento en solo lectura. Pulsa "Editar" para modificar el diseño.');
       return;
     }
-    onChangeDesign({ ...design, ...patch }, undefined);
+    onChangeDesign({ ...design, ...patch }, undefined, reason);
   };
 
   const handleSaveCurrentAsFormat = (e: React.FormEvent) => {
@@ -376,7 +589,7 @@ export function SpecialMassDesignEditor({
       'custom',
     );
     if (!readOnly) {
-      onChangeDesign(design, savedId);
+      onChangeDesign(design, savedId, `Formato: ${clean}`);
     }
     setNewFormatName('');
     setNewFormatDesc('');
@@ -397,7 +610,7 @@ export function SpecialMassDesignEditor({
       'custom',
     );
     if (!readOnly) {
-      onChangeDesign(parsed.design, savedId);
+      onChangeDesign(parsed.design, savedId, `Formato importado: ${parsed.name}`);
     }
     setImportJsonText('');
     setImportingJson(false);
@@ -516,7 +729,7 @@ export function SpecialMassDesignEditor({
         ...design,
         ...data.design,
       };
-      onChangeDesign(nextDesign, undefined);
+      onChangeDesign(nextDesign, undefined, `Diseño IA: ${data.presetName || 'Personalizado'}`);
       setChatTurns((prev) => [
         ...prev,
         {
@@ -572,7 +785,7 @@ export function SpecialMassDesignEditor({
       ...design,
       ...result.design,
     };
-    onChangeDesign(nextDesign, undefined);
+    onChangeDesign(nextDesign, undefined, `Diseño Local: ${result.presetName}`);
 
     const userMsg =
       promptText || `Generar diseño local (variación #${nextVariant})`;
@@ -619,12 +832,14 @@ export function SpecialMassDesignEditor({
               Volver al original
             </button>
           )}
-          <div className="flex items-center gap-1 bg-slate-200/70 p-0.5 rounded-md">
+          <div className="flex flex-wrap items-center gap-1 bg-slate-200/70 p-0.5 rounded-md">
             {(
               [
-                { id: 'generator', label: 'Chat IA & Diseño Offline' },
+                { id: 'generator', label: 'Chat IA & Offline' },
                 { id: 'formats', label: `Formatos (${presets.length})` },
-                { id: 'editor', label: 'Editar fuente y colores' },
+                { id: 'editor', label: 'Fuentes y Colores' },
+                { id: 'layout', label: 'Posición y Orden' },
+                { id: 'history', label: `Versiones (${designHistory.length})` },
               ] as const
             ).map((t) => (
               <button
@@ -825,7 +1040,7 @@ export function SpecialMassDesignEditor({
                       type="button"
                       disabled={readOnly}
                       onClick={() => {
-                        onChangeDesign(preset.design, preset.id);
+                        onChangeDesign(preset.design, preset.id, `Formato: ${preset.name}`);
                         onNotify?.(`Formato "${preset.name}" aplicado.`);
                       }}
                       className="text-left space-y-1.5 disabled:opacity-60 disabled:cursor-not-allowed"
@@ -886,21 +1101,22 @@ export function SpecialMassDesignEditor({
 
         {studioTab === 'editor' && (
           <div className="space-y-4">
-            {/* Typography & Sizes */}
+            {/* Dual Typography & Sizes */}
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-              <div className="md:col-span-4 space-y-1">
+              <div className="md:col-span-3 space-y-1">
                 <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700">
                   <Type className="w-3.5 h-3.5 text-indigo-700" />
-                  Fuente tipográfica
+                  Fuente principal (Títulos)
                 </label>
                 <select
                   aria-label="Fuente tipográfica de la hoja"
                   disabled={readOnly}
                   value={design.fontFamily}
                   onChange={(e) =>
-                    patchDesign({
-                      fontFamily: e.target.value as SpecialMassFontFamily,
-                    })
+                    patchDesign(
+                      { fontFamily: e.target.value as SpecialMassFontFamily },
+                      `Fuente: ${e.target.value}`,
+                    )
                   }
                   className="w-full bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100"
                 >
@@ -912,12 +1128,41 @@ export function SpecialMassDesignEditor({
                 </select>
               </div>
 
+              <div className="md:col-span-3 space-y-1">
+                <label className="flex items-center gap-1 text-[11px] font-semibold text-slate-700">
+                  <Type className="w-3.5 h-3.5 text-slate-500" />
+                  Fuente secundaria (Cuerpo/Tablas)
+                </label>
+                <select
+                  aria-label="Fuente secundaria para cuerpo"
+                  disabled={readOnly}
+                  value={design.bodyFontFamily ?? ''}
+                  onChange={(e) =>
+                    patchDesign(
+                      {
+                        bodyFontFamily: e.target.value
+                          ? (e.target.value as SpecialMassFontFamily)
+                          : undefined,
+                      },
+                      e.target.value ? `Fuente cuerpo: ${e.target.value}` : 'Fuente única',
+                    )
+                  }
+                  className="w-full bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100"
+                >
+                  <option value="">Usar fuente principal ({design.fontFamily})</option>
+                  {SPECIAL_MASS_FONT_OPTIONS.map((f) => (
+                    <option key={`ed-body-${f.value}`} value={f.value}>
+                      {f.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {(
                 [
-                  { key: 'titleSizePx', label: 'Título (px)', min: 20, max: 38 },
-                  { key: 'subtitleSizePx', label: 'Subtítulo (px)', min: 12, max: 22 },
-                  { key: 'headingSizePx', label: 'Secciones (px)', min: 15, max: 24 },
-                  { key: 'bodySizePx', label: 'Cuerpo (px)', min: 12, max: 19 },
+                  { key: 'titleSizePx', label: 'Título (px)', min: 18, max: 40 },
+                  { key: 'headingSizePx', label: 'Secciones (px)', min: 14, max: 26 },
+                  { key: 'bodySizePx', label: 'Cuerpo (px)', min: 11, max: 20 },
                 ] as const
               ).map((sz) => (
                 <div key={sz.key} className="md:col-span-2 space-y-1">
@@ -942,22 +1187,195 @@ export function SpecialMassDesignEditor({
               ))}
             </div>
 
+            {/* Extra Typography Controls: Bold, Italic, Underline, Case, Spacing, Align */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 bg-slate-50/70 p-2.5 rounded border border-slate-200">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-600">
+                  <span className="font-medium">Subtítulo (px)</span>
+                  <span className="font-mono tabular-nums font-semibold text-slate-900">
+                    {design.subtitleSizePx}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  disabled={readOnly}
+                  min={11}
+                  max={24}
+                  value={design.subtitleSizePx}
+                  onChange={(e) =>
+                    patchDesign({ subtitleSizePx: Number(e.target.value) })
+                  }
+                  className="w-full accent-indigo-700 cursor-pointer disabled:opacity-50"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <span className="block text-[11px] font-semibold text-slate-700">
+                  Estilo del título
+                </span>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => patchDesign({ titleBold: !design.titleBold })}
+                    className={`px-2 py-1 text-xs font-bold border rounded disabled:opacity-50 ${
+                      design.titleBold
+                        ? 'bg-indigo-700 border-indigo-700 text-white'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Negrita
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() => patchDesign({ titleItalic: !design.titleItalic })}
+                    className={`px-2 py-1 text-xs italic border rounded disabled:opacity-50 ${
+                      design.titleItalic
+                        ? 'bg-indigo-700 border-indigo-700 text-white'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Cursiva
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnly}
+                    onClick={() =>
+                      patchDesign({
+                        titleUnderline: !(
+                          design.titleUnderline ?? sheetKind === 'weekly'
+                        ),
+                      })
+                    }
+                    className={`px-2 py-1 text-xs underline border rounded disabled:opacity-50 ${
+                      (design.titleUnderline ?? sheetKind === 'weekly')
+                        ? 'bg-indigo-700 border-indigo-700 text-white'
+                        : 'bg-white border-slate-200 text-slate-700'
+                    }`}
+                  >
+                    Subr.
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Mayúsculas y tracking
+                </label>
+                <div className="grid grid-cols-2 gap-1">
+                  <select
+                    aria-label="Mayúsculas del título"
+                    disabled={readOnly}
+                    value={design.titleTransform ?? 'uppercase'}
+                    onChange={(e) =>
+                      patchDesign({
+                        titleTransform: e.target.value as 'uppercase' | 'capitalize' | 'none',
+                      })
+                    }
+                    className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px]"
+                  >
+                    <option value="uppercase">MAYÚS</option>
+                    <option value="capitalize">Capital</option>
+                    <option value="none">Normal</option>
+                  </select>
+                  <select
+                    aria-label="Espaciado entre letras"
+                    disabled={readOnly}
+                    value={design.letterSpacing ?? 'wide'}
+                    onChange={(e) =>
+                      patchDesign({
+                        letterSpacing: e.target.value as 'tight' | 'normal' | 'wide' | 'wider',
+                      })
+                    }
+                    className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px]"
+                  >
+                    <option value="tight">Compacto</option>
+                    <option value="normal">Normal</option>
+                    <option value="wide">Amplio</option>
+                    <option value="wider">Muy amplio</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <span className="block text-[11px] font-semibold text-slate-700">
+                  Alineación cabecera / notas
+                </span>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="Alineación de cabecera"
+                    disabled={readOnly}
+                    value={design.headerAlign ?? 'center'}
+                    onChange={(e) =>
+                      patchDesign({ headerAlign: e.target.value as SheetTextAlign })
+                    }
+                    className="flex-1 bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px]"
+                  >
+                    <option value="left">Cab: Izq</option>
+                    <option value="center">Cab: Centro</option>
+                    <option value="right">Cab: Der</option>
+                  </select>
+                  <select
+                    aria-label="Alineación de notas"
+                    disabled={readOnly}
+                    value={design.notesAlign ?? 'center'}
+                    onChange={(e) =>
+                      patchDesign({ notesAlign: e.target.value as SheetTextAlign })
+                    }
+                    className="flex-1 bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px]"
+                  >
+                    <option value="left">Notas: Izq</option>
+                    <option value="center">Notas: Centro</option>
+                    <option value="right">Notas: Der</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-600">
+                  <span className="font-medium">Esquinas hoja (px)</span>
+                  <span className="font-mono tabular-nums font-semibold text-slate-900">
+                    {design.borderRadiusPx ?? 2}px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  disabled={readOnly}
+                  min={0}
+                  max={20}
+                  value={design.borderRadiusPx ?? 2}
+                  onChange={(e) =>
+                    patchDesign({ borderRadiusPx: Number(e.target.value) })
+                  }
+                  className="w-full accent-indigo-700 cursor-pointer disabled:opacity-50"
+                />
+              </div>
+            </div>
+
             {/* Color Controls */}
             <div className="space-y-1.5">
               <div className="text-[11px] font-semibold text-slate-700">
                 Paleta de colores del documento
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2">
                 {(
                   [
-                    { key: 'titleColor', label: 'Título' },
-                    { key: 'subtitleColor', label: 'Subtítulo' },
-                    { key: 'textColor', label: 'Texto' },
-                    { key: 'accentColor', label: 'Acento' },
-                    { key: 'paperBgColor', label: 'Hoja' },
-                    { key: 'headerBgColor', label: 'Cabecera' },
-                    { key: 'tableTintColor', label: 'Tabla' },
-                    { key: 'borderColor', label: 'Marco' },
+                    { key: 'titleColor', label: 'Título', val: design.titleColor },
+                    {
+                      key: 'sectionHeadingColor',
+                      label: 'Secciones',
+                      val:
+                        design.sectionHeadingColor ??
+                        (sheetKind === 'weekly' ? design.accentColor : design.titleColor),
+                    },
+                    { key: 'subtitleColor', label: 'Subtítulo', val: design.subtitleColor },
+                    { key: 'textColor', label: 'Texto', val: design.textColor },
+                    { key: 'accentColor', label: 'Acento', val: design.accentColor },
+                    { key: 'paperBgColor', label: 'Hoja', val: design.paperBgColor },
+                    { key: 'headerBgColor', label: 'Cabecera', val: design.headerBgColor },
+                    { key: 'tableTintColor', label: 'Tabla', val: design.tableTintColor },
+                    { key: 'borderColor', label: 'Marco', val: design.borderColor },
                   ] as const
                 ).map((c) => (
                   <label
@@ -967,14 +1385,14 @@ export function SpecialMassDesignEditor({
                     <input
                       type="color"
                       disabled={readOnly}
-                      value={design[c.key]}
+                      value={c.val}
                       onChange={(e) => patchDesign({ [c.key]: e.target.value })}
                       className="w-5 h-5 rounded border-0 p-0 bg-transparent cursor-pointer shrink-0"
                     />
                     <div className="min-w-0">
                       <div className="font-medium text-slate-800 truncate">{c.label}</div>
                       <div className="font-mono text-[10px] text-slate-500 uppercase">
-                        {design[c.key]}
+                        {c.val}
                       </div>
                     </div>
                   </label>
@@ -1047,7 +1465,7 @@ export function SpecialMassDesignEditor({
 
               <div className="space-y-1">
                 <label className="block text-[11px] font-semibold text-slate-700">
-                  Espaciado
+                  Espaciado y márgenes
                 </label>
                 <select
                   aria-label="Espaciado"
@@ -1117,20 +1535,460 @@ export function SpecialMassDesignEditor({
                   }
                   className="rounded border-slate-300 text-indigo-700"
                 />
-                Resaltar bordes y cabecera de tabla diaria
+                Resaltar bordes y cabecera de tabla
               </label>
 
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStudioTab('layout')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                >
+                  <LayoutGrid className="w-3.5 h-3.5 text-indigo-700" />
+                  Mover posiciones →
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStudioTab('formats');
+                    setAddingFormat(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Guardar este estilo como formato
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {studioTab === 'layout' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-semibold text-slate-900">
+                  Posición libre de columnas, tablas y secciones
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  Reordena cualquier bloque de la hoja o cambia la proporción e intercambio de columnas.
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={() => {
-                  setStudioTab('formats');
-                  setAddingFormat(true);
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100"
+                disabled={readOnly}
+                onClick={() =>
+                  patchDesign(
+                    {
+                      swapColumns: false,
+                      columnRatio: sheetKind === 'weekly' ? '50-50' : '42-58',
+                      massTablePosition: 'top',
+                      specialMatrixPosition: 'middle',
+                      notesPosition: 'bottom',
+                      leftSectionOrder: [...DEFAULT_SCHEDULE_LEFT_ORDER],
+                      rightSectionOrder: ['week1', 'week2'],
+                      specialLeftOrder: [...DEFAULT_SPECIAL_LEFT_ORDER],
+                      paperPaddingScale: 'normal',
+                    },
+                    'Posiciones restablecidas',
+                  )
+                }
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-50"
               >
-                <Plus className="w-3.5 h-3.5" />
-                Guardar este estilo como formato
+                <RotateCcw className="w-3 h-3" />
+                Posiciones originales
               </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Orden de columnas principales
+                </label>
+                <button
+                  type="button"
+                  disabled={readOnly}
+                  onClick={() =>
+                    patchDesign(
+                      { swapColumns: !design.swapColumns },
+                      'Intercambio de columnas',
+                    )
+                  }
+                  className={`w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border disabled:opacity-50 ${
+                    design.swapColumns
+                      ? 'bg-indigo-700 border-indigo-700 text-white'
+                      : 'bg-white border-slate-200 text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  {design.swapColumns
+                    ? 'Invertidas (Lectores | Servicios)'
+                    : 'Normal (Servicios | Lectores)'}
+                </button>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Proporción de columnas
+                </label>
+                <select
+                  aria-label="Proporción de columnas"
+                  disabled={readOnly}
+                  value={design.columnRatio ?? (sheetKind === 'weekly' ? '50-50' : '42-58')}
+                  onChange={(e) =>
+                    patchDesign(
+                      { columnRatio: e.target.value as SheetColumnRatio },
+                      'Proporción de columnas',
+                    )
+                  }
+                  className="w-full bg-white border border-slate-200 rounded px-2 py-1.5 text-xs"
+                >
+                  <option value="50-50">50% / 50% (Simétrico)</option>
+                  <option value="42-58">42% / 58% (Más espacio Lectores)</option>
+                  <option value="58-42">58% / 42% (Más espacio Servicios)</option>
+                  <option value="35-65">35% / 65% (Lectores ancho)</option>
+                </select>
+              </div>
+
+              {sheetKind === 'weekly' ? (
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Posición de Mass Schedule
+                  </label>
+                  <select
+                    aria-label="Posición de Mass Schedule"
+                    disabled={readOnly}
+                    value={design.massTablePosition ?? 'top'}
+                    onChange={(e) =>
+                      patchDesign(
+                        { massTablePosition: e.target.value as 'top' | 'bottom' },
+                        'Posición Mass Schedule',
+                      )
+                    }
+                    className="w-full bg-white border border-slate-200 rounded px-2 py-1.5 text-xs"
+                  >
+                    <option value="top">Arriba (Encima de columnas)</option>
+                    <option value="bottom">Abajo (Debajo de columnas)</option>
+                  </select>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-semibold text-slate-700">
+                    Posición de Tabla Diaria
+                  </label>
+                  <select
+                    aria-label="Posición de Tabla Diaria"
+                    disabled={readOnly}
+                    value={design.specialMatrixPosition ?? 'middle'}
+                    onChange={(e) =>
+                      patchDesign(
+                        {
+                          specialMatrixPosition: e.target.value as 'above' | 'middle' | 'bottom',
+                        },
+                        'Posición tabla diaria',
+                      )
+                    }
+                    className="w-full bg-white border border-slate-200 rounded px-2 py-1.5 text-xs"
+                  >
+                    <option value="above">Arriba (Encima de columnas)</option>
+                    <option value="middle">En medio (Antes de Notes)</option>
+                    <option value="bottom">Al final (Debajo de Notes)</option>
+                  </select>
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-700">
+                  Posición de Notas y Márgenes
+                </label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    aria-label="Posición de Notas"
+                    disabled={readOnly}
+                    value={design.notesPosition ?? 'bottom'}
+                    onChange={(e) =>
+                      patchDesign(
+                        { notesPosition: e.target.value as 'top' | 'bottom' },
+                        'Posición de notas',
+                      )
+                    }
+                    className="bg-white border border-slate-200 rounded px-1.5 py-1.5 text-xs"
+                  >
+                    <option value="bottom">Notas: Pie</option>
+                    <option value="top">Notas: Arriba</option>
+                  </select>
+                  <select
+                    aria-label="Márgenes de hoja"
+                    disabled={readOnly}
+                    value={design.paperPaddingScale ?? 'normal'}
+                    onChange={(e) =>
+                      patchDesign({
+                        paperPaddingScale: e.target.value as 'compact' | 'normal' | 'wide',
+                      })
+                    }
+                    className="bg-white border border-slate-200 rounded px-1.5 py-1.5 text-xs"
+                  >
+                    <option value="compact">Margen: Estrecho</option>
+                    <option value="normal">Margen: Normal</option>
+                    <option value="wide">Margen: Amplio</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Reordering of Blocks */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+              <div className="border border-slate-200 rounded-md p-3 bg-slate-50/70 space-y-2">
+                <div className="text-[11px] font-semibold text-slate-800">
+                  Orden vertical — Columna de Servicios (Homily, Altar Servers, Gifts...)
+                </div>
+                <div className="space-y-1.5">
+                  {(() => {
+                    const order =
+                      sheetKind === 'weekly'
+                        ? (design.leftSectionOrder?.length
+                            ? design.leftSectionOrder
+                            : DEFAULT_SCHEDULE_LEFT_ORDER)
+                        : (design.specialLeftOrder?.length
+                            ? design.specialLeftOrder
+                            : DEFAULT_SPECIAL_LEFT_ORDER);
+
+                    const moveItem = (idx: number, dir: -1 | 1) => {
+                      const targetIdx = idx + dir;
+                      if (targetIdx < 0 || targetIdx >= order.length) return;
+                      const nextOrder = [...order];
+                      const [moved] = nextOrder.splice(idx, 1);
+                      nextOrder.splice(targetIdx, 0, moved);
+                      if (sheetKind === 'weekly') {
+                        patchDesign(
+                          { leftSectionOrder: nextOrder as ScheduleLeftSectionKey[] },
+                          'Reordenar bloques',
+                        );
+                      } else {
+                        patchDesign(
+                          { specialLeftOrder: nextOrder as SpecialLeftSectionKey[] },
+                          'Reordenar bloques',
+                        );
+                      }
+                    };
+
+                    return order.map((key, idx) => (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs"
+                      >
+                        <span className="font-medium text-slate-800">
+                          {idx + 1}.{' '}
+                          {sheetKind === 'weekly'
+                            ? SCHEDULE_SECTION_LABELS[key as ScheduleLeftSectionKey]
+                            : SPECIAL_SECTION_LABELS[key as SpecialLeftSectionKey]}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            disabled={readOnly || idx === 0}
+                            onClick={() => moveItem(idx, -1)}
+                            title="Subir bloque"
+                            className="p-1 border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            <ArrowUp className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={readOnly || idx === order.length - 1}
+                            onClick={() => moveItem(idx, 1)}
+                            title="Bajar bloque"
+                            className="p-1 border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-40"
+                          >
+                            <ArrowDown className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                    ));
+                  })()}
+                </div>
+              </div>
+
+              {sheetKind === 'weekly' && (
+                <div className="border border-slate-200 rounded-md p-3 bg-slate-50/70 space-y-2">
+                  <div className="text-[11px] font-semibold text-slate-800">
+                    Orden vertical — Columna de Lectores (Semana 1 y Semana 2)
+                  </div>
+                  <div className="space-y-1.5">
+                    {(() => {
+                      const rOrder: Array<'week1' | 'week2'> =
+                        design.rightSectionOrder?.length === 2
+                          ? design.rightSectionOrder
+                          : ['week1', 'week2'];
+                      const labels: Record<'week1' | 'week2', string> = {
+                        week1: 'Semana 1 (Readers + Prayers)',
+                        week2: 'Semana 2 (Siguiente semana + Prayers)',
+                      };
+                      const swapReaders = () => {
+                        patchDesign(
+                          { rightSectionOrder: [rOrder[1], rOrder[0]] },
+                          'Intercambiar semanas de lectores',
+                        );
+                      };
+                      return (
+                        <>
+                          {rOrder.map((rk, idx) => (
+                            <div
+                              key={rk}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-white border border-slate-200 rounded text-xs"
+                            >
+                              <span className="font-medium text-slate-800">
+                                {idx + 1}. {labels[rk]}
+                              </span>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            disabled={readOnly}
+                            onClick={swapReaders}
+                            className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            <ArrowLeftRight className="w-3 h-3" />
+                            Intercambiar orden Semana 1 ↔ Semana 2
+                          </button>
+                        </>
+                      );
+                    })()}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {studioTab === 'history' && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="text-xs font-semibold text-slate-900">
+                  Historial de versiones de diseño (siempre puedes volver atrás o al Original)
+                </h4>
+                <p className="text-[11px] text-slate-500">
+                  Cada cambio importante guarda una copia automática aquí. Restaurar una versión guarda primero la actual.
+                </p>
+              </div>
+              {onResetToOriginal && (
+                <button
+                  type="button"
+                  disabled={readOnly || !hasCustomDesign}
+                  onClick={onResetToOriginal}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Volver al Diseño Original
+                </button>
+              )}
+            </div>
+
+            {onSaveCheckpoint && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  onSaveCheckpoint(checkpointLabel.trim() || undefined);
+                  setCheckpointLabel('');
+                }}
+                className="flex flex-wrap items-center gap-2 p-2.5 bg-slate-50 border border-slate-200 rounded-md"
+              >
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  value={checkpointLabel}
+                  onChange={(e) => setCheckpointLabel(e.target.value)}
+                  placeholder="Nombre opcional para guardar este punto (ej. Versión antes de cambiar colores)..."
+                  maxLength={70}
+                  className="flex-1 min-w-[220px] bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-600"
+                />
+                <button
+                  type="submit"
+                  disabled={readOnly}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-700 rounded hover:bg-indigo-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" />
+                  Guardar versión actual
+                </button>
+              </form>
+            )}
+
+            <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+              {/* Always show Original as permanent anchor */}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border border-slate-200 bg-slate-50">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-slate-900">
+                    Diseño Original Clásico ({sheetKind === 'weekly' ? 'Ordo 2026 Sorts Mill Goudy' : 'Plantilla Base'})
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Siempre disponible como punto de partida intacto
+                  </div>
+                </div>
+                {onResetToOriginal && (
+                  <button
+                    type="button"
+                    disabled={readOnly || !hasCustomDesign}
+                    onClick={onResetToOriginal}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 disabled:opacity-45"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    {hasCustomDesign ? 'Restaurar Original' : 'Activo ahora'}
+                  </button>
+                )}
+              </div>
+
+              {designHistory.length === 0 ? (
+                <div className="text-xs text-slate-500 py-4 text-center border border-dashed border-slate-200 rounded-md">
+                  Aún no hay versiones anteriores guardadas en esta hoja. Al cambiar fuente, colores, posición o usar el diseñador IA/Offline se irán guardando aquí.
+                </div>
+              ) : (
+                designHistory.map((ver) => (
+                  <div
+                    key={ver.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50/70"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-900 truncate">
+                          {ver.label}
+                        </span>
+                        {ver.design && (
+                          <span className="inline-flex items-center gap-1">
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border border-slate-300"
+                              style={{ backgroundColor: ver.design.titleColor }}
+                            />
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border border-slate-300"
+                              style={{ backgroundColor: ver.design.accentColor }}
+                            />
+                            <span
+                              className="w-2.5 h-2.5 rounded-full border border-slate-300"
+                              style={{ backgroundColor: ver.design.paperBgColor }}
+                            />
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {new Date(ver.savedAtIso).toLocaleString()} ·{' '}
+                        {ver.design ? `${ver.design.fontFamily} (${ver.design.bodySizePx}px)` : 'Original clásico'}
+                      </div>
+                    </div>
+                    {onRestoreVersion && (
+                      <button
+                        type="button"
+                        disabled={readOnly}
+                        onClick={() => onRestoreVersion(ver.id)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+                      >
+                        <Undo2 className="w-3 h-3" />
+                        Restaurar esta versión
+                      </button>
+                    )}
+                  </div>
+                ))
+              )}
             </div>
           </div>
         )}
@@ -1250,7 +2108,11 @@ export function SpecialMassDesignEditor({
                                 disabled={readOnly}
                                 onClick={() => {
                                   if (turn.designSnapshot) {
-                                    onChangeDesign(turn.designSnapshot, undefined);
+                                    onChangeDesign(
+                                      turn.designSnapshot,
+                                      undefined,
+                                      `${turn.source === 'ai' ? 'IA' : 'Local'}: ${turn.presetName || 'Diseño'}`,
+                                    );
                                     onNotify?.(`Versión "${turn.presetName}" reaplicada.`);
                                   }
                                 }}
@@ -1367,7 +2229,7 @@ export function SpecialMassDesignEditor({
                         snap,
                         lastAssistantTurn.source ?? 'ai',
                       );
-                      if (!readOnly) onChangeDesign(snap, savedId);
+                      if (!readOnly) onChangeDesign(snap, savedId, 'Formato guardado');
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-50 whitespace-nowrap"
                   >

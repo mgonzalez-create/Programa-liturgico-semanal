@@ -10,6 +10,7 @@ import {
   FolderOpen,
   FolderPlus,
   History,
+  LayoutGrid,
   Lock,
   Palette,
   Pencil,
@@ -21,17 +22,21 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Undo2,
   Upload,
   Users,
   Wand2,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { ReactNode, useMemo, useState } from 'react';
 import {
   Brother,
   ExemptionGroup,
   LiturgicalRule,
   Priest,
+  SheetColumnRatio,
+  SheetTextAlign,
+  SpecialLeftSectionKey,
   SpecialMassDay,
   SpecialMassDesignConfig,
   SpecialMassDesignPreset,
@@ -48,9 +53,13 @@ import { formatHomilyDateLabel, parseIsoDate } from '../utils/liturgicalCalendar
 import { formatSheetName } from '../utils/schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from '../utils/serviceStats';
 import {
+  areDesignsEqual,
+  cloneDesignConfig,
   createDefaultDesignConfig,
+  DEFAULT_SPECIAL_LEFT_ORDER,
   generateOfflineLiturgicalDesign,
   getFontCssStack,
+  pushDesignHistorySnapshot,
   resolveScheduleDesign,
 } from '../utils/specialMassDesign';
 import {
@@ -222,7 +231,9 @@ export function SpecialMassesView({
 
   // Design studio, Docs/Slides toolbar & Upload modal UI state
   const [designStudioOpen, setDesignStudioOpen] = useState(false);
-  const [designStudioInitialTab, setDesignStudioInitialTab] = useState<'formats' | 'editor' | 'generator'>('generator');
+  const [designStudioInitialTab, setDesignStudioInitialTab] = useState<
+    'formats' | 'editor' | 'layout' | 'generator' | 'history'
+  >('generator');
   const [toolbarOpen, setToolbarOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadModalMode, setUploadModalMode] = useState<'schedule' | 'design'>('schedule');
@@ -272,6 +283,15 @@ export function SpecialMassesView({
   const activeDesign = useMemo(
     () => resolveScheduleDesign(activeSchedule),
     [activeSchedule],
+  );
+  const originalBaselineDesign = useMemo(
+    () => createDefaultDesignConfig(activeSchedule?.accentColor ?? 'crimson'),
+    [activeSchedule?.accentColor],
+  );
+  const designHistory = activeSchedule?.designHistory ?? [];
+  const hasCustomDesign = Boolean(
+    activeSchedule?.design &&
+      !areDesignsEqual(activeSchedule.design, originalBaselineDesign),
   );
 
   const folderScopes: RuleAndExemptionScope[] = useMemo(
@@ -483,6 +503,102 @@ export function SpecialMassesView({
       return false;
     }
     return true;
+  };
+
+  const updateScheduleDesign = (
+    nextDesign: SpecialMassDesignConfig | undefined,
+    presetId?: string,
+    reason?: string,
+  ) => {
+    if (!activeSchedule || !guardWritable()) return;
+    if (
+      areDesignsEqual(activeSchedule.design, nextDesign) &&
+      activeSchedule.designPresetId === presetId
+    ) {
+      return;
+    }
+    const cleanReason = reason?.trim() || 'Cambio de diseño';
+    const coalesceMs =
+      cleanReason === 'Edición manual' || cleanReason === 'Edición en barra'
+        ? 4000
+        : 0;
+    const snapshotLabel = activeSchedule.design
+      ? `Antes de: ${cleanReason}`
+      : 'Plantilla base';
+    const nextHistory = pushDesignHistorySnapshot(
+      activeSchedule.designHistory,
+      activeSchedule.design ?? originalBaselineDesign,
+      activeSchedule.designPresetId,
+      snapshotLabel,
+      coalesceMs,
+    );
+    onSaveSchedule({
+      ...activeSchedule,
+      design: cloneDesignConfig(nextDesign),
+      designPresetId: presetId,
+      designHistory: nextHistory,
+      updatedAtIso: new Date().toISOString(),
+    });
+  };
+
+  const handleResetToOriginalDesign = () => {
+    if (!activeSchedule || !guardWritable()) return;
+    updateScheduleDesign(undefined, undefined, 'Restaurar plantilla base');
+    onNotify?.('Diseño base original restaurado.');
+  };
+
+  const handleUndoDesign = () => {
+    if (!activeSchedule || !guardWritable()) return;
+    const history = activeSchedule.designHistory ?? [];
+    if (history.length === 0) return;
+    const [target, ...rest] = history;
+    onSaveSchedule({
+      ...activeSchedule,
+      design: cloneDesignConfig(target.design),
+      designPresetId: target.designPresetId,
+      designHistory: rest,
+      updatedAtIso: new Date().toISOString(),
+    });
+    onNotify?.('Diseño revertido a la versión anterior.');
+  };
+
+  const handleRestoreDesignVersion = (versionId: string) => {
+    if (!activeSchedule || !guardWritable()) return;
+    const target = (activeSchedule.designHistory ?? []).find((v) => v.id === versionId);
+    if (!target) return;
+    const nextHistory = pushDesignHistorySnapshot(
+      activeSchedule.designHistory,
+      activeSchedule.design ?? originalBaselineDesign,
+      activeSchedule.designPresetId,
+      'Antes de restaurar versión',
+      0,
+    );
+    onSaveSchedule({
+      ...activeSchedule,
+      design: cloneDesignConfig(target.design),
+      designPresetId: target.designPresetId,
+      designHistory: nextHistory,
+      updatedAtIso: new Date().toISOString(),
+    });
+    onNotify?.(`Versión "${target.label}" restaurada.`);
+  };
+
+  const handleSaveDesignCheckpoint = (label?: string) => {
+    if (!activeSchedule || !guardWritable()) return;
+    const clean = label?.trim() || 'Punto guardado manualmente';
+    const nextHistory = pushDesignHistorySnapshot(
+      activeSchedule.designHistory,
+      activeSchedule.design ?? originalBaselineDesign,
+      activeSchedule.designPresetId,
+      clean,
+      0,
+    );
+    onSaveSchedule({
+      ...activeSchedule,
+      designHistory: nextHistory,
+      updatedAtIso: new Date().toISOString(),
+    });
+    onNotify?.(`Versión "${clean}" guardada en el historial.`);
   };
 
   const handleCreateScheduleSubmit = (e: React.FormEvent) => {
@@ -955,13 +1071,7 @@ export function SpecialMassesView({
       }}
       onSaveDesignPreset={onSaveDesignPreset}
       onApplyDesignToActive={(nextDesign, presetId) => {
-        if (!activeSchedule) return;
-        onSaveSchedule({
-          ...activeSchedule,
-          design: nextDesign,
-          designPresetId: presetId,
-          updatedAtIso: new Date().toISOString(),
-        });
+        updateScheduleDesign(nextDesign, presetId, 'Diseño subido / pegado');
       }}
       onNotify={onNotify}
     />
@@ -2432,12 +2542,7 @@ export function SpecialMassesView({
                         seasonMood: 'auto',
                         variantIndex: nextSeed,
                       });
-                      onSaveSchedule({
-                        ...activeSchedule,
-                        design: res.design,
-                        designPresetId: undefined,
-                        updatedAtIso: new Date().toISOString(),
-                      });
+                      updateScheduleDesign(res.design, undefined, `Diseño Local: ${res.presetName}`);
                       onNotify?.(`Diseño offline "${res.presetName}" aplicado.`);
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
@@ -2449,7 +2554,7 @@ export function SpecialMassesView({
                   <button
                     type="button"
                     onClick={() => {
-                      if (designStudioOpen && designStudioInitialTab !== 'generator') {
+                      if (designStudioOpen && (designStudioInitialTab === 'formats' || designStudioInitialTab === 'editor')) {
                         setDesignStudioOpen(false);
                       } else {
                         setDesignStudioInitialTab('formats');
@@ -2457,13 +2562,53 @@ export function SpecialMassesView({
                       }
                     }}
                     className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                      designStudioOpen && designStudioInitialTab !== 'generator'
+                      designStudioOpen && (designStudioInitialTab === 'formats' || designStudioInitialTab === 'editor')
                         ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
                         : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                     }`}
                   >
                     <Palette className="w-3.5 h-3.5 text-indigo-700" />
                     Formatos y Editor
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (designStudioOpen && designStudioInitialTab === 'layout') {
+                        setDesignStudioOpen(false);
+                      } else {
+                        setDesignStudioInitialTab('layout');
+                        setDesignStudioOpen(true);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                      designStudioOpen && designStudioInitialTab === 'layout'
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5 text-indigo-700" />
+                    Posición
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (designStudioOpen && designStudioInitialTab === 'history') {
+                        setDesignStudioOpen(false);
+                      } else {
+                        setDesignStudioInitialTab('history');
+                        setDesignStudioOpen(true);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                      designStudioOpen && designStudioInitialTab === 'history'
+                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <History className="w-3.5 h-3.5 text-indigo-700" />
+                    Versiones ({designHistory.length})
                   </button>
 
                   <button
@@ -2478,6 +2623,29 @@ export function SpecialMassesView({
                     <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-700" />
                     {toolbarOpen ? 'Ocultar barra' : 'Barra de herramientas'}
                   </button>
+
+                  {designHistory.length > 0 && !isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={handleUndoDesign}
+                      title="Volver a la versión inmediatamente anterior"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      <Undo2 className="w-3.5 h-3.5 text-indigo-700" />
+                      Deshacer
+                    </button>
+                  )}
+
+                  {hasCustomDesign && !isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={handleResetToOriginalDesign}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Diseño original
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2601,17 +2769,13 @@ export function SpecialMassesView({
             {toolbarOpen && (
               <SpecialMassFormatToolbar
                 design={activeDesign}
+                sheetKind="special"
+                designHistory={designHistory}
                 readOnly={isReadOnly}
                 onUnlockReadOnly={handleUnlockEdit}
-                onChangeDesign={(nextDesign, presetId) => {
-                  if (!guardWritable()) return;
-                  onSaveSchedule({
-                    ...activeSchedule,
-                    design: nextDesign,
-                    designPresetId: presetId,
-                    updatedAtIso: new Date().toISOString(),
-                  });
-                }}
+                onChangeDesign={(nextDesign, presetId, reason) =>
+                  updateScheduleDesign(nextDesign, presetId, reason)
+                }
                 onOpenFullStudio={() => {
                   setDesignStudioInitialTab('editor');
                   setDesignStudioOpen(true);
@@ -2620,6 +2784,17 @@ export function SpecialMassesView({
                   setDesignStudioInitialTab('generator');
                   setDesignStudioOpen(true);
                 }}
+                onOpenLayoutTab={() => {
+                  setDesignStudioInitialTab('layout');
+                  setDesignStudioOpen(true);
+                }}
+                onOpenHistoryTab={() => {
+                  setDesignStudioInitialTab('history');
+                  setDesignStudioOpen(true);
+                }}
+                onUndoVersion={handleUndoDesign}
+                onResetToOriginal={handleResetToOriginalDesign}
+                hasCustomDesign={hasCustomDesign}
                 onOpenUploadModal={() => {
                   setUploadModalMode('design');
                   setUploadModalOpen(true);
@@ -2631,24 +2806,24 @@ export function SpecialMassesView({
             {designStudioOpen && (
               <SpecialMassDesignEditor
                 design={activeDesign}
+                sheetKind="special"
                 activePresetId={activeSchedule.designPresetId}
+                designHistory={designHistory}
                 scheduleTitle={activeSchedule.title}
                 daysCount={activeSchedule.days.length}
                 presets={designPresets}
                 readOnly={isReadOnly}
                 initialTab={designStudioInitialTab}
                 onUnlockReadOnly={handleUnlockEdit}
-                onChangeDesign={(nextDesign, presetId) => {
-                  if (!guardWritable()) return;
-                  onSaveSchedule({
-                    ...activeSchedule,
-                    design: nextDesign,
-                    designPresetId: presetId,
-                    updatedAtIso: new Date().toISOString(),
-                  });
-                }}
+                onChangeDesign={(nextDesign, presetId, reason) =>
+                  updateScheduleDesign(nextDesign, presetId, reason)
+                }
                 onSavePreset={onSaveDesignPreset}
                 onDeletePreset={onDeleteDesignPreset}
+                onResetToOriginal={handleResetToOriginalDesign}
+                onRestoreVersion={handleRestoreDesignVersion}
+                onSaveCheckpoint={handleSaveDesignCheckpoint}
+                hasCustomDesign={hasCustomDesign}
                 onOpenUploadModal={() => {
                   setUploadModalMode('schedule');
                   setUploadModalOpen(true);
@@ -2658,61 +2833,57 @@ export function SpecialMassesView({
             )}
 
             {/* Printable Special Liturgy Sheet styled dynamically via activeDesign */}
-            <div
-              className={`print-sheet print-design-frame rounded-sm overflow-x-auto transition-colors ${
-                activeDesign.density === 'compact'
-                  ? 'px-5 py-6 md:px-8 md:py-7'
-                  : activeDesign.density === 'airy'
-                    ? 'px-7 py-10 md:px-12 md:py-12'
-                    : 'px-6 py-8 md:px-10 md:py-10'
-              }`}
-              style={{
-                fontFamily: getFontCssStack(activeDesign.fontFamily),
-                backgroundColor: activeDesign.paperBgColor,
-                color: activeDesign.textColor,
-                borderStyle:
-                  activeDesign.borderStyle === 'none'
-                    ? 'none'
-                    : activeDesign.borderStyle === 'double'
-                      ? 'double'
-                      : 'solid',
-                borderWidth:
-                  activeDesign.borderStyle === 'none'
-                    ? '0px'
-                    : activeDesign.borderStyle === 'double'
-                      ? '4px'
-                      : activeDesign.borderStyle === 'ornate'
-                        ? '2px'
-                        : '1px',
-                borderColor: activeDesign.borderColor,
-                boxShadow:
-                  activeDesign.borderStyle === 'ornate'
-                    ? `inset 0 0 0 4px ${activeDesign.paperBgColor}, inset 0 0 0 6px ${activeDesign.accentColor}40`
-                    : undefined,
-              }}
-            >
-              <div
-                className={`min-w-[680px] max-w-[860px] mx-auto ${
-                  activeDesign.density === 'compact'
-                    ? 'space-y-3.5'
-                    : activeDesign.density === 'airy'
-                      ? 'space-y-7'
-                      : 'space-y-5'
-                }`}
-              >
-                {/* Header */}
+            {(() => {
+              const headerFontCss = getFontCssStack(activeDesign.fontFamily);
+              const bodyFontCss = activeDesign.bodyFontFamily
+                ? getFontCssStack(activeDesign.bodyFontFamily)
+                : headerFontCss;
+              const alignCls = (align?: SheetTextAlign) =>
+                align === 'left'
+                  ? 'text-left'
+                  : align === 'right'
+                    ? 'text-right'
+                    : 'text-center';
+              const headerAlignCls = alignCls(activeDesign.headerAlign);
+              const notesAlignCls = alignCls(activeDesign.notesAlign);
+              const titleLetterSpacing =
+                activeDesign.letterSpacing === 'tight'
+                  ? '-0.02em'
+                  : activeDesign.letterSpacing === 'wide'
+                    ? '0.09em'
+                    : '0.02em';
+              const sectionColor = activeDesign.sectionHeadingColor ?? activeDesign.titleColor;
+              const paperPaddingCls =
+                activeDesign.paperPaddingScale === 'compact'
+                  ? 'px-4 py-5 md:px-6 md:py-6'
+                  : activeDesign.paperPaddingScale === 'wide'
+                    ? 'px-8 py-10 md:px-14 md:py-12'
+                    : activeDesign.density === 'compact'
+                      ? 'px-5 py-6 md:px-8 md:py-7'
+                      : activeDesign.density === 'airy'
+                        ? 'px-7 py-10 md:px-12 md:py-12'
+                        : 'px-6 py-8 md:px-10 md:py-10';
+              const getColumnSpans = (ratio?: SheetColumnRatio): [string, string] => {
+                if (ratio === '50-50') return ['col-span-6', 'col-span-6'];
+                if (ratio === '58-42') return ['col-span-7', 'col-span-5'];
+                if (ratio === '35-65') return ['col-span-4', 'col-span-8'];
+                return ['col-span-5', 'col-span-7'];
+              };
+              const [leftColSpan, rightColSpan] = getColumnSpans(activeDesign.columnRatio);
+
+              const headerBlock = (
                 <div
-                  className={`text-center space-y-1.5 leading-tight rounded-sm transition-colors ${
+                  className={`${headerAlignCls} space-y-1.5 leading-tight rounded-sm transition-colors ${
                     activeDesign.headerStyle === 'framed-banner'
                       ? 'px-5 py-4 border'
                       : activeDesign.headerStyle === 'top-band'
                         ? 'px-5 py-4 border-t-4 border-b'
                         : ''
                   }`}
-                  style={
-                    activeDesign.headerStyle === 'minimal'
-                      ? undefined
-                      : {
+                  style={{
+                    fontFamily: headerFontCss,
+                    ...(activeDesign.headerStyle !== 'minimal'
+                      ? {
                           backgroundColor: activeDesign.headerBgColor,
                           borderColor: activeDesign.borderColor,
                           borderTopColor:
@@ -2720,7 +2891,8 @@ export function SpecialMassesView({
                               ? activeDesign.accentColor
                               : activeDesign.borderColor,
                         }
-                  }
+                      : {}),
+                  }}
                 >
                   {activeDesign.mottoTop.trim() && (
                     <p
@@ -2765,18 +2937,42 @@ export function SpecialMassesView({
                     style={{
                       fontSize: `${activeDesign.titleSizePx}px`,
                       color: activeDesign.titleColor,
+                      fontFamily: headerFontCss,
+                      letterSpacing: titleLetterSpacing,
                     }}
-                    className={`print:hidden w-full text-center font-normal tracking-wide uppercase bg-transparent border border-transparent focus:outline-none ${
+                    className={`print:hidden w-full ${headerAlignCls} ${
+                      activeDesign.titleBold ? 'font-bold' : 'font-normal'
+                    } ${activeDesign.titleItalic ? 'italic' : ''} ${
+                      (activeDesign.titleTransform ?? 'uppercase') === 'uppercase'
+                        ? 'uppercase'
+                        : ''
+                    } ${
+                      activeDesign.titleUnderline
+                        ? 'underline underline-offset-4 decoration-[1.25px]'
+                        : ''
+                    } bg-transparent border border-transparent focus:outline-none ${
                       isReadOnly
                         ? 'cursor-default'
                         : 'hover:border-slate-300/70 focus:border-slate-400'
                     }`}
                   />
                   <h2
-                    className="hidden print:block w-full text-center font-normal tracking-wide uppercase"
+                    className={`hidden print:block w-full ${headerAlignCls} ${
+                      activeDesign.titleBold ? 'font-bold' : 'font-normal'
+                    } ${activeDesign.titleItalic ? 'italic' : ''} ${
+                      (activeDesign.titleTransform ?? 'uppercase') === 'uppercase'
+                        ? 'uppercase'
+                        : ''
+                    } ${
+                      activeDesign.titleUnderline
+                        ? 'underline underline-offset-4 decoration-[1.25px]'
+                        : ''
+                    }`}
                     style={{
                       fontSize: `${activeDesign.titleSizePx}px`,
                       color: activeDesign.titleColor,
+                      fontFamily: headerFontCss,
+                      letterSpacing: titleLetterSpacing,
                     }}
                   >
                     {activeSchedule.title}
@@ -2784,7 +2980,16 @@ export function SpecialMassesView({
 
                   {/* Ornamental Divider Flourish */}
                   {activeDesign.flourishStyle === 'classic-cross' && (
-                    <div className="flex justify-center pt-0.5 pb-1" aria-hidden="true">
+                    <div
+                      className={`flex pt-0.5 pb-1 ${
+                        activeDesign.headerAlign === 'left'
+                          ? 'justify-start'
+                          : activeDesign.headerAlign === 'right'
+                            ? 'justify-end'
+                            : 'justify-center'
+                      }`}
+                      aria-hidden="true"
+                    >
                       <svg
                         width="360"
                         height="18"
@@ -2812,7 +3017,13 @@ export function SpecialMassesView({
 
                   {activeDesign.flourishStyle === 'double-rule' && (
                     <div
-                      className="mx-auto w-72 max-w-full pt-1 pb-1.5 space-y-1"
+                      className={`w-72 max-w-full pt-1 pb-1.5 space-y-1 ${
+                        activeDesign.headerAlign === 'left'
+                          ? 'mr-auto'
+                          : activeDesign.headerAlign === 'right'
+                            ? 'ml-auto'
+                            : 'mx-auto'
+                      }`}
                       aria-hidden="true"
                     >
                       <div
@@ -2827,7 +3038,16 @@ export function SpecialMassesView({
                   )}
 
                   {activeDesign.flourishStyle === 'minimal-line' && (
-                    <div className="mx-auto w-44 max-w-full pt-1 pb-1.5" aria-hidden="true">
+                    <div
+                      className={`w-44 max-w-full pt-1 pb-1.5 ${
+                        activeDesign.headerAlign === 'left'
+                          ? 'mr-auto'
+                          : activeDesign.headerAlign === 'right'
+                            ? 'ml-auto'
+                            : 'mx-auto'
+                      }`}
+                      aria-hidden="true"
+                    >
                       <div
                         className="h-[1.5px]"
                         style={{ backgroundColor: activeDesign.accentColor }}
@@ -2854,14 +3074,14 @@ export function SpecialMassesView({
                           fontSize: `${activeDesign.subtitleSizePx}px`,
                           color: activeDesign.subtitleColor,
                         }}
-                        className={`print:hidden w-full text-center italic bg-transparent border border-transparent focus:outline-none ${
+                        className={`print:hidden w-full ${headerAlignCls} italic bg-transparent border border-transparent focus:outline-none ${
                           isReadOnly
                             ? 'cursor-default'
                             : 'hover:border-slate-300/70 focus:border-slate-400'
                         }`}
                       />
                       <p
-                        className="hidden print:block w-full text-center italic"
+                        className={`hidden print:block w-full ${headerAlignCls} italic`}
                         style={{
                           fontSize: `${activeDesign.subtitleSizePx}px`,
                           color: activeDesign.subtitleColor,
@@ -2872,7 +3092,7 @@ export function SpecialMassesView({
                     </>
                   ) : (
                     <p
-                      className="w-full text-center italic"
+                      className={`w-full ${headerAlignCls} italic`}
                       style={{
                         fontSize: `${activeDesign.subtitleSizePx}px`,
                         color: activeDesign.subtitleColor,
@@ -2882,577 +3102,661 @@ export function SpecialMassesView({
                     </p>
                   )}
                 </div>
+              );
 
-                {/* Main 2-Column Layout */}
-                <div
-                  className="grid grid-cols-12 gap-8 pt-3 items-start"
-                  style={{ fontSize: `${activeDesign.bodySizePx}px` }}
-                >
-                  {/* Left Column: Homily, Altar Servers (Community), Gifts */}
+              const leftSectionsMap: Record<SpecialLeftSectionKey, ReactNode> = {
+                homily: (
                   <div
-                    className={`col-span-5 ${
-                      activeDesign.density === 'compact'
-                        ? 'space-y-4'
-                        : activeDesign.density === 'airy'
-                          ? 'space-y-7'
-                          : 'space-y-6'
+                    key="homily"
+                    className={`space-y-1 ${
+                      isSingleDayView && displayedHomilies.length === 0
+                        ? 'print:hidden'
+                        : ''
                     }`}
                   >
-                    {/* Homily */}
-                    <div
-                      className={`space-y-1 ${
-                        isSingleDayView && displayedHomilies.length === 0
-                          ? 'print:hidden'
-                          : ''
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2 pb-1">
-                        <span
-                          className="font-bold underline underline-offset-4 decoration-[1.25px]"
-                          style={{
-                            fontSize: `${activeDesign.headingSizePx}px`,
-                            color: activeDesign.titleColor,
-                            textDecorationColor: activeDesign.accentColor,
+                    <div className="flex items-center justify-between gap-2 pb-1">
+                      <span
+                        className="font-bold underline underline-offset-4 decoration-[1.25px]"
+                        style={{
+                          fontSize: `${activeDesign.headingSizePx}px`,
+                          color: sectionColor,
+                          fontFamily: headerFontCss,
+                          textDecorationColor: activeDesign.accentColor,
+                        }}
+                      >
+                        Homily
+                      </span>
+                      {!isReadOnly && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!guardWritable()) return;
+                            onSaveSchedule({
+                              ...activeSchedule,
+                              homilies: [
+                                ...activeSchedule.homilies,
+                                {
+                                  id: `xmas-hom-${Date.now()}`,
+                                  date: focusedDay?.isoDate ?? activeSchedule.startDate,
+                                  priest: 'T.B.D.',
+                                },
+                              ],
+                              updatedAtIso: new Date().toISOString(),
+                            });
                           }}
+                          className="no-print inline-flex items-center gap-1 text-[11px] font-sans font-medium text-indigo-700 hover:underline"
                         >
-                          Homily
-                        </span>
-                        {!isReadOnly && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!guardWritable()) return;
-                              onSaveSchedule({
-                                ...activeSchedule,
-                                homilies: [
-                                  ...activeSchedule.homilies,
-                                  {
-                                    id: `xmas-hom-${Date.now()}`,
-                                    date: focusedDay?.isoDate ?? activeSchedule.startDate,
-                                    priest: 'T.B.D.',
-                                  },
-                                ],
-                                updatedAtIso: new Date().toISOString(),
-                              });
-                            }}
-                            className="no-print inline-flex items-center gap-1 text-[11px] font-sans font-medium text-indigo-700 hover:underline"
-                          >
-                            <CalendarPlus className="w-3 h-3" />
-                            Añadir
-                          </button>
-                        )}
-                      </div>
+                          <CalendarPlus className="w-3 h-3" />
+                          Añadir
+                        </button>
+                      )}
+                    </div>
 
-                      {displayedHomilies.length === 0 ? (
-                        <div className="print:hidden text-[14px] italic opacity-55">
-                          {isSingleDayView
-                            ? 'Sin homilía este día'
-                            : 'Sin homilías programadas'}
-                        </div>
-                      ) : (
-                        displayedHomilies.map((h) => (
-                          <div
-                            key={h.id}
-                            className="group flex items-center justify-between gap-2"
-                            style={{ fontSize: `${activeDesign.bodySizePx}px` }}
+                    {displayedHomilies.length === 0 ? (
+                      <div className="print:hidden text-[14px] italic opacity-55">
+                        {isSingleDayView
+                          ? 'Sin homilía este día'
+                          : 'Sin homilías programadas'}
+                      </div>
+                    ) : (
+                      displayedHomilies.map((h) => (
+                        <div
+                          key={h.id}
+                          className="group flex items-center justify-between gap-2"
+                          style={{ fontSize: `${activeDesign.bodySizePx}px` }}
+                        >
+                          <label
+                            className={`relative font-bold tabular-nums shrink-0 ${
+                              isReadOnly ? 'cursor-default' : 'cursor-pointer'
+                            }`}
                           >
-                            <label
-                              className={`relative font-bold tabular-nums shrink-0 ${
-                                isReadOnly ? 'cursor-default' : 'cursor-pointer'
-                              }`}
-                            >
-                              <span className={isReadOnly ? '' : 'hover:underline'}>
-                                {formatHomilyDateLabel(h.date)}
-                              </span>
-                              {!isReadOnly && (
-                                <input
-                                  type="date"
-                                  value={h.date}
-                                  min={activeSchedule.startDate}
-                                  max={activeSchedule.endDate}
-                                  onChange={(e) => {
-                                    if (!guardWritable() || !e.target.value) return;
-                                    onSaveSchedule({
-                                      ...activeSchedule,
-                                      homilies: activeSchedule.homilies.map((item) =>
-                                        item.id === h.id
-                                          ? { ...item, date: e.target.value }
-                                          : item,
-                                      ),
-                                      updatedAtIso: new Date().toISOString(),
-                                    });
-                                  }}
-                                  className="no-print absolute inset-0 opacity-0 cursor-pointer"
-                                />
-                              )}
-                            </label>
-                            <div className="flex items-center gap-1 flex-1 min-w-0">
-                              <select
-                                aria-label={`Homily priest ${h.date}`}
-                                disabled={isReadOnly}
-                                value={h.priest}
+                            <span className={isReadOnly ? '' : 'hover:underline'}>
+                              {formatHomilyDateLabel(h.date)}
+                            </span>
+                            {!isReadOnly && (
+                              <input
+                                type="date"
+                                value={h.date}
+                                min={activeSchedule.startDate}
+                                max={activeSchedule.endDate}
                                 onChange={(e) => {
-                                  if (!guardWritable()) return;
+                                  if (!guardWritable() || !e.target.value) return;
                                   onSaveSchedule({
                                     ...activeSchedule,
                                     homilies: activeSchedule.homilies.map((item) =>
                                       item.id === h.id
-                                        ? { ...item, priest: e.target.value }
+                                        ? { ...item, date: e.target.value }
                                         : item,
                                     ),
                                     updatedAtIso: new Date().toISOString(),
                                   });
                                 }}
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
-                                  isReadOnly
-                                    ? 'cursor-default'
-                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
-                                }`}
-                              >
-                                <option value="T.B.D.">T.B.D.</option>
-                                {h.priest &&
-                                  h.priest !== 'T.B.D.' &&
-                                  !eligibleHomilyPriests.some(
-                                    (p) => p.name === h.priest,
-                                  ) && <option value={h.priest}>{h.priest}</option>}
-                                {eligibleHomilyPriests.map((p) => (
-                                  <option key={p.id} value={p.name}>
-                                    {p.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <span
-                                className="hidden print:inline-block w-full px-1 py-0.5"
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                              >
-                                {h.priest}
-                              </span>
-                              {!isReadOnly && (
-                                <button
-                                  type="button"
-                                  aria-label="Eliminar homilía"
-                                  onClick={() => {
-                                    if (!guardWritable()) return;
-                                    onSaveSchedule({
-                                      ...activeSchedule,
-                                      homilies: activeSchedule.homilies.filter(
-                                        (item) => item.id !== h.id,
-                                      ),
-                                      updatedAtIso: new Date().toISOString(),
-                                    });
-                                  }}
-                                  className="no-print opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 font-sans text-xs px-1"
-                                >
-                                  ×
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-
-                    {/* Altar Servers -> Community (synced to focused day & group) */}
-                    {focusedDay && (
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between gap-2">
-                          <span
-                            className="font-bold underline underline-offset-4 decoration-[1.25px]"
-                            style={{
-                              fontSize: `${activeDesign.headingSizePx}px`,
-                              color: activeDesign.titleColor,
-                              textDecorationColor: activeDesign.accentColor,
-                            }}
-                          >
-                            Altar Servers
-                          </span>
-                          <span className="no-print text-[11px] font-sans text-indigo-800 font-medium">
-                            {focusedDay.weekdayLabel} {focusedDay.dayNumber} ·{' '}
-                            {focusedGroup?.label ?? ''}
-                          </span>
-                        </div>
-
-                        <div className="space-y-1">
-                          <div
-                            className="font-bold pb-0.5 underline underline-offset-4 decoration-[1.25px]"
-                            style={{
-                              fontSize: `${Math.max(15, activeDesign.headingSizePx - 1)}px`,
-                            }}
-                          >
-                            Community
-                          </div>
-
-                          {/* Cross-Bearer */}
-                          <div className="grid grid-cols-12 items-center">
-                            <span className="col-span-5 font-bold">Cross-Bearer</span>
-                            <div className="col-span-7">
-                              <select
-                                aria-label="Cross-Bearer"
-                                disabled={isReadOnly}
-                                value={focusedDay.crossBearer}
-                                onChange={(e) =>
-                                  handleAssignDayRole(
-                                    focusedDay,
-                                    'crossBearer',
-                                    e.target.value,
-                                  )
-                                }
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
-                                  isReadOnly
-                                    ? 'cursor-default'
-                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
-                                }`}
-                              >
-                                <option value=""> </option>
-                                {getEligibleOptionsForDay(
-                                  activeSchedule,
-                                  focusedDay,
-                                  'crossBearer',
-                                  focusedDay.crossBearer,
-                                ).map((opt) => (
-                                  <option key={opt.brother.id} value={opt.brother.name}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                              <span
-                                className="hidden print:inline-block w-full px-1 py-0.5"
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                              >
-                                {focusedDay.crossBearer.trim()
-                                  ? formatSheetName(
-                                      resolveCanonicalBrotherName(
-                                        focusedDay.crossBearer,
-                                        brothers,
-                                      ) ?? focusedDay.crossBearer,
-                                    )
-                                  : ''}
-                              </span>
-                            </div>
-                          </div>
-
-                          {/* Altar Server 1 & 2 from the day's Group */}
-                          <div className="grid grid-cols-12 items-center">
-                            <span className="col-span-5 font-bold">Altar Server</span>
-                            <span className="col-span-7 px-1 py-0.5">
-                              {focusedGroup?.acolytes[0]
-                                ? formatSheetName(
-                                    resolveCanonicalBrotherName(
-                                      focusedGroup.acolytes[0],
-                                      brothers,
-                                    ) ?? focusedGroup.acolytes[0],
-                                  )
-                                : '—'}
-                            </span>
-                          </div>
-                          <div className="grid grid-cols-12 items-center">
-                            <span className="col-span-5 font-bold">Altar Server</span>
-                            <span className="col-span-7 px-1 py-0.5">
-                              {focusedGroup?.acolytes[1]
-                                ? formatSheetName(
-                                    resolveCanonicalBrotherName(
-                                      focusedGroup.acolytes[1],
-                                      brothers,
-                                    ) ?? focusedGroup.acolytes[1],
-                                  )
-                                : '—'}
-                            </span>
-                          </div>
-
-                          {/* Thurifer */}
-                          <div className="grid grid-cols-12 items-center">
-                            <span className="col-span-5 font-bold">Thurifer</span>
-                            <div className="col-span-7">
-                              <select
-                                aria-label="Thurifer"
-                                disabled={isReadOnly}
-                                value={focusedDay.thurifer}
-                                onChange={(e) =>
-                                  handleAssignDayRole(
-                                    focusedDay,
-                                    'thurifer',
-                                    e.target.value,
-                                  )
-                                }
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
-                                  isReadOnly
-                                    ? 'cursor-default'
-                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
-                                }`}
-                              >
-                                <option value=""> </option>
-                                {getEligibleOptionsForDay(
-                                  activeSchedule,
-                                  focusedDay,
-                                  'thurifer',
-                                  focusedDay.thurifer,
-                                ).map((opt) => (
-                                  <option key={opt.brother.id} value={opt.brother.name}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                              <span
-                                className="hidden print:inline-block w-full px-1 py-0.5"
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                              >
-                                {focusedDay.thurifer.trim()
-                                  ? formatSheetName(
-                                      resolveCanonicalBrotherName(
-                                        focusedDay.thurifer,
-                                        brothers,
-                                      ) ?? focusedDay.thurifer,
-                                    )
-                                  : ''}
-                              </span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Gifts (2 slots, mixed Humanists & Novices allowed) */}
-                        <div className="pt-2 space-y-0.5">
-                          <div className="grid grid-cols-12 items-center">
-                            <span
-                              className="col-span-5 font-bold"
+                                className="no-print absolute inset-0 opacity-0 cursor-pointer"
+                              />
+                            )}
+                          </label>
+                          <div className="flex items-center gap-1 flex-1 min-w-0">
+                            <select
+                              aria-label={`Homily priest ${h.date}`}
+                              disabled={isReadOnly}
+                              value={h.priest}
+                              onChange={(e) => {
+                                if (!guardWritable()) return;
+                                onSaveSchedule({
+                                  ...activeSchedule,
+                                  homilies: activeSchedule.homilies.map((item) =>
+                                    item.id === h.id
+                                      ? { ...item, priest: e.target.value }
+                                      : item,
+                                  ),
+                                  updatedAtIso: new Date().toISOString(),
+                                });
+                              }}
                               style={{
-                                fontSize: `${Math.max(15, activeDesign.headingSizePx - 1)}px`,
-                                color: activeDesign.titleColor,
+                                fontSize: `${activeDesign.bodySizePx}px`,
+                                color: activeDesign.textColor,
+                              }}
+                              className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                isReadOnly
+                                  ? 'cursor-default'
+                                  : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                              }`}
+                            >
+                              <option value="T.B.D.">T.B.D.</option>
+                              {h.priest &&
+                                h.priest !== 'T.B.D.' &&
+                                !eligibleHomilyPriests.some(
+                                  (p) => p.name === h.priest,
+                                ) && <option value={h.priest}>{h.priest}</option>}
+                              {eligibleHomilyPriests.map((p) => (
+                                <option key={p.id} value={p.name}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </select>
+                            <span
+                              className="hidden print:inline-block w-full px-1 py-0.5"
+                              style={{
+                                fontSize: `${activeDesign.bodySizePx}px`,
+                                color: activeDesign.textColor,
                               }}
                             >
-                              <span
-                                className="underline underline-offset-4 decoration-[1.25px]"
-                                style={{ textDecorationColor: activeDesign.accentColor }}
-                              >
-                                Gifts
-                              </span>
+                              {h.priest}
                             </span>
-                            <div className="col-span-7">
-                              <select
-                                aria-label="Gifts 1"
-                                disabled={isReadOnly}
-                                value={focusedDay.gifts[0]}
-                                onChange={(e) =>
-                                  handleAssignDayRole(focusedDay, 'gift0', e.target.value)
-                                }
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
+                            {!isReadOnly && (
+                              <button
+                                type="button"
+                                aria-label="Eliminar homilía"
+                                onClick={() => {
+                                  if (!guardWritable()) return;
+                                  onSaveSchedule({
+                                    ...activeSchedule,
+                                    homilies: activeSchedule.homilies.filter(
+                                      (item) => item.id !== h.id,
+                                    ),
+                                    updatedAtIso: new Date().toISOString(),
+                                  });
                                 }}
-                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
-                                  isReadOnly
-                                    ? 'cursor-default'
-                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
-                                }`}
+                                className="no-print opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 font-sans text-xs px-1"
                               >
-                                <option value=""> </option>
-                                {getEligibleOptionsForDay(
-                                  activeSchedule,
-                                  focusedDay,
-                                  'gift0',
-                                  focusedDay.gifts[0],
-                                ).map((opt) => (
-                                  <option key={opt.brother.id} value={opt.brother.name}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                              <span
-                                className="hidden print:inline-block w-full px-1 py-0.5"
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                              >
-                                {focusedDay.gifts[0]?.trim()
-                                  ? formatSheetName(
-                                      resolveCanonicalBrotherName(
-                                        focusedDay.gifts[0],
-                                        brothers,
-                                      ) ?? focusedDay.gifts[0],
-                                    )
-                                  : ''}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-12 items-center">
-                            <span className="col-span-5" />
-                            <div className="col-span-7">
-                              <select
-                                aria-label="Gifts 2"
-                                disabled={isReadOnly}
-                                value={focusedDay.gifts[1]}
-                                onChange={(e) =>
-                                  handleAssignDayRole(focusedDay, 'gift1', e.target.value)
-                                }
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                                className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
-                                  isReadOnly
-                                    ? 'cursor-default'
-                                    : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
-                                }`}
-                              >
-                                <option value=""> </option>
-                                {getEligibleOptionsForDay(
-                                  activeSchedule,
-                                  focusedDay,
-                                  'gift1',
-                                  focusedDay.gifts[1],
-                                ).map((opt) => (
-                                  <option key={opt.brother.id} value={opt.brother.name}>
-                                    {opt.label}
-                                  </option>
-                                ))}
-                              </select>
-                              <span
-                                className="hidden print:inline-block w-full px-1 py-0.5"
-                                style={{
-                                  fontSize: `${activeDesign.bodySizePx}px`,
-                                  color: activeDesign.textColor,
-                                }}
-                              >
-                                {focusedDay.gifts[1]?.trim()
-                                  ? formatSheetName(
-                                      resolveCanonicalBrotherName(
-                                        focusedDay.gifts[1],
-                                        brothers,
-                                      ) ?? focusedDay.gifts[1],
-                                    )
-                                  : ''}
-                              </span>
-                            </div>
+                                ×
+                              </button>
+                            )}
                           </div>
                         </div>
-                      </div>
+                      ))
                     )}
                   </div>
-
-                  {/* Right Column: Readers (mixed Humanists & Novices allowed) */}
-                  <div className="col-span-7 space-y-2">
-                    <div
-                      className="text-left font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
-                      style={{
-                        fontSize: `${activeDesign.headingSizePx}px`,
-                        color: activeDesign.titleColor,
-                        textDecorationColor: activeDesign.accentColor,
-                      }}
-                    >
-                      Readers
+                ),
+                group: focusedDay ? (
+                  <div key="group" className="space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className="font-bold underline underline-offset-4 decoration-[1.25px]"
+                        style={{
+                          fontSize: `${activeDesign.headingSizePx}px`,
+                          color: sectionColor,
+                          fontFamily: headerFontCss,
+                          textDecorationColor: activeDesign.accentColor,
+                        }}
+                      >
+                        Altar Servers
+                      </span>
+                      <span className="no-print text-[11px] font-sans text-indigo-800 font-medium">
+                        {focusedDay.weekdayLabel} {focusedDay.dayNumber} ·{' '}
+                        {focusedGroup?.label ?? ''}
+                      </span>
                     </div>
 
-                    <div
-                      className={
-                        activeDesign.density === 'compact'
-                          ? 'space-y-0.5'
-                          : activeDesign.density === 'airy'
-                            ? 'space-y-2'
-                            : 'space-y-1'
-                      }
-                      style={{ fontSize: `${activeDesign.bodySizePx}px` }}
-                    >
-                      {visibleDays.map((day) => {
-                        const isFocused = focusedDay?.isoDate === day.isoDate;
-                        const markerIdx = getDayIndexForMarker(day.weekdayLabel);
-                        const opts1 = getEligibleOptionsForDay(
-                          activeSchedule,
-                          day,
-                          'reader1',
-                          day.reader1,
-                          markerIdx,
-                        );
-                        const opts2 =
-                          day.reader2 !== undefined
-                            ? getEligibleOptionsForDay(
-                                activeSchedule,
-                                day,
-                                'reader2',
-                                day.reader2,
-                              )
-                            : [];
+                    <div className="space-y-1">
+                      <div
+                        className="font-bold pb-0.5 underline underline-offset-4 decoration-[1.25px]"
+                        style={{
+                          fontSize: `${Math.max(15, activeDesign.headingSizePx - 1)}px`,
+                          color: activeDesign.subtitleColor,
+                        }}
+                      >
+                        Community
+                      </div>
 
-                        return (
-                          <div
-                            key={day.isoDate}
-                            onClick={() => setFocusedDayIso(day.isoDate)}
-                            style={
-                              isFocused
-                                ? { backgroundColor: activeDesign.tableTintColor }
-                                : undefined
+                      {/* Cross-Bearer */}
+                      <div className="grid grid-cols-12 items-center">
+                        <span className="col-span-5 font-bold">Cross-Bearer</span>
+                        <div className="col-span-7">
+                          <select
+                            aria-label="Cross-Bearer"
+                            disabled={isReadOnly}
+                            value={focusedDay.crossBearer}
+                            onChange={(e) =>
+                              handleAssignDayRole(
+                                focusedDay,
+                                'crossBearer',
+                                e.target.value,
+                              )
                             }
-                            className={`rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
-                              isFocused ? 'print:bg-transparent' : 'hover:opacity-95'
+                            style={{
+                              fontSize: `${activeDesign.bodySizePx}px`,
+                              color: activeDesign.textColor,
+                            }}
+                            className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                              isReadOnly
+                                ? 'cursor-default'
+                                : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
                             }`}
                           >
-                            <div className="flex items-start gap-2">
-                              <span className="w-[82px] shrink-0 font-bold leading-snug">
-                                {day.weekdayLabel}
-                              </span>
-                              <span className="w-[24px] shrink-0 font-bold text-center tabular-nums leading-snug">
-                                {day.dayNumber}
-                              </span>
-                              <div className="flex-1 min-w-0 space-y-0.5">
-                                {day.feastLabel && (
-                                  <div
-                                    className="italic font-bold leading-tight"
-                                    style={{
-                                      fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
-                                      color: activeDesign.titleColor,
-                                    }}
+                            <option value=""> </option>
+                            {getEligibleOptionsForDay(
+                              activeSchedule,
+                              focusedDay,
+                              'crossBearer',
+                              focusedDay.crossBearer,
+                            ).map((opt) => (
+                              <option key={opt.brother.id} value={opt.brother.name}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <span
+                            className="hidden print:inline-block w-full px-1 py-0.5"
+                            style={{
+                              fontSize: `${activeDesign.bodySizePx}px`,
+                              color: activeDesign.textColor,
+                            }}
+                          >
+                            {focusedDay.crossBearer.trim()
+                              ? formatSheetName(
+                                  resolveCanonicalBrotherName(
+                                    focusedDay.crossBearer,
+                                    brothers,
+                                  ) ?? focusedDay.crossBearer,
+                                )
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Altar Server 1 & 2 from the day's Group */}
+                      <div className="grid grid-cols-12 items-center">
+                        <span className="col-span-5 font-bold">Altar Server</span>
+                        <span className="col-span-7 px-1 py-0.5">
+                          {focusedGroup?.acolytes[0]
+                            ? formatSheetName(
+                                resolveCanonicalBrotherName(
+                                  focusedGroup.acolytes[0],
+                                  brothers,
+                                ) ?? focusedGroup.acolytes[0],
+                              )
+                            : '—'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-12 items-center">
+                        <span className="col-span-5 font-bold">Altar Server</span>
+                        <span className="col-span-7 px-1 py-0.5">
+                          {focusedGroup?.acolytes[1]
+                            ? formatSheetName(
+                                resolveCanonicalBrotherName(
+                                  focusedGroup.acolytes[1],
+                                  brothers,
+                                ) ?? focusedGroup.acolytes[1],
+                              )
+                            : '—'}
+                        </span>
+                      </div>
+
+                      {/* Thurifer */}
+                      <div className="grid grid-cols-12 items-center">
+                        <span className="col-span-5 font-bold">Thurifer</span>
+                        <div className="col-span-7">
+                          <select
+                            aria-label="Thurifer"
+                            disabled={isReadOnly}
+                            value={focusedDay.thurifer}
+                            onChange={(e) =>
+                              handleAssignDayRole(
+                                focusedDay,
+                                'thurifer',
+                                e.target.value,
+                              )
+                            }
+                            style={{
+                              fontSize: `${activeDesign.bodySizePx}px`,
+                              color: activeDesign.textColor,
+                            }}
+                            className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                              isReadOnly
+                                ? 'cursor-default'
+                                : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                            }`}
+                          >
+                            <option value=""> </option>
+                            {getEligibleOptionsForDay(
+                              activeSchedule,
+                              focusedDay,
+                              'thurifer',
+                              focusedDay.thurifer,
+                            ).map((opt) => (
+                              <option key={opt.brother.id} value={opt.brother.name}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <span
+                            className="hidden print:inline-block w-full px-1 py-0.5"
+                            style={{
+                              fontSize: `${activeDesign.bodySizePx}px`,
+                              color: activeDesign.textColor,
+                            }}
+                          >
+                            {focusedDay.thurifer.trim()
+                              ? formatSheetName(
+                                  resolveCanonicalBrotherName(
+                                    focusedDay.thurifer,
+                                    brothers,
+                                  ) ?? focusedDay.thurifer,
+                                )
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : null,
+                gifts: focusedDay ? (
+                  <div key="gifts" className="space-y-0.5">
+                    <div className="grid grid-cols-12 items-center">
+                      <span
+                        className="col-span-5 font-bold"
+                        style={{
+                          fontSize: `${Math.max(15, activeDesign.headingSizePx - 1)}px`,
+                          color: sectionColor,
+                          fontFamily: headerFontCss,
+                        }}
+                      >
+                        <span
+                          className="underline underline-offset-4 decoration-[1.25px]"
+                          style={{ textDecorationColor: activeDesign.accentColor }}
+                        >
+                          Gifts
+                        </span>
+                      </span>
+                      <div className="col-span-7">
+                        <select
+                          aria-label="Gifts 1"
+                          disabled={isReadOnly}
+                          value={focusedDay.gifts[0]}
+                          onChange={(e) =>
+                            handleAssignDayRole(focusedDay, 'gift0', e.target.value)
+                          }
+                          style={{
+                            fontSize: `${activeDesign.bodySizePx}px`,
+                            color: activeDesign.textColor,
+                          }}
+                          className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                            isReadOnly
+                              ? 'cursor-default'
+                              : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                          }`}
+                        >
+                          <option value=""> </option>
+                          {getEligibleOptionsForDay(
+                            activeSchedule,
+                            focusedDay,
+                            'gift0',
+                            focusedDay.gifts[0],
+                          ).map((opt) => (
+                            <option key={opt.brother.id} value={opt.brother.name}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <span
+                          className="hidden print:inline-block w-full px-1 py-0.5"
+                          style={{
+                            fontSize: `${activeDesign.bodySizePx}px`,
+                            color: activeDesign.textColor,
+                          }}
+                        >
+                          {focusedDay.gifts[0]?.trim()
+                            ? formatSheetName(
+                                resolveCanonicalBrotherName(
+                                  focusedDay.gifts[0],
+                                  brothers,
+                                ) ?? focusedDay.gifts[0],
+                              )
+                            : ''}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-12 items-center">
+                      <span className="col-span-5" />
+                      <div className="col-span-7">
+                        <select
+                          aria-label="Gifts 2"
+                          disabled={isReadOnly}
+                          value={focusedDay.gifts[1]}
+                          onChange={(e) =>
+                            handleAssignDayRole(focusedDay, 'gift1', e.target.value)
+                          }
+                          style={{
+                            fontSize: `${activeDesign.bodySizePx}px`,
+                            color: activeDesign.textColor,
+                          }}
+                          className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                            isReadOnly
+                              ? 'cursor-default'
+                              : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                          }`}
+                        >
+                          <option value=""> </option>
+                          {getEligibleOptionsForDay(
+                            activeSchedule,
+                            focusedDay,
+                            'gift1',
+                            focusedDay.gifts[1],
+                          ).map((opt) => (
+                            <option key={opt.brother.id} value={opt.brother.name}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </select>
+                        <span
+                          className="hidden print:inline-block w-full px-1 py-0.5"
+                          style={{
+                            fontSize: `${activeDesign.bodySizePx}px`,
+                            color: activeDesign.textColor,
+                          }}
+                        >
+                          {focusedDay.gifts[1]?.trim()
+                            ? formatSheetName(
+                                resolveCanonicalBrotherName(
+                                  focusedDay.gifts[1],
+                                  brothers,
+                                ) ?? focusedDay.gifts[1],
+                              )
+                            : ''}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : null,
+              };
+
+              const effectiveLeftOrder = activeDesign.specialLeftOrder?.length
+                ? [
+                    ...activeDesign.specialLeftOrder,
+                    ...DEFAULT_SPECIAL_LEFT_ORDER.filter(
+                      (k) => !activeDesign.specialLeftOrder?.includes(k),
+                    ),
+                  ]
+                : DEFAULT_SPECIAL_LEFT_ORDER;
+
+              const leftColumnElement = (
+                <div
+                  key="special-services-col"
+                  className={`${leftColSpan} ${
+                    activeDesign.density === 'compact'
+                      ? 'space-y-4'
+                      : activeDesign.density === 'airy'
+                        ? 'space-y-7'
+                        : 'space-y-6'
+                  }`}
+                >
+                  {effectiveLeftOrder.map((secKey) => leftSectionsMap[secKey])}
+                </div>
+              );
+
+              const rightColumnElement = (
+                <div key="special-readers-col" className={`${rightColSpan} space-y-2`}>
+                  <div
+                    className="text-left font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
+                    style={{
+                      fontSize: `${activeDesign.headingSizePx}px`,
+                      color: sectionColor,
+                      fontFamily: headerFontCss,
+                      textDecorationColor: activeDesign.accentColor,
+                    }}
+                  >
+                    Readers
+                  </div>
+
+                  <div
+                    className={
+                      activeDesign.density === 'compact'
+                        ? 'space-y-0.5'
+                        : activeDesign.density === 'airy'
+                          ? 'space-y-2'
+                          : 'space-y-1'
+                    }
+                    style={{ fontSize: `${activeDesign.bodySizePx}px` }}
+                  >
+                    {visibleDays.map((day) => {
+                      const isFocused = focusedDay?.isoDate === day.isoDate;
+                      const markerIdx = getDayIndexForMarker(day.weekdayLabel);
+                      const opts1 = getEligibleOptionsForDay(
+                        activeSchedule,
+                        day,
+                        'reader1',
+                        day.reader1,
+                        markerIdx,
+                      );
+                      const opts2 =
+                        day.reader2 !== undefined
+                          ? getEligibleOptionsForDay(
+                              activeSchedule,
+                              day,
+                              'reader2',
+                              day.reader2,
+                            )
+                          : [];
+
+                      return (
+                        <div
+                          key={day.isoDate}
+                          onClick={() => setFocusedDayIso(day.isoDate)}
+                          style={
+                            isFocused
+                              ? { backgroundColor: activeDesign.tableTintColor }
+                              : undefined
+                          }
+                          className={`rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
+                            isFocused ? 'print:bg-transparent' : 'hover:opacity-95'
+                          }`}
+                        >
+                          <div className="flex items-start gap-2">
+                            <span className="w-[82px] shrink-0 font-bold leading-snug">
+                              {day.weekdayLabel}
+                            </span>
+                            <span className="w-[24px] shrink-0 font-bold text-center tabular-nums leading-snug">
+                              {day.dayNumber}
+                            </span>
+                            <div className="flex-1 min-w-0 space-y-0.5">
+                              {day.feastLabel && (
+                                <div
+                                  className="italic font-bold leading-tight"
+                                  style={{
+                                    fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
+                                    color: activeDesign.titleColor,
+                                  }}
+                                >
+                                  <span
+                                    className="border-b border-dotted"
+                                    style={{ borderColor: activeDesign.accentColor }}
                                   >
-                                    <span
-                                      className="border-b border-dotted"
-                                      style={{ borderColor: activeDesign.accentColor }}
+                                    {day.feastLabel}
+                                  </span>
+                                  {day.feastSubLabel && (
+                                    <div className="pt-0.5">{day.feastSubLabel}</div>
+                                  )}
+                                </div>
+                              )}
+                              <div className="flex items-center gap-1.5">
+                                <select
+                                  aria-label={`Reader ${day.weekdayLabel} ${day.dayNumber}`}
+                                  disabled={isReadOnly}
+                                  value={day.reader1}
+                                  onChange={(e) =>
+                                    handleAssignDayRole(day, 'reader1', e.target.value)
+                                  }
+                                  style={{
+                                    fontSize: `${activeDesign.bodySizePx}px`,
+                                    color: activeDesign.textColor,
+                                  }}
+                                  className={`print:hidden flex-1 min-w-0 bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                    isReadOnly
+                                      ? 'cursor-default'
+                                      : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
+                                  }`}
+                                >
+                                  <option value=""> </option>
+                                  {opts1.map((opt) => (
+                                    <option
+                                      key={opt.brother.id}
+                                      value={opt.brother.name}
                                     >
-                                      {day.feastLabel}
-                                    </span>
-                                    {day.feastSubLabel && (
-                                      <div className="pt-0.5">{day.feastSubLabel}</div>
-                                    )}
-                                  </div>
-                                )}
-                                <div className="flex items-center gap-1.5">
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <span
+                                  className="hidden print:inline-block flex-1 min-w-0 px-1 py-0.5"
+                                  style={{
+                                    fontSize: `${activeDesign.bodySizePx}px`,
+                                    color: activeDesign.textColor,
+                                  }}
+                                >
+                                  {day.reader1.trim()
+                                    ? formatReaderDisplayLabel(
+                                        formatSheetName(
+                                          resolveCanonicalBrotherName(
+                                            day.reader1,
+                                            brothers,
+                                          ) ?? day.reader1,
+                                        ),
+                                        markerIdx,
+                                      )
+                                    : ''}
+                                </span>
+                                <select
+                                  aria-label={`Grupo ${day.weekdayLabel} ${day.dayNumber}`}
+                                  disabled={isReadOnly}
+                                  value={day.groupId}
+                                  onChange={(e) =>
+                                    handleDayGroupChange(day.isoDate, e.target.value)
+                                  }
+                                  className={`no-print w-[108px] shrink-0 border border-slate-200 rounded px-1.5 py-0.5 font-sans text-[11px] focus:outline-none ${
+                                    isReadOnly
+                                      ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                                      : 'bg-white text-slate-700 focus:border-indigo-600'
+                                  }`}
+                                >
+                                  {activeSchedule.groups.map((g) => (
+                                    <option key={g.id} value={g.id}>
+                                      {g.label}
+                                    </option>
+                                  ))}
+                                </select>
+                              </div>
+                              {day.reader2 !== undefined && (
+                                <>
                                   <select
-                                    aria-label={`Reader ${day.weekdayLabel} ${day.dayNumber}`}
+                                    aria-label={`Reader 2 ${day.weekdayLabel} ${day.dayNumber}`}
                                     disabled={isReadOnly}
-                                    value={day.reader1}
+                                    value={day.reader2}
                                     onChange={(e) =>
-                                      handleAssignDayRole(day, 'reader1', e.target.value)
+                                      handleAssignDayRole(day, 'reader2', e.target.value)
                                     }
                                     style={{
                                       fontSize: `${activeDesign.bodySizePx}px`,
                                       color: activeDesign.textColor,
                                     }}
-                                    className={`print:hidden flex-1 min-w-0 bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
+                                    className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
                                       isReadOnly
                                         ? 'cursor-default'
                                         : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
                                     }`}
                                   >
                                     <option value=""> </option>
-                                    {opts1.map((opt) => (
+                                    {opts2.map((opt) => (
                                       <option
                                         key={opt.brother.id}
                                         value={opt.brother.name}
@@ -3462,102 +3766,45 @@ export function SpecialMassesView({
                                     ))}
                                   </select>
                                   <span
-                                    className="hidden print:inline-block flex-1 min-w-0 px-1 py-0.5"
+                                    className="hidden print:inline-block w-full px-1 py-0.5"
                                     style={{
                                       fontSize: `${activeDesign.bodySizePx}px`,
                                       color: activeDesign.textColor,
                                     }}
                                   >
-                                    {day.reader1.trim()
-                                      ? formatReaderDisplayLabel(
-                                          formatSheetName(
-                                            resolveCanonicalBrotherName(
-                                              day.reader1,
-                                              brothers,
-                                            ) ?? day.reader1,
-                                          ),
-                                          markerIdx,
+                                    {day.reader2.trim()
+                                      ? formatSheetName(
+                                          resolveCanonicalBrotherName(
+                                            day.reader2,
+                                            brothers,
+                                          ) ?? day.reader2,
                                         )
                                       : ''}
                                   </span>
-                                  <select
-                                    aria-label={`Grupo ${day.weekdayLabel} ${day.dayNumber}`}
-                                    disabled={isReadOnly}
-                                    value={day.groupId}
-                                    onChange={(e) =>
-                                      handleDayGroupChange(day.isoDate, e.target.value)
-                                    }
-                                    className={`no-print w-[108px] shrink-0 border border-slate-200 rounded px-1.5 py-0.5 font-sans text-[11px] focus:outline-none ${
-                                      isReadOnly
-                                        ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                                        : 'bg-white text-slate-700 focus:border-indigo-600'
-                                    }`}
-                                  >
-                                    {activeSchedule.groups.map((g) => (
-                                      <option key={g.id} value={g.id}>
-                                        {g.label}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-                                {day.reader2 !== undefined && (
-                                  <>
-                                    <select
-                                      aria-label={`Reader 2 ${day.weekdayLabel} ${day.dayNumber}`}
-                                      disabled={isReadOnly}
-                                      value={day.reader2}
-                                      onChange={(e) =>
-                                        handleAssignDayRole(day, 'reader2', e.target.value)
-                                      }
-                                      style={{
-                                        fontSize: `${activeDesign.bodySizePx}px`,
-                                        color: activeDesign.textColor,
-                                      }}
-                                      className={`print:hidden w-full bg-transparent border border-transparent px-1 py-0.5 focus:outline-none appearance-none ${
-                                        isReadOnly
-                                          ? 'cursor-default'
-                                          : 'hover:border-slate-300 focus:border-slate-500 cursor-pointer'
-                                      }`}
-                                    >
-                                      <option value=""> </option>
-                                      {opts2.map((opt) => (
-                                        <option
-                                          key={opt.brother.id}
-                                          value={opt.brother.name}
-                                        >
-                                          {opt.label}
-                                        </option>
-                                      ))}
-                                    </select>
-                                    <span
-                                      className="hidden print:inline-block w-full px-1 py-0.5"
-                                      style={{
-                                        fontSize: `${activeDesign.bodySizePx}px`,
-                                        color: activeDesign.textColor,
-                                      }}
-                                    >
-                                      {day.reader2.trim()
-                                        ? formatSheetName(
-                                            resolveCanonicalBrotherName(
-                                              day.reader2,
-                                              brothers,
-                                            ) ?? day.reader2,
-                                          )
-                                        : ''}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
+                                </>
+                              )}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
+              );
 
-                {/* Daily Group Matrix (Acolytes, Readers, Gifts, Cross/Thurifer per day — zero Oratories) */}
-                {!isSingleDayView && showDailyMatrix && (
+              const twoColumnBlock = (
+                <div
+                  className="grid grid-cols-12 gap-8 pt-3 items-start"
+                  style={{ fontSize: `${activeDesign.bodySizePx}px` }}
+                >
+                  {activeDesign.swapColumns
+                    ? [rightColumnElement, leftColumnElement]
+                    : [leftColumnElement, rightColumnElement]}
+                </div>
+              );
+
+              const dailyMatrixBlock =
+                !isSingleDayView && showDailyMatrix ? (
                   <div
                     className="pt-4 border-t space-y-2"
                     style={{ borderColor: activeDesign.borderColor }}
@@ -3566,7 +3813,8 @@ export function SpecialMassesView({
                       className="font-bold text-center underline underline-offset-4 decoration-[1px]"
                       style={{
                         fontSize: `${Math.max(14, activeDesign.bodySizePx)}px`,
-                        color: activeDesign.titleColor,
+                        color: sectionColor,
+                        fontFamily: headerFontCss,
                         textDecorationColor: activeDesign.accentColor,
                       }}
                     >
@@ -3800,15 +4048,16 @@ export function SpecialMassesView({
                       </tbody>
                     </table>
                   </div>
-                )}
+                ) : null;
 
-                {/* Notes & Closing */}
-                <div className="pt-4 space-y-2 text-center">
+              const notesBlock = (
+                <div className={`pt-4 space-y-2 ${notesAlignCls}`}>
                   <div
                     className="font-bold"
                     style={{
                       fontSize: `${activeDesign.headingSizePx}px`,
-                      color: activeDesign.titleColor,
+                      color: sectionColor,
+                      fontFamily: headerFontCss,
                     }}
                   >
                     Notes
@@ -3830,14 +4079,14 @@ export function SpecialMassesView({
                       fontSize: `${Math.max(13, activeDesign.bodySizePx)}px`,
                       color: activeDesign.textColor,
                     }}
-                    className={`print:hidden w-full text-center leading-relaxed bg-transparent border border-transparent focus:outline-none resize-none ${
+                    className={`print:hidden w-full ${notesAlignCls} leading-relaxed bg-transparent border border-transparent focus:outline-none resize-none ${
                       isReadOnly
                         ? 'cursor-default'
                         : 'hover:border-slate-300/70 focus:border-slate-400'
                     }`}
                   />
                   <div
-                    className="hidden print:block w-full text-center leading-relaxed whitespace-pre-wrap"
+                    className={`hidden print:block w-full ${notesAlignCls} leading-relaxed whitespace-pre-wrap`}
                     style={{
                       fontSize: `${Math.max(13, activeDesign.bodySizePx)}px`,
                       color: activeDesign.textColor,
@@ -3847,18 +4096,74 @@ export function SpecialMassesView({
                   </div>
                   {activeDesign.mottoBottom.trim() && (
                     <p
-                      className="font-bold pt-1"
+                      className={`font-bold pt-1 ${headerAlignCls}`}
                       style={{
                         fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
                         color: activeDesign.subtitleColor,
+                        fontFamily: headerFontCss,
                       }}
                     >
                       {activeDesign.mottoBottom}
                     </p>
                   )}
                 </div>
-              </div>
-            </div>
+              );
+
+              const notesAtTop = activeDesign.notesPosition === 'top';
+              const matrixPos = activeDesign.specialMatrixPosition ?? 'middle';
+
+              return (
+                <div
+                  className={`print-sheet print-design-frame overflow-x-auto transition-colors ${paperPaddingCls}`}
+                  style={{
+                    fontFamily: bodyFontCss,
+                    backgroundColor: activeDesign.paperBgColor,
+                    color: activeDesign.textColor,
+                    borderRadius:
+                      activeDesign.borderRadiusPx !== undefined
+                        ? `${activeDesign.borderRadiusPx}px`
+                        : '2px',
+                    borderStyle:
+                      activeDesign.borderStyle === 'none'
+                        ? 'none'
+                        : activeDesign.borderStyle === 'double'
+                          ? 'double'
+                          : 'solid',
+                    borderWidth:
+                      activeDesign.borderStyle === 'none'
+                        ? '0px'
+                        : activeDesign.borderStyle === 'double'
+                          ? '4px'
+                          : activeDesign.borderStyle === 'ornate'
+                            ? '2px'
+                            : '1px',
+                    borderColor: activeDesign.borderColor,
+                    boxShadow:
+                      activeDesign.borderStyle === 'ornate'
+                        ? `inset 0 0 0 4px ${activeDesign.paperBgColor}, inset 0 0 0 6px ${activeDesign.accentColor}40`
+                        : undefined,
+                  }}
+                >
+                  <div
+                    className={`min-w-[680px] max-w-[860px] mx-auto ${
+                      activeDesign.density === 'compact'
+                        ? 'space-y-3.5'
+                        : activeDesign.density === 'airy'
+                          ? 'space-y-7'
+                          : 'space-y-5'
+                    }`}
+                  >
+                    {headerBlock}
+                    {notesAtTop && notesBlock}
+                    {matrixPos === 'above' && dailyMatrixBlock}
+                    {twoColumnBlock}
+                    {matrixPos === 'middle' && dailyMatrixBlock}
+                    {!notesAtTop && notesBlock}
+                    {matrixPos === 'bottom' && dailyMatrixBlock}
+                  </div>
+                </div>
+              );
+            })()}
           </>
         )}
       </div>

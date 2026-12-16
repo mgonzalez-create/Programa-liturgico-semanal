@@ -172,6 +172,7 @@ export interface WeeklySchedule {
   exemptionGroupOverrides?: Record<string, boolean>;
   designPresetId?: string;
   design?: SpecialMassDesignConfig;
+  designHistory?: DesignVersionEntry[];
   updatedAtIso: string;
 }
 
@@ -225,25 +226,49 @@ export interface SpecialMassSubTab {
 export type SpecialMassFontFamily =
   | 'Sorts Mill Goudy'
   | 'Cormorant Garamond'
+  | 'EB Garamond'
+  | 'Libre Baskerville'
   | 'Playfair Display'
   | 'Cinzel'
   | 'Lora'
+  | 'Merriweather'
+  | 'Oswald'
   | 'DM Sans'
-  | 'Plus Jakarta Sans';
+  | 'Plus Jakarta Sans'
+  | 'JetBrains Mono';
 
 export type SpecialMassBorderStyle = 'none' | 'thin' | 'double' | 'ornate';
 export type SpecialMassFlourishStyle = 'classic-cross' | 'double-rule' | 'minimal-line' | 'none';
 export type SpecialMassHeaderStyle = 'minimal' | 'framed-banner' | 'top-band';
 export type SpecialMassDensity = 'compact' | 'standard' | 'airy';
+export type ScheduleLeftSectionKey =
+  | 'homily'
+  | 'altarServers'
+  | 'gifts'
+  | 'crossBearer'
+  | 'eucharisticHour';
+export type SpecialLeftSectionKey = 'homily' | 'group' | 'gifts';
+export type SheetTextAlign = 'left' | 'center' | 'right';
+export type SheetColumnRatio = '50-50' | '42-58' | '58-42' | '35-65';
+
+export interface DesignVersionEntry {
+  id: string;
+  label: string;
+  savedAtIso: string;
+  design?: SpecialMassDesignConfig;
+  designPresetId?: string;
+}
 
 export interface SpecialMassDesignConfig {
   fontFamily: SpecialMassFontFamily;
+  bodyFontFamily?: SpecialMassFontFamily;
   titleSizePx: number;
   subtitleSizePx: number;
   headingSizePx: number;
   bodySizePx: number;
   titleColor: string;
   subtitleColor: string;
+  sectionHeadingColor?: string;
   textColor: string;
   accentColor: string;
   paperBgColor: string;
@@ -258,6 +283,24 @@ export interface SpecialMassDesignConfig {
   mottoBottom: string;
   badgeLabel?: string;
   showMatrixBorder?: boolean;
+  // Extended typography, geometry & free positioning
+  titleTransform?: 'uppercase' | 'capitalize' | 'none';
+  titleBold?: boolean;
+  titleItalic?: boolean;
+  titleUnderline?: boolean;
+  letterSpacing?: 'tight' | 'normal' | 'wide' | 'wider';
+  headerAlign?: SheetTextAlign;
+  notesAlign?: SheetTextAlign;
+  borderRadiusPx?: number;
+  paperPaddingScale?: 'compact' | 'normal' | 'wide';
+  columnRatio?: SheetColumnRatio;
+  swapColumns?: boolean;
+  massTablePosition?: 'top' | 'bottom';
+  leftSectionOrder?: ScheduleLeftSectionKey[];
+  rightSectionOrder?: Array<'week1' | 'week2'>;
+  specialLeftOrder?: SpecialLeftSectionKey[];
+  specialMatrixPosition?: 'above' | 'middle' | 'bottom';
+  notesPosition?: 'top' | 'bottom';
 }
 
 export interface SpecialMassDesignPreset {
@@ -281,6 +324,7 @@ export interface SpecialMassSchedule {
   accentColor: 'crimson' | 'indigo' | 'emerald';
   designPresetId?: string;
   design?: SpecialMassDesignConfig;
+  designHistory?: DesignVersionEntry[];
   isLocked?: boolean;
   isHistorical?: boolean;
   groups: SpecialMassGroup[];

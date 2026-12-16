@@ -44,6 +44,7 @@ interface RotationHistoryStats {
   subRoleHistory: Map<string, number>;
   readerUsage: Map<string, number>;
   readerDayHistory: Map<string, number>;
+  crossBearerUsage: Map<string, number>;
   lastHumanistAltarSize: number | null;
 }
 
@@ -68,6 +69,7 @@ function analyzeRotationHistory(
   const subRoleHistory = new Map<string, number>();
   const readerUsage = new Map<string, number>();
   const readerDayHistory = new Map<string, number>();
+  const crossBearerUsage = new Map<string, number>();
   let lastHumanistAltarSize: number | null = null;
   let capturedSameTypeAltarOrGifts = false;
 
@@ -191,6 +193,11 @@ function analyzeRotationHistory(
       if (clean && isRecent) addScore(usageScores, clean, weight * 0.35);
     }
 
+    for (const cbName of sched.crossBearer ?? []) {
+      const clean = resolveName(cbName ?? '');
+      if (clean && isRecent) addScore(crossBearerUsage, clean, weight * 1.6);
+    }
+
     if (isRecent) {
       // Heavy pair co-occurrence penalties to prevent recurring cliques / "bloques de servicio"
       addPairs(altarList, weight * 8);
@@ -239,6 +246,7 @@ function analyzeRotationHistory(
     subRoleHistory,
     readerUsage,
     readerDayHistory,
+    crossBearerUsage,
     lastHumanistAltarSize,
   };
 }
@@ -1289,6 +1297,112 @@ export interface GenerateScheduleParams {
   existingEucharisticHour?: [string, string];
 }
 
+function getAltarServersMaxSize(
+  altarNames: string[],
+  brothersByNorm: Map<string, Brother>,
+): number | null {
+  let maxSz: number | null = null;
+  for (const raw of altarNames) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const br = brothersByNorm.get(normalizeText(clean));
+    if (br && br.size !== null) {
+      maxSz = maxSz === null ? br.size : Math.max(maxSz, br.size);
+    }
+  }
+  return maxSz;
+}
+
+function pickDefaultSundayCrossBearer(params: {
+  expectedGroup: BrotherGroup;
+  altarMaxSize: number | null;
+  brothers: Brother[];
+  excludedNorm: Set<string>;
+  avoidNorm?: Set<string>;
+  preferUnusedNorm?: Set<string>;
+  stats: RotationHistoryStats;
+  monIso: string;
+  slotIndex: 0 | 1;
+  seedOffset: number;
+}): string {
+  const {
+    expectedGroup,
+    altarMaxSize,
+    brothers,
+    excludedNorm,
+    avoidNorm,
+    preferUnusedNorm,
+    stats,
+    monIso,
+    slotIndex,
+    seedOffset,
+  } = params;
+
+  const eligible = brothers.filter(
+    (b) =>
+      b.active &&
+      b.group === expectedGroup &&
+      !excludedNorm.has(normalizeText(b.name)),
+  );
+  if (eligible.length === 0) return '';
+
+  // Avoid picking someone who is serving as Altar Server/Thurifer in the same Sunday liturgy
+  const notSameMassAltar =
+    avoidNorm && avoidNorm.size > 0
+      ? eligible.filter((b) => !avoidNorm.has(normalizeText(b.name)))
+      : eligible;
+  const basePool = notSameMassAltar.length > 0 ? notSameMassAltar : eligible;
+
+  let heightFiltered = basePool;
+  if (altarMaxSize !== null) {
+    const strictlyTaller = basePool.filter(
+      (b) => b.size !== null && b.size > altarMaxSize,
+    );
+    if (strictlyTaller.length > 0) {
+      heightFiltered = strictlyTaller;
+    } else {
+      const withKnownSize = basePool.filter((b) => b.size !== null);
+      if (withKnownSize.length > 0) {
+        const tallestSize = Math.max(...withKnownSize.map((b) => b.size as number));
+        heightFiltered = withKnownSize.filter((b) => (b.size as number) >= tallestSize);
+      }
+    }
+  } else {
+    const withKnownSize = basePool.filter((b) => b.size !== null);
+    if (withKnownSize.length > 0) {
+      const tallestTier = basePool.filter((b) => b.size !== null && b.size >= 2.5);
+      if (tallestTier.length > 0) {
+        heightFiltered = tallestTier;
+      } else {
+        const maxKnown = Math.max(...withKnownSize.map((b) => b.size as number));
+        heightFiltered = withKnownSize.filter((b) => (b.size as number) >= maxKnown - 0.5);
+      }
+    }
+  }
+
+  const unusedPreferred =
+    preferUnusedNorm && preferUnusedNorm.size > 0
+      ? heightFiltered.filter((b) => !preferUnusedNorm.has(normalizeText(b.name)))
+      : heightFiltered;
+  const finalPool = unusedPreferred.length > 0 ? unusedPreferred : heightFiltered;
+
+  const sorted = [...finalPool].sort((a, b) => {
+    const score = (br: Brother) => {
+      const cbCount = stats.crossBearerUsage.get(br.name) ?? 0;
+      const usage = stats.usageScores.get(br.name) ?? 0;
+      const allTime = stats.allTimeUsageCounts.get(br.name) ?? 0;
+      const tallBonus = br.size !== null ? -br.size * 0.25 : 0;
+      const jitterVal =
+        ((hashStr(`cb-${slotIndex}-${br.id}-${monIso}-${seedOffset}`) % 1000) / 1000) *
+        (seedOffset > 0 ? 4.5 : 1.5);
+      return cbCount * 3.0 + usage * 0.45 + allTime * 0.3 + tallBonus + jitterVal;
+    };
+    return score(a) - score(b);
+  });
+
+  return sorted[0]?.name ?? '';
+}
+
 export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySchedule {
   const {
     startDate,
@@ -1340,12 +1454,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
   const jitterAmp = diverseEnabled ? (seedOffset > 0 ? 7.5 : 3.0) : 0.05;
 
   const ehHumanistsOnly = rules.find((r) => r.id === 'rule-eucharistic-hour-humanists')?.enabled ?? true;
-  const sanitizedCrossBearer: [string, string] = existingCrossBearer
-    ? [
-        isBlockedService(existingCrossBearer[0] ?? '') ? '' : (existingCrossBearer[0] ?? ''),
-        isBlockedService(existingCrossBearer[1] ?? '') ? '' : (existingCrossBearer[1] ?? ''),
-      ]
-    : ['', ''];
+  const sanitizedCrossBearerHint: [string, string] =
+    existingCrossBearer && seedOffset === 0
+      ? [
+          isBlockedService(existingCrossBearer[0] ?? '') ? '' : (existingCrossBearer[0] ?? ''),
+          isBlockedService(existingCrossBearer[1] ?? '') ? '' : (existingCrossBearer[1] ?? ''),
+        ]
+      : ['', ''];
   const sanitizedPrayers: string[] = Array.from({ length: 8 }, (_, idx) => {
     const v = existingPrayersOfTheFaithful?.[idx] ?? '';
     const br = v.trim() ? brothersByNorm.get(normalizeText(v)) : undefined;
@@ -1982,6 +2097,91 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     }
   }
 
+  // 6. Default Sunday Cross-Bearer (index 0 = this week's Sunday, index 1 = next week's Sunday)
+  // Week in Novices -> Novice (taller than altar servers when heights set);
+  // Week in Humanists -> Humanist taller than the Altar Servers
+  const nextMonIso = formatIsoDate(addDays(mon, 7));
+  const nextWeekInHistory = history.find((h) => h.startDate === nextMonIso);
+  const sundayGroups: [BrotherGroup, BrotherGroup] = [
+    weekType === 'novices' ? 'novice' : 'humanist',
+    nextWeekInHistory
+      ? nextWeekInHistory.weekType === 'novices'
+        ? 'novice'
+        : 'humanist'
+      : weekType === 'novices'
+        ? 'humanist'
+        : 'novice',
+  ];
+  const currentAltarNames = chosenAltar.map((b) => b.name);
+  const nextAltarNames = nextWeekInHistory
+    ? [
+        nextWeekInHistory.altarServers.server1,
+        nextWeekInHistory.altarServers.server2,
+        nextWeekInHistory.altarServers.thurifer,
+      ]
+    : [];
+  const sundayAltarMaxSizes: [number | null, number | null] = [
+    getAltarServersMaxSize(currentAltarNames, brothersByNorm),
+    nextWeekInHistory
+      ? getAltarServersMaxSize(nextAltarNames, brothersByNorm)
+      : sundayGroups[1] === sundayGroups[0]
+        ? getAltarServersMaxSize(currentAltarNames, brothersByNorm)
+        : sundayGroups[1] === 'humanist'
+          ? (stats.lastHumanistAltarSize ?? 2)
+          : null,
+  ];
+  const sundayAltarAvoidSets: [Set<string>, Set<string>] = [
+    new Set(currentAltarNames.map(normalizeText).filter(Boolean)),
+    new Set(nextAltarNames.map(normalizeText).filter(Boolean)),
+  ];
+
+  const finalCrossBearer: [string, string] = ['', ''];
+  ([0, 1] as const).forEach((slotIdx) => {
+    const reqGroup = sundayGroups[slotIdx];
+    const reqMinRef = sundayAltarMaxSizes[slotIdx];
+    const hint = sanitizedCrossBearerHint[slotIdx].trim();
+    const hintBro = hint ? brothersByNorm.get(normalizeText(hint)) : undefined;
+    const hasTallerAvailable =
+      reqMinRef !== null &&
+      activeBrothers.some(
+        (b) =>
+          b.group === reqGroup &&
+          !excludedNorm.has(normalizeText(b.name)) &&
+          b.size !== null &&
+          b.size > reqMinRef,
+      );
+    const hintFitsHeight =
+      !hasTallerAvailable ||
+      (hintBro?.size !== null && hintBro?.size !== undefined && reqMinRef !== null && hintBro.size > reqMinRef);
+
+    if (hintBro && hintBro.group === reqGroup && !isBlockedService(hintBro.name) && hintFitsHeight) {
+      finalCrossBearer[slotIdx] = hintBro.name;
+      return;
+    }
+
+    const avoidOthers = new Set<string>(sundayAltarAvoidSets[slotIdx]);
+    if (slotIdx === 1 && finalCrossBearer[0]) {
+      avoidOthers.add(normalizeText(finalCrossBearer[0]));
+    }
+    const preferUnused = new Set<string>([
+      ...Array.from(usedThisWeekNorm),
+      ...Array.from(usedReadersNorm),
+    ]);
+
+    finalCrossBearer[slotIdx] = pickDefaultSundayCrossBearer({
+      expectedGroup: reqGroup,
+      altarMaxSize: reqMinRef,
+      brothers,
+      excludedNorm,
+      avoidNorm: avoidOthers,
+      preferUnusedNorm: slotIdx === 0 ? preferUnused : undefined,
+      stats,
+      monIso,
+      slotIndex: slotIdx,
+      seedOffset,
+    });
+  });
+
   return {
     id: monIso,
     startDate: monIso,
@@ -2001,7 +2201,7 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
     gifts: [chosenGifts[0]?.name ?? '', chosenGifts[1]?.name ?? ''],
     homilies: existingHomilies ? [...existingHomilies] : [],
     readers: finalReaders,
-    crossBearer: sanitizedCrossBearer,
+    crossBearer: finalCrossBearer,
     prayersOfTheFaithful: finalNextWeekReaders,
     eucharisticHour: sanitizedEucharisticHour,
     notes: existingNotes ?? DEFAULT_TEMPLATE_NOTES,
@@ -2345,11 +2545,14 @@ export function reconcileScheduleWithRoster(
     return n;
   }) as [string, string];
 
+  const hasEmptyCrossBearerToFill =
+    fillEmptyReaders && (!nextCrossBearer[0].trim() || !nextCrossBearer[1].trim());
+
   const hasEmptyReaderToFill =
     fillEmptyReaders &&
     (nextReaders.some((r) => !r.trim()) || nextPrayers.slice(0, 8).some((r) => !r.trim()));
 
-  if (!changed && !hasEmptyReaderToFill) {
+  if (!changed && !hasEmptyReaderToFill && !hasEmptyCrossBearerToFill) {
     return schedule;
   }
 
@@ -2674,6 +2877,63 @@ export function reconcileScheduleWithRoster(
       usedNextReconcileNorm.add(normalizeText(sorted[0].name));
       changed = true;
     }
+  }
+
+  // Fill any cleared OR empty Sunday Cross-Bearer slots with default cohort & taller-than-acolytes rule
+  if (hasEmptyCrossBearerToFill || !nextCrossBearer[0].trim() || !nextCrossBearer[1].trim()) {
+    const nextMonIso = formatIsoDate(addDays(parseIsoDate(schedule.startDate), 7));
+    const nextWeekInHist = history.find((h) => h.startDate === nextMonIso);
+    const sunGroups: [BrotherGroup, BrotherGroup] = [
+      schedule.weekType === 'novices' ? 'novice' : 'humanist',
+      nextWeekInHist
+        ? nextWeekInHist.weekType === 'novices'
+          ? 'novice'
+          : 'humanist'
+        : schedule.weekType === 'novices'
+          ? 'humanist'
+          : 'novice',
+    ];
+    const curAltarNames = [nextAltar.server1, nextAltar.server2, nextAltar.thurifer];
+    const nextAltarNames = nextWeekInHist
+      ? [
+          nextWeekInHist.altarServers.server1,
+          nextWeekInHist.altarServers.server2,
+          nextWeekInHist.altarServers.thurifer,
+        ]
+      : [];
+    const altarMaxSizes: [number | null, number | null] = [
+      getAltarServersMaxSize(curAltarNames, brothersByNorm),
+      nextWeekInHist
+        ? getAltarServersMaxSize(nextAltarNames, brothersByNorm)
+        : sunGroups[1] === 'humanist'
+          ? (stats.lastHumanistAltarSize ?? 2)
+          : null,
+    ];
+    ([0, 1] as const).forEach((slotIdx) => {
+      if (nextCrossBearer[slotIdx].trim()) return;
+      const avoid = new Set<string>(
+        (slotIdx === 0 ? curAltarNames : nextAltarNames).map(normalizeText).filter(Boolean),
+      );
+      if (slotIdx === 1 && nextCrossBearer[0].trim()) {
+        avoid.add(normalizeText(nextCrossBearer[0]));
+      }
+      const picked = pickDefaultSundayCrossBearer({
+        expectedGroup: sunGroups[slotIdx],
+        altarMaxSize: altarMaxSizes[slotIdx],
+        brothers,
+        excludedNorm,
+        avoidNorm: avoid,
+        preferUnusedNorm: slotIdx === 0 ? usedNorm : undefined,
+        stats,
+        monIso: schedule.startDate,
+        slotIndex: slotIdx,
+        seedOffset: 0,
+      });
+      if (picked) {
+        nextCrossBearer[slotIdx] = picked;
+        changed = true;
+      }
+    });
   }
 
   if (!changed) {

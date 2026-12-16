@@ -4,6 +4,8 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  History,
+  LayoutGrid,
   Lock,
   Palette,
   Pencil,
@@ -11,15 +13,19 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
+  Undo2,
   Unlock,
   Wand2,
 } from 'lucide-react';
-import { useState } from 'react';
+import { ReactNode, useState } from 'react';
 import {
   Brother,
   ChapelSlot,
   LiturgicalRule,
   Priest,
+  ScheduleLeftSectionKey,
+  SheetColumnRatio,
+  SheetTextAlign,
   SpecialMassDesignConfig,
   SpecialMassDesignPreset,
   WeeklySchedule,
@@ -34,6 +40,7 @@ import {
 } from '../utils/schedulerEngine';
 import {
   createDefaultDesignConfig,
+  DEFAULT_SCHEDULE_LEFT_ORDER,
   generateOfflineLiturgicalDesign,
   getFontCssStack,
 } from '../utils/specialMassDesign';
@@ -86,7 +93,14 @@ interface ScheduleSheetProps {
     source?: SpecialMassDesignPreset['source'],
   ) => string;
   onDeleteDesignPreset?: (presetId: string) => void;
-  onChangeDesign?: (nextDesign: SpecialMassDesignConfig | undefined, presetId?: string) => void;
+  onChangeDesign?: (
+    nextDesign: SpecialMassDesignConfig | undefined,
+    presetId?: string,
+    reason?: string,
+  ) => void;
+  onUndoDesign?: () => void;
+  onRestoreDesignVersion?: (versionId: string) => void;
+  onSaveDesignCheckpoint?: (label?: string) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -165,17 +179,23 @@ export function ScheduleSheet({
   onSaveDesignPreset,
   onDeleteDesignPreset,
   onChangeDesign,
+  onUndoDesign,
+  onRestoreDesignVersion,
+  onSaveDesignCheckpoint,
   onNotify,
 }: ScheduleSheetProps) {
   const [copied, setCopied] = useState(false);
   const [designStudioOpen, setDesignStudioOpen] = useState(false);
-  const [designStudioTab, setDesignStudioTab] = useState<'formats' | 'editor' | 'generator'>('generator');
+  const [designStudioTab, setDesignStudioTab] = useState<
+    'formats' | 'editor' | 'layout' | 'generator' | 'history'
+  >('generator');
   const [formatToolbarOpen, setFormatToolbarOpen] = useState(false);
   const [offlineSeed, setOfflineSeed] = useState(0);
 
   const hasCustomDesign = Boolean(schedule.design);
   const activeDesign: SpecialMassDesignConfig =
     schedule.design ?? createDefaultDesignConfig('indigo');
+  const designHistory = schedule.designHistory ?? [];
 
   const handleInstantOfflineDesign = () => {
     setDesignStudioTab('generator');
@@ -192,7 +212,7 @@ export function ScheduleSheet({
       seasonMood: 'auto',
       variantIndex: nextSeed,
     });
-    onChangeDesign(res.design, undefined);
+    onChangeDesign(res.design, undefined, `Diseño Local: ${res.presetName}`);
     onNotify?.(`Diseño offline "${res.presetName}" aplicado a esta semana.`);
   };
 
@@ -201,7 +221,7 @@ export function ScheduleSheet({
       onNotify?.('Documento en solo lectura. Pulsa "Editar" para restaurar el diseño.');
       return;
     }
-    onChangeDesign?.(undefined, undefined);
+    onChangeDesign?.(undefined, undefined, 'Restaurar original');
     onNotify?.('Diseño original clásico Ordo restaurado.');
   };
 
@@ -209,9 +229,54 @@ export function ScheduleSheet({
     ? 'border-transparent cursor-default disabled:opacity-100'
     : 'border-transparent hover:border-slate-300 focus:border-slate-500 cursor-pointer';
   const sheetTextColorCls = hasCustomDesign ? 'text-inherit' : 'text-black';
-  const sectionHeadingStyle = hasCustomDesign
-    ? { fontSize: `${activeDesign.headingSizePx}px`, color: activeDesign.accentColor }
+  const bodyFontCss =
+    hasCustomDesign && activeDesign.bodyFontFamily
+      ? getFontCssStack(activeDesign.bodyFontFamily)
+      : undefined;
+  const headerFontCss = hasCustomDesign
+    ? getFontCssStack(activeDesign.fontFamily)
     : undefined;
+  const alignCls = (align?: SheetTextAlign) =>
+    align === 'left' ? 'text-left' : align === 'right' ? 'text-right' : 'text-center';
+  const headerAlignCls = hasCustomDesign
+    ? alignCls(activeDesign.headerAlign)
+    : 'text-center';
+  const notesAlignCls = hasCustomDesign
+    ? alignCls(activeDesign.notesAlign)
+    : 'text-center';
+  const titleLetterSpacing = hasCustomDesign
+    ? activeDesign.letterSpacing === 'tight'
+      ? '-0.02em'
+      : activeDesign.letterSpacing === 'wide'
+        ? '0.09em'
+        : '0.02em'
+    : undefined;
+  const sectionHeadingStyle = hasCustomDesign
+    ? {
+        fontSize: `${activeDesign.headingSizePx}px`,
+        color: activeDesign.sectionHeadingColor ?? activeDesign.accentColor,
+        fontFamily: headerFontCss,
+      }
+    : undefined;
+  const getColumnSpans = (ratio?: SheetColumnRatio): [string, string] => {
+    if (!hasCustomDesign) return ['col-span-6', 'col-span-6'];
+    if (ratio === '42-58') return ['col-span-5', 'col-span-7'];
+    if (ratio === '58-42') return ['col-span-7', 'col-span-5'];
+    if (ratio === '35-65') return ['col-span-4', 'col-span-8'];
+    return ['col-span-6', 'col-span-6'];
+  };
+  const [leftColSpan, rightColSpan] = getColumnSpans(activeDesign.columnRatio);
+  const paperPaddingCls = hasCustomDesign
+    ? activeDesign.paperPaddingScale === 'compact'
+      ? 'px-4 py-5 md:px-6 md:py-6'
+      : activeDesign.paperPaddingScale === 'wide'
+        ? 'px-8 py-10 md:px-14 md:py-12'
+        : activeDesign.density === 'compact'
+          ? 'px-5 py-6 md:px-8 md:py-7'
+          : activeDesign.density === 'airy'
+            ? 'px-7 py-10 md:px-12 md:py-12'
+            : 'px-6 py-8 md:px-10 md:py-10'
+    : 'px-6 py-8 md:px-10 md:py-10';
   const lit = getLiturgicalWeekInfo(schedule.startDate);
   const cleanMassSchedule = schedule.massSchedule.filter((row) => {
     if (isStrayNonMassPlace(row.place)) return false;
@@ -449,6 +514,46 @@ export function ScheduleSheet({
 
               <button
                 type="button"
+                onClick={() => {
+                  if (designStudioOpen && designStudioTab === 'layout') {
+                    setDesignStudioOpen(false);
+                  } else {
+                    setDesignStudioTab('layout');
+                    setDesignStudioOpen(true);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                  designStudioOpen && designStudioTab === 'layout'
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <LayoutGrid className="w-3.5 h-3.5 text-indigo-700" />
+                Posición
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (designStudioOpen && designStudioTab === 'history') {
+                    setDesignStudioOpen(false);
+                  } else {
+                    setDesignStudioTab('history');
+                    setDesignStudioOpen(true);
+                  }
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                  designStudioOpen && designStudioTab === 'history'
+                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <History className="w-3.5 h-3.5 text-indigo-700" />
+                Versiones ({designHistory.length})
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setFormatToolbarOpen((v) => !v)}
                 className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                   formatToolbarOpen
@@ -459,6 +564,18 @@ export function ScheduleSheet({
                 <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-700" />
                 Barra formato
               </button>
+
+              {onUndoDesign && designHistory.length > 0 && !readOnly && (
+                <button
+                  type="button"
+                  onClick={onUndoDesign}
+                  title="Volver a la versión inmediatamente anterior"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Undo2 className="w-3.5 h-3.5 text-indigo-700" />
+                  Deshacer
+                </button>
+              )}
 
               {hasCustomDesign && !readOnly && (
                 <button
@@ -520,9 +637,13 @@ export function ScheduleSheet({
       {formatToolbarOpen && onChangeDesign && (
         <SpecialMassFormatToolbar
           design={activeDesign}
+          sheetKind="weekly"
+          designHistory={designHistory}
           readOnly={readOnly}
           onUnlockReadOnly={() => onUnlockEdit?.()}
-          onChangeDesign={(nextDesign, presetId) => onChangeDesign(nextDesign, presetId)}
+          onChangeDesign={(nextDesign, presetId, reason) =>
+            onChangeDesign(nextDesign, presetId, reason)
+          }
           onOpenFullStudio={() => {
             setDesignStudioTab('editor');
             setDesignStudioOpen(true);
@@ -531,6 +652,15 @@ export function ScheduleSheet({
             setDesignStudioTab('generator');
             setDesignStudioOpen(true);
           }}
+          onOpenLayoutTab={() => {
+            setDesignStudioTab('layout');
+            setDesignStudioOpen(true);
+          }}
+          onOpenHistoryTab={() => {
+            setDesignStudioTab('history');
+            setDesignStudioOpen(true);
+          }}
+          onUndoVersion={onUndoDesign}
           onResetToOriginal={handleResetToOriginal}
           hasCustomDesign={hasCustomDesign}
           onNotify={onNotify}
@@ -540,17 +670,23 @@ export function ScheduleSheet({
       {designStudioOpen && onChangeDesign && onSaveDesignPreset && onDeleteDesignPreset && (
         <SpecialMassDesignEditor
           design={activeDesign}
+          sheetKind="weekly"
           activePresetId={schedule.designPresetId}
+          designHistory={designHistory}
           scheduleTitle={schedule.liturgicalWeekEn}
           daysCount={7}
           presets={designPresets}
           readOnly={readOnly}
           initialTab={designStudioTab}
           onUnlockReadOnly={() => onUnlockEdit?.()}
-          onChangeDesign={(nextDesign, presetId) => onChangeDesign(nextDesign, presetId)}
+          onChangeDesign={(nextDesign, presetId, reason) =>
+            onChangeDesign(nextDesign, presetId, reason)
+          }
           onSavePreset={onSaveDesignPreset}
           onDeletePreset={onDeleteDesignPreset}
           onResetToOriginal={handleResetToOriginal}
+          onRestoreVersion={onRestoreDesignVersion}
+          onSaveCheckpoint={onSaveDesignCheckpoint}
           hasCustomDesign={hasCustomDesign}
           onNotify={onNotify}
         />
@@ -591,22 +727,20 @@ export function ScheduleSheet({
       <div
         className={
           hasCustomDesign
-            ? `print-sheet print-design-frame rounded-sm overflow-x-auto transition-colors ${
-                activeDesign.density === 'compact'
-                  ? 'px-5 py-6 md:px-8 md:py-7'
-                  : activeDesign.density === 'airy'
-                    ? 'px-7 py-10 md:px-12 md:py-12'
-                    : 'px-6 py-8 md:px-10 md:py-10'
-              }`
-            : 'print-sheet bg-white text-black border border-slate-200 rounded-sm px-6 py-8 md:px-10 md:py-10 overflow-x-auto'
+            ? `print-sheet print-design-frame overflow-x-auto transition-colors ${paperPaddingCls}`
+            : `print-sheet bg-white text-black border border-slate-200 rounded-sm overflow-x-auto ${paperPaddingCls}`
         }
         style={
           hasCustomDesign
             ? {
-                fontFamily: getFontCssStack(activeDesign.fontFamily),
+                fontFamily: bodyFontCss ?? headerFontCss,
                 backgroundColor: activeDesign.paperBgColor,
                 color: activeDesign.textColor,
                 fontSize: `${activeDesign.bodySizePx}px`,
+                borderRadius:
+                  activeDesign.borderRadiusPx !== undefined
+                    ? `${activeDesign.borderRadiusPx}px`
+                    : '2px',
                 borderStyle:
                   activeDesign.borderStyle === 'none'
                     ? 'none'
@@ -643,7 +777,7 @@ export function ScheduleSheet({
         >
           {/* Header Block */}
           <div
-            className={`text-center space-y-0.5 leading-tight rounded-sm ${
+            className={`${headerAlignCls} space-y-0.5 leading-tight rounded-sm ${
               hasCustomDesign && activeDesign.headerStyle === 'framed-banner'
                 ? 'px-5 py-4 border'
                 : hasCustomDesign && activeDesign.headerStyle === 'top-band'
@@ -651,14 +785,19 @@ export function ScheduleSheet({
                   : ''
             }`}
             style={
-              hasCustomDesign && activeDesign.headerStyle !== 'minimal'
+              hasCustomDesign
                 ? {
-                    backgroundColor: activeDesign.headerBgColor,
-                    borderColor: activeDesign.borderColor,
-                    borderTopColor:
-                      activeDesign.headerStyle === 'top-band'
-                        ? activeDesign.accentColor
-                        : activeDesign.borderColor,
+                    fontFamily: headerFontCss,
+                    ...(activeDesign.headerStyle !== 'minimal'
+                      ? {
+                          backgroundColor: activeDesign.headerBgColor,
+                          borderColor: activeDesign.borderColor,
+                          borderTopColor:
+                            activeDesign.headerStyle === 'top-band'
+                              ? activeDesign.accentColor
+                              : activeDesign.borderColor,
+                        }
+                      : {}),
                   }
                 : undefined
             }
@@ -693,7 +832,17 @@ export function ScheduleSheet({
             <h2
               className={
                 hasCustomDesign
-                  ? 'font-normal tracking-wide uppercase pt-0.5 underline underline-offset-4 decoration-[1.25px]'
+                  ? `pt-0.5 ${activeDesign.titleBold ? 'font-bold' : 'font-normal'} ${
+                      activeDesign.titleItalic ? 'italic' : ''
+                    } ${
+                      (activeDesign.titleTransform ?? 'uppercase') === 'uppercase'
+                        ? 'uppercase'
+                        : ''
+                    } ${
+                      (activeDesign.titleUnderline ?? true)
+                        ? 'underline underline-offset-4 decoration-[1.25px]'
+                        : ''
+                    }`
                   : 'text-[22px] md:text-[24px] font-normal tracking-wide uppercase pt-0.5 underline underline-offset-4 decoration-[1.25px]'
               }
               style={
@@ -701,6 +850,8 @@ export function ScheduleSheet({
                   ? {
                       fontSize: `${activeDesign.titleSizePx}px`,
                       color: activeDesign.titleColor,
+                      fontFamily: headerFontCss,
+                      letterSpacing: titleLetterSpacing,
                     }
                   : undefined
               }
@@ -708,7 +859,16 @@ export function ScheduleSheet({
               {schedule.liturgicalWeekEn}
             </h2>
             {hasCustomDesign && activeDesign.flourishStyle === 'classic-cross' && (
-              <div className="flex justify-center pt-0.5 pb-0.5" aria-hidden="true">
+              <div
+                className={`flex pt-0.5 pb-0.5 ${
+                  activeDesign.headerAlign === 'left'
+                    ? 'justify-start'
+                    : activeDesign.headerAlign === 'right'
+                      ? 'justify-end'
+                      : 'justify-center'
+                }`}
+                aria-hidden="true"
+              >
                 <svg width="320" height="16" viewBox="0 0 360 18" fill="none" className="max-w-full">
                   <path
                     d="M12 9H155M205 9H348"
@@ -727,14 +887,29 @@ export function ScheduleSheet({
               </div>
             )}
             {hasCustomDesign && activeDesign.flourishStyle === 'double-rule' && (
-              <div className="mx-auto w-64 max-w-full pt-1 pb-1 space-y-1" aria-hidden="true">
+              <div
+                className={`w-64 max-w-full pt-1 pb-1 space-y-1 ${
+                  activeDesign.headerAlign === 'left'
+                    ? 'mr-auto'
+                    : activeDesign.headerAlign === 'right'
+                      ? 'ml-auto'
+                      : 'mx-auto'
+                }`}
+                aria-hidden="true"
+              >
                 <div className="h-[1.5px]" style={{ backgroundColor: activeDesign.accentColor }} />
                 <div className="h-[0.5px] opacity-70" style={{ backgroundColor: activeDesign.accentColor }} />
               </div>
             )}
             {hasCustomDesign && activeDesign.flourishStyle === 'minimal-line' && (
               <div
-                className="mx-auto w-56 max-w-full h-[1px] mt-1.5 mb-1 opacity-70"
+                className={`w-56 max-w-full h-[1px] mt-1.5 mb-1 opacity-70 ${
+                  activeDesign.headerAlign === 'left'
+                    ? 'mr-auto'
+                    : activeDesign.headerAlign === 'right'
+                      ? 'ml-auto'
+                      : 'mx-auto'
+                }`}
                 style={{ backgroundColor: activeDesign.accentColor }}
                 aria-hidden="true"
               />
@@ -758,265 +933,532 @@ export function ScheduleSheet({
             </p>
           </div>
 
-          {/* Mass Schedule */}
-          <div className="pt-2">
-            <div className="grid grid-cols-12 pb-2">
-              <div className="col-span-2" />
-              <div
-                className="col-span-8 text-center text-[17px] font-bold underline underline-offset-4 decoration-[1.25px]"
-                style={sectionHeadingStyle}
-              >
-                Mass Schedule
-              </div>
-              <div className="col-span-2" />
-            </div>
+          {/* Modular Sheet Sections supporting free positioning & classic default layout */}
+          {(() => {
+            const massScheduleBlock = (
+              <div className="pt-2">
+                <div className="grid grid-cols-12 pb-2">
+                  <div className="col-span-2" />
+                  <div
+                    className="col-span-8 text-center text-[17px] font-bold underline underline-offset-4 decoration-[1.25px]"
+                    style={sectionHeadingStyle}
+                  >
+                    Mass Schedule
+                  </div>
+                  <div className="col-span-2" />
+                </div>
 
-            <table
-              className="w-full border-collapse text-[16px] leading-snug"
-              style={
-                hasCustomDesign
-                  ? {
-                      fontSize: `${activeDesign.bodySizePx}px`,
-                      border: activeDesign.showMatrixBorder
-                        ? `1px solid ${activeDesign.borderColor}`
-                        : undefined,
-                    }
-                  : undefined
-              }
-            >
-              <thead>
-                <tr
+                <table
+                  className="w-full border-collapse text-[16px] leading-snug"
                   style={
-                    hasCustomDesign && activeDesign.showMatrixBorder
-                      ? { backgroundColor: activeDesign.tableTintColor }
+                    hasCustomDesign
+                      ? {
+                          fontSize: `${activeDesign.bodySizePx}px`,
+                          border: activeDesign.showMatrixBorder
+                            ? `1px solid ${activeDesign.borderColor}`
+                            : undefined,
+                        }
                       : undefined
                   }
                 >
-                  <th
-                    className="py-2 pr-2 text-center font-bold w-[21%] underline underline-offset-4 decoration-[1.25px]"
-                    style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
-                  >
-                    Place
-                  </th>
-                  <th
-                    className="py-2 px-2 text-center font-bold w-[11%] underline underline-offset-4 decoration-[1.25px]"
-                    style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
-                  >
-                    Time
-                  </th>
-                  <th
-                    className="py-2 px-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]"
-                    style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
-                  >
-                    Priest
-                  </th>
-                  <th
-                    className="py-2 pl-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]"
-                    style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
-                  >
-                    Acolyte
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {cleanMassSchedule.map((row) => {
-                  const slot = chapelMap.get(row.slotId);
-                  const isMain = !!slot?.isMainChapel;
-                  const isOpen = row.priest.trim().toLowerCase() === 'open';
-                  const priestNorm = row.priest
-                    .normalize('NFD')
-                    .replace(/[\u0300-\u036f]/g, '')
-                    .trim()
-                    .toLowerCase();
-                  const isNoAcolytePriest = noAcolytePriestSet.has(priestNorm);
-                  const priestObj = priestMapByNorm.get(priestNorm);
-                  const effectiveNeedsAcolyte = isMain
-                    ? true
-                    : !isOpen &&
-                      (slot && slot.priest.trim().toLowerCase() === 'open'
+                  <thead>
+                    <tr
+                      style={
+                        hasCustomDesign && activeDesign.showMatrixBorder
+                          ? { backgroundColor: activeDesign.tableTintColor }
+                          : undefined
+                      }
+                    >
+                      <th
+                        className="py-2 pr-2 text-center font-bold w-[21%] underline underline-offset-4 decoration-[1.25px]"
+                        style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
+                      >
+                        Place
+                      </th>
+                      <th
+                        className="py-2 px-2 text-center font-bold w-[11%] underline underline-offset-4 decoration-[1.25px]"
+                        style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
+                      >
+                        Time
+                      </th>
+                      <th
+                        className="py-2 px-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]"
+                        style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
+                      >
+                        Priest
+                      </th>
+                      <th
+                        className="py-2 pl-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]"
+                        style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
+                      >
+                        Acolyte
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cleanMassSchedule.map((row) => {
+                      const slot = chapelMap.get(row.slotId);
+                      const isMain = !!slot?.isMainChapel;
+                      const isOpen = row.priest.trim().toLowerCase() === 'open';
+                      const priestNorm = row.priest
+                        .normalize('NFD')
+                        .replace(/[\u0300-\u036f]/g, '')
+                        .trim()
+                        .toLowerCase();
+                      const isNoAcolytePriest = noAcolytePriestSet.has(priestNorm);
+                      const priestObj = priestMapByNorm.get(priestNorm);
+                      const effectiveNeedsAcolyte = isMain
                         ? true
-                        : (slot?.needsAcolyte ?? true));
-                  const slotPolicy = slot
-                    ? resolveSlotPolicy(
-                        { ...slot, priest: row.priest, needsAcolyte: effectiveNeedsAcolyte },
-                        rules,
-                      )
-                    : { leaveBlank: false, requiredGroup: null };
-                  const shouldLeaveBlank =
-                    slotPolicy.leaveBlank || isNoAcolytePriest || (!isMain && isOpen);
+                        : !isOpen &&
+                          (slot && slot.priest.trim().toLowerCase() === 'open'
+                            ? true
+                            : (slot?.needsAcolyte ?? true));
+                      const slotPolicy = slot
+                        ? resolveSlotPolicy(
+                            { ...slot, priest: row.priest, needsAcolyte: effectiveNeedsAcolyte },
+                            rules,
+                          )
+                        : { leaveBlank: false, requiredGroup: null };
+                      const shouldLeaveBlank =
+                        slotPolicy.leaveBlank || isNoAcolytePriest || (!isMain && isOpen);
 
-                  const priestNames = activePriests.map((p) => p.name);
-                  const priestOptions =
-                    row.priest.trim() && !isOpen && !priestNames.includes(row.priest)
-                      ? [...priestNames, row.priest]
-                      : priestNames;
+                      const priestNames = activePriests.map((p) => p.name);
+                      const priestOptions =
+                        row.priest.trim() && !isOpen && !priestNames.includes(row.priest)
+                          ? [...priestNames, row.priest]
+                          : priestNames;
 
-                  const hasOrdinaryList = Boolean(priestObj?.ordinaryAcolytes?.length);
-                  const massAcolytePool =
-                    hasOrdinaryList && priestObj && !priestObj.allowOtherAcolytes && !allowManualOverride
-                      ? activeBrothers.filter(
-                          (b) =>
-                            b.name === row.acolyte || isBrotherOrdinaryForPriest(b.name, priestObj),
-                        )
-                      : activeBrothers;
-                  const massAcolyteOptions = getDropdownOptions(massAcolytePool, row.acolyte, {
-                    section: 'acolyte',
-                    slotId: row.slotId,
-                  });
-                  const hasCurrentInOptions =
-                    !row.acolyte.trim() ||
-                    massAcolyteOptions.some((opt) => opt.brother.name === row.acolyte);
+                      const hasOrdinaryList = Boolean(priestObj?.ordinaryAcolytes?.length);
+                      const massAcolytePool =
+                        hasOrdinaryList &&
+                        priestObj &&
+                        !priestObj.allowOtherAcolytes &&
+                        !allowManualOverride
+                          ? activeBrothers.filter(
+                              (b) =>
+                                b.name === row.acolyte || isBrotherOrdinaryForPriest(b.name, priestObj),
+                            )
+                          : activeBrothers;
+                      const massAcolyteOptions = getDropdownOptions(massAcolytePool, row.acolyte, {
+                        section: 'acolyte',
+                        slotId: row.slotId,
+                      });
+                      const hasCurrentInOptions =
+                        !row.acolyte.trim() ||
+                        massAcolyteOptions.some((opt) => opt.brother.name === row.acolyte);
 
-                  return (
-                    <tr key={row.slotId} className="align-middle">
-                      <td className="py-[3px] pr-2 text-left font-bold whitespace-pre">
-                        {row.place}
-                      </td>
-                      <td className="py-[3px] px-2 text-center whitespace-nowrap tabular-nums">
-                        {row.time.trim()}
-                      </td>
-                      <td className="py-[1px] px-2 text-center">
-                        <select
-                          aria-label={`Priest for ${row.place.trim() || 'Oratory'} ${row.time.trim()}`}
-                          value={row.priest}
-                          disabled={readOnly}
-                          onChange={(e) => onChangeMassPriest(row.slotId, e.target.value)}
-                          className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] ${sheetTextColorCls} text-center [text-align-last:center] focus:outline-none appearance-none ${selectInteractiveCls}`}
-                        >
-                          {!isMain && <option value="Open">Open</option>}
-                          {priestOptions.map((pName) => (
-                            <option key={pName} value={pName}>
-                              {pName}
-                            </option>
-                          ))}
-                        </select>
-                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} text-center">
-                          {row.priest}
-                        </span>
-                      </td>
-                      <td className="py-[1px] pl-2 text-left">
-                        {shouldLeaveBlank ? (
-                          <div className="h-7 w-full" />
-                        ) : (
-                          <>
+                      return (
+                        <tr key={row.slotId} className="align-middle">
+                          <td className="py-[3px] pr-2 text-left font-bold whitespace-pre">
+                            {row.place}
+                          </td>
+                          <td className="py-[3px] px-2 text-center whitespace-nowrap tabular-nums">
+                            {row.time.trim()}
+                          </td>
+                          <td className="py-[1px] px-2 text-center">
                             <select
-                              aria-label={`Acolyte for ${row.place.trim() || 'Oratory'} ${row.priest}`}
-                              value={row.acolyte}
+                              aria-label={`Priest for ${row.place.trim() || 'Oratory'} ${row.time.trim()}`}
+                              value={row.priest}
                               disabled={readOnly}
-                              onChange={(e) => onChangeAcolyte(row.slotId, e.target.value)}
-                              className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                              onChange={(e) => onChangeMassPriest(row.slotId, e.target.value)}
+                              className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] ${sheetTextColorCls} text-center [text-align-last:center] focus:outline-none appearance-none ${selectInteractiveCls}`}
                             >
-                              <option value=""> </option>
-                              {!hasCurrentInOptions && (
-                                <option value={row.acolyte}>{formatSheetName(row.acolyte)}</option>
-                              )}
-                              {massAcolyteOptions.map((opt) => (
-                                <option key={opt.brother.id} value={opt.brother.name}>
-                                  {opt.label}
+                              {!isMain && <option value="Open">Open</option>}
+                              {priestOptions.map((pName) => (
+                                <option key={pName} value={pName}>
+                                  {pName}
                                 </option>
                               ))}
                             </select>
-                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                              {row.acolyte.trim() ? formatSheetName(row.acolyte) : ''}
+                            <span
+                              className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} text-center`}
+                            >
+                              {row.priest}
                             </span>
-                          </>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                          </td>
+                          <td className="py-[1px] pl-2 text-left">
+                            {shouldLeaveBlank ? (
+                              <div className="h-7 w-full" />
+                            ) : (
+                              <>
+                                <select
+                                  aria-label={`Acolyte for ${row.place.trim() || 'Oratory'} ${row.priest}`}
+                                  value={row.acolyte}
+                                  disabled={readOnly}
+                                  onChange={(e) => onChangeAcolyte(row.slotId, e.target.value)}
+                                  className={`print:hidden w-full bg-transparent border rounded-none px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                                >
+                                  <option value=""> </option>
+                                  {!hasCurrentInOptions && (
+                                    <option value={row.acolyte}>
+                                      {formatSheetName(row.acolyte)}
+                                    </option>
+                                  )}
+                                  {massAcolyteOptions.map((opt) => (
+                                    <option key={opt.brother.id} value={opt.brother.name}>
+                                      {opt.label}
+                                    </option>
+                                  ))}
+                                </select>
+                                <span
+                                  className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                                >
+                                  {row.acolyte.trim() ? formatSheetName(row.acolyte) : ''}
+                                </span>
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            );
 
-          {/* Two-Column Body: Left (Homily -> Altar Servers -> Gifts -> Cross-Bearer -> Eucharistic Hour) | Right (Readers Week 1 + Week 2) */}
-          <div className="pt-3 grid grid-cols-12 gap-x-6 items-start">
-            {/* Left Column */}
-            <div className="col-span-6 space-y-5">
-              {/* 1. Homily (directly below Mass Schedule) */}
-              <div className="space-y-1 text-[16px]">
-                <div className="flex items-center gap-3 pb-1">
-                  <span
-                    className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]"
-                    style={sectionHeadingStyle}
-                  >
-                    Homily
-                  </span>
-                  {!readOnly && onAddHomily && eligibleHomilyPriests.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onAddHomily(schedule.startDate, eligibleHomilyPriests[0].name)
-                      }
-                      className="no-print text-[11px] font-sans font-medium text-indigo-700 hover:text-indigo-900 hover:underline px-1.5 py-0.5 rounded"
+            const leftSectionsMap: Record<ScheduleLeftSectionKey, ReactNode> = {
+              homily: (
+                <div key="homily" className="space-y-1 text-[16px]">
+                  <div className="flex items-center gap-3 pb-1">
+                    <span
+                      className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]"
+                      style={sectionHeadingStyle}
                     >
-                      + Add
-                    </button>
+                      Homily
+                    </span>
+                    {!readOnly && onAddHomily && eligibleHomilyPriests.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onAddHomily(schedule.startDate, eligibleHomilyPriests[0].name)
+                        }
+                        className="no-print text-[11px] font-sans font-medium text-indigo-700 hover:text-indigo-900 hover:underline px-1.5 py-0.5 rounded"
+                      >
+                        + Add
+                      </button>
+                    )}
+                  </div>
+                  {sortedHomilies.length === 0 ? (
+                    <div className="grid grid-cols-12 items-center py-[1px]">
+                      <span className="col-span-5">&nbsp;</span>
+                      <span className="col-span-7">&nbsp;</span>
+                    </div>
+                  ) : (
+                    sortedHomilies.map((h) => {
+                      const isKnown = eligibleHomilyPriests.some((p) => p.name === h.priest);
+                      const hasTbd = h.priest.trim() === 'T.B.D.';
+                      const opts =
+                        isKnown || hasTbd || !h.priest
+                          ? eligibleHomilyPriests
+                          : [
+                              ...eligibleHomilyPriests,
+                              { id: `cur-${h.id}`, name: h.priest, active: true, needsAcolyte: true },
+                            ];
+                      const isIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(h.date.trim());
+                      return (
+                        <div key={h.id} className="group grid grid-cols-12 items-center py-[1px]">
+                          <div className="col-span-5 font-bold text-left tabular-nums">
+                            {!readOnly && onChangeHomilyDate && isIsoDate ? (
+                              <label className="relative inline-flex items-center cursor-pointer">
+                                <span className="hover:underline">
+                                  {formatHomilyDateLabel(h.date)}
+                                </span>
+                                <input
+                                  type="date"
+                                  aria-label={`Homily date ${formatHomilyDateLabel(h.date)}`}
+                                  value={h.date}
+                                  min={schedule.startDate}
+                                  onChange={(e) => {
+                                    if (e.target.value) onChangeHomilyDate(h.id, e.target.value);
+                                  }}
+                                  className="no-print absolute inset-0 opacity-0 cursor-pointer"
+                                />
+                              </label>
+                            ) : (
+                              <span>{formatHomilyDateLabel(h.date)}</span>
+                            )}
+                          </div>
+                          <div className="col-span-7 flex items-center gap-1 min-w-0">
+                            <select
+                              aria-label={`Homily ${formatHomilyDateLabel(h.date)}`}
+                              value={h.priest}
+                              disabled={readOnly}
+                              onChange={(e) => onChangeHomilyPriest(h.id, e.target.value)}
+                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                            >
+                              <option value=""> </option>
+                              {opts.map((p) => (
+                                <option key={p.id} value={p.name}>
+                                  {p.name}
+                                </option>
+                              ))}
+                              <option value="T.B.D.">T.B.D.</option>
+                            </select>
+                            <span
+                              className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                            >
+                              {h.priest}
+                            </span>
+                            {!readOnly && onRemoveHomily && (
+                              <button
+                                type="button"
+                                aria-label={`Remove homily ${formatHomilyDateLabel(h.date)}`}
+                                onClick={() => onRemoveHomily(h.id)}
+                                className="no-print opacity-0 group-hover:opacity-100 focus:opacity-100 text-slate-400 hover:text-rose-600 text-xs font-sans px-1 transition-opacity shrink-0"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })
                   )}
                 </div>
-                {sortedHomilies.length === 0 ? (
-                  <div className="grid grid-cols-12 items-center py-[1px]">
-                    <span className="col-span-5">&nbsp;</span>
-                    <span className="col-span-7">&nbsp;</span>
+              ),
+              altarServers: (
+                <div key="altarServers" className="space-y-3 text-[16px]">
+                  <div
+                    className="text-left text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]"
+                    style={sectionHeadingStyle}
+                  >
+                    Altar Servers
                   </div>
-                ) : (
-                  sortedHomilies.map((h) => {
-                    const isKnown = eligibleHomilyPriests.some((p) => p.name === h.priest);
-                    const hasTbd = h.priest.trim() === 'T.B.D.';
-                    const opts = isKnown || hasTbd || !h.priest
-                      ? eligibleHomilyPriests
-                      : [
-                          ...eligibleHomilyPriests,
-                          { id: `cur-${h.id}`, name: h.priest, active: true, needsAcolyte: true },
-                        ];
-                    const isIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(h.date.trim());
+
+                  <div className="space-y-0.5">
+                    <div
+                      className="text-[18px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
+                      style={hasCustomDesign ? { color: activeDesign.subtitleColor } : undefined}
+                    >
+                      Community
+                    </div>
+                    {(
+                      [
+                        { key: 'server1', label: 'Altar Server', value: schedule.altarServers.server1 },
+                        { key: 'server2', label: 'Altar Server', value: schedule.altarServers.server2 },
+                        { key: 'thurifer', label: 'Thurifer', value: schedule.altarServers.thurifer },
+                      ] as const
+                    ).map((item) => (
+                      <div key={item.key} className="grid grid-cols-12 items-center">
+                        <span className="col-span-5 text-left font-bold">{item.label}</span>
+                        <div className="col-span-7">
+                          <select
+                            aria-label={item.label}
+                            value={item.value}
+                            disabled={readOnly}
+                            onChange={(e) => onChangeAltarServer(item.key, e.target.value)}
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          >
+                            <option value=""> </option>
+                            {getDropdownOptions(activeBrothers, item.value, {
+                              section: 'altarServer',
+                              field: item.key,
+                            }).map((opt) => (
+                              <option key={opt.brother.id} value={opt.brother.name}>
+                                {opt.label}
+                              </option>
+                            ))}
+                          </select>
+                          <span
+                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                          >
+                            {item.value.trim() ? formatSheetName(item.value) : ''}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ),
+              gifts: (
+                <div key="gifts" className="space-y-0.5 text-[16px]">
+                  <div className="grid grid-cols-12 items-center">
+                    <span
+                      className="col-span-5 text-left font-bold text-[18px]"
+                      style={sectionHeadingStyle}
+                    >
+                      <span className="underline underline-offset-4 decoration-[1.25px]">Gifts</span>
+                    </span>
+                    <div className="col-span-7">
+                      <select
+                        aria-label="Gifts 1"
+                        value={schedule.gifts[0]}
+                        disabled={readOnly}
+                        onChange={(e) => onChangeGift(0, e.target.value)}
+                        className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                      >
+                        <option value=""> </option>
+                        {getDropdownOptions(activeBrothers, schedule.gifts[0], {
+                          section: 'gifts',
+                          index: 0,
+                        }).map((opt) => (
+                          <option key={opt.brother.id} value={opt.brother.name}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span
+                        className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                      >
+                        {schedule.gifts[0]?.trim() ? formatSheetName(schedule.gifts[0]) : ''}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-12 items-center">
+                    <span className="col-span-5" />
+                    <div className="col-span-7">
+                      <select
+                        aria-label="Gifts 2"
+                        value={schedule.gifts[1]}
+                        disabled={readOnly}
+                        onChange={(e) => onChangeGift(1, e.target.value)}
+                        className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                      >
+                        <option value=""> </option>
+                        {getDropdownOptions(activeBrothers, schedule.gifts[1], {
+                          section: 'gifts',
+                          index: 1,
+                        }).map((opt) => (
+                          <option key={opt.brother.id} value={opt.brother.name}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                      <span
+                        className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                      >
+                        {schedule.gifts[1]?.trim() ? formatSheetName(schedule.gifts[1]) : ''}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              ),
+              crossBearer: (
+                <div key="crossBearer" className="space-y-1 text-[16px]">
+                  <div className="flex items-center gap-3 pb-1">
+                    <span
+                      className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]"
+                      style={sectionHeadingStyle}
+                    >
+                      Cross-Bearer
+                    </span>
+                    {!readOnly && onAddExtraCrossBearer && (
+                      <button
+                        type="button"
+                        onClick={() => onAddExtraCrossBearer(schedule.startDate, '')}
+                        className="no-print text-[11px] font-sans font-medium text-indigo-700 hover:text-indigo-900 hover:underline px-1.5 py-0.5 rounded"
+                      >
+                        + Add date
+                      </button>
+                    )}
+                  </div>
+                  {lit.upcomingSundays.map((sunLabel, idx) => {
+                    const val = schedule.crossBearer?.[idx] ?? '';
+                    const opts = activeBrothers.filter(
+                      (b) =>
+                        b.name === val ||
+                        (isEligibleForDropdown(b, val) &&
+                          !findAssignmentConflict(
+                            schedule,
+                            { section: 'crossBearer', index: idx as 0 | 1 },
+                            b.name,
+                            rules,
+                            brothers,
+                            chapels,
+                          )),
+                    );
                     return (
-                      <div key={h.id} className="group grid grid-cols-12 items-center py-[1px]">
+                      <div key={sunLabel} className="grid grid-cols-12 items-center py-[1px]">
+                        <span className="col-span-5 font-bold text-left tabular-nums">{sunLabel}</span>
+                        <div className="col-span-7">
+                          <select
+                            aria-label={`Cross-Bearer ${sunLabel}`}
+                            value={val}
+                            disabled={readOnly}
+                            onChange={(e) => onChangeCrossBearer(idx as 0 | 1, e.target.value)}
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                          >
+                            <option value=""> </option>
+                            {opts.map((b) => (
+                              <option key={b.id} value={b.name}>
+                                {formatSheetName(b.name)}
+                              </option>
+                            ))}
+                          </select>
+                          <span
+                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                          >
+                            {val.trim() ? formatSheetName(val) : ''}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {extraCrossBearers.map((entry) => {
+                    const isIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.date.trim());
+                    const opts = activeBrothers.filter(
+                      (b) =>
+                        b.name === entry.brother ||
+                        (isEligibleForDropdown(b, entry.brother) &&
+                          !findAssignmentConflict(
+                            schedule,
+                            { section: 'crossBearer', index: 0 },
+                            b.name,
+                            rules,
+                            brothers,
+                            chapels,
+                          )),
+                    );
+                    return (
+                      <div key={entry.id} className="group grid grid-cols-12 items-center py-[1px]">
                         <div className="col-span-5 font-bold text-left tabular-nums">
-                          {!readOnly && onChangeHomilyDate && isIsoDate ? (
+                          {!readOnly && onChangeExtraCrossBearerDate && isIsoDate ? (
                             <label className="relative inline-flex items-center cursor-pointer">
                               <span className="hover:underline">
-                                {formatHomilyDateLabel(h.date)}
+                                {formatHomilyDateLabel(entry.date)}
                               </span>
                               <input
                                 type="date"
-                                aria-label={`Homily date ${formatHomilyDateLabel(h.date)}`}
-                                value={h.date}
-                                min={schedule.startDate}
+                                aria-label={`Cross-Bearer feast date ${formatHomilyDateLabel(entry.date)}`}
+                                value={entry.date}
                                 onChange={(e) => {
-                                  if (e.target.value) onChangeHomilyDate(h.id, e.target.value);
+                                  if (e.target.value)
+                                    onChangeExtraCrossBearerDate(entry.id, e.target.value);
                                 }}
                                 className="no-print absolute inset-0 opacity-0 cursor-pointer"
                               />
                             </label>
                           ) : (
-                            <span>{formatHomilyDateLabel(h.date)}</span>
+                            <span>{formatHomilyDateLabel(entry.date)}</span>
                           )}
                         </div>
                         <div className="col-span-7 flex items-center gap-1 min-w-0">
                           <select
-                            aria-label={`Homily ${formatHomilyDateLabel(h.date)}`}
-                            value={h.priest}
+                            aria-label={`Cross-Bearer ${formatHomilyDateLabel(entry.date)}`}
+                            value={entry.brother}
                             disabled={readOnly}
-                            onChange={(e) => onChangeHomilyPriest(h.id, e.target.value)}
+                            onChange={(e) =>
+                              onChangeExtraCrossBearerBrother?.(entry.id, e.target.value)
+                            }
                             className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
                           >
                             <option value=""> </option>
-                            {opts.map((p) => (
-                              <option key={p.id} value={p.name}>
-                                {p.name}
+                            {opts.map((b) => (
+                              <option key={b.id} value={b.name}>
+                                {formatSheetName(b.name)}
                               </option>
                             ))}
-                            <option value="T.B.D.">T.B.D.</option>
                           </select>
-                          <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                            {h.priest}
+                          <span
+                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                          >
+                            {entry.brother.trim() ? formatSheetName(entry.brother) : ''}
                           </span>
-                          {!readOnly && onRemoveHomily && (
+                          {!readOnly && onRemoveExtraCrossBearer && (
                             <button
                               type="button"
-                              aria-label={`Remove homily ${formatHomilyDateLabel(h.date)}`}
-                              onClick={() => onRemoveHomily(h.id)}
+                              aria-label={`Remove Cross-Bearer ${formatHomilyDateLabel(entry.date)}`}
+                              onClick={() => onRemoveExtraCrossBearer(entry.id)}
                               className="no-print opacity-0 group-hover:opacity-100 focus:opacity-100 text-slate-400 hover:text-rose-600 text-xs font-sans px-1 transition-opacity shrink-0"
                             >
                               ×
@@ -1025,590 +1467,418 @@ export function ScheduleSheet({
                         </div>
                       </div>
                     );
-                  })
-                )}
-              </div>
-
-              {/* 2. Altar Servers */}
-              <div className="space-y-3 text-[16px]">
-                <div
-                  className="text-left text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]"
-                  style={sectionHeadingStyle}
-                >
-                  Altar Servers
+                  })}
                 </div>
-
-                <div className="space-y-0.5">
+              ),
+              eucharisticHour: (
+                <div key="eucharisticHour" className="space-y-1 text-[16px]">
                   <div
-                    className="text-[18px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
-                    style={hasCustomDesign ? { color: activeDesign.subtitleColor } : undefined}
-                  >
-                    Community
-                  </div>
-                  {(
-                    [
-                      { key: 'server1', label: 'Altar Server', value: schedule.altarServers.server1 },
-                      { key: 'server2', label: 'Altar Server', value: schedule.altarServers.server2 },
-                      { key: 'thurifer', label: 'Thurifer', value: schedule.altarServers.thurifer },
-                    ] as const
-                  ).map((item) => (
-                    <div key={item.key} className="grid grid-cols-12 items-center">
-                      <span className="col-span-5 text-left font-bold">{item.label}</span>
-                      <div className="col-span-7">
-                        <select
-                          aria-label={item.label}
-                          value={item.value}
-                          disabled={readOnly}
-                          onChange={(e) => onChangeAltarServer(item.key, e.target.value)}
-                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
-                        >
-                          <option value=""> </option>
-                          {getDropdownOptions(activeBrothers, item.value, {
-                            section: 'altarServer',
-                            field: item.key,
-                          }).map((opt) => (
-                            <option key={opt.brother.id} value={opt.brother.name}>
-                              {opt.label}
-                            </option>
-                          ))}
-                        </select>
-                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                          {item.value.trim() ? formatSheetName(item.value) : ''}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              {/* 3. Gifts */}
-              <div className="space-y-0.5 text-[16px]">
-                <div className="grid grid-cols-12 items-center">
-                  <span
-                    className="col-span-5 text-left font-bold text-[18px]"
+                    className="text-[19px] font-bold text-left pb-1 underline underline-offset-4 decoration-[1.25px]"
                     style={sectionHeadingStyle}
                   >
-                    <span className="underline underline-offset-4 decoration-[1.25px]">Gifts</span>
-                  </span>
-                  <div className="col-span-7">
-                    <select
-                      aria-label="Gifts 1"
-                      value={schedule.gifts[0]}
-                      disabled={readOnly}
-                      onChange={(e) => onChangeGift(0, e.target.value)}
-                      className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
-                    >
-                      <option value=""> </option>
-                      {getDropdownOptions(activeBrothers, schedule.gifts[0], {
-                        section: 'gifts',
-                        index: 0,
-                      }).map((opt) => (
-                        <option key={opt.brother.id} value={opt.brother.name}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                      {schedule.gifts[0]?.trim() ? formatSheetName(schedule.gifts[0]) : ''}
-                    </span>
+                    Eucharistic Hour
                   </div>
-                </div>
-                <div className="grid grid-cols-12 items-center">
-                  <span className="col-span-5" />
-                  <div className="col-span-7">
-                    <select
-                      aria-label="Gifts 2"
-                      value={schedule.gifts[1]}
-                      disabled={readOnly}
-                      onChange={(e) => onChangeGift(1, e.target.value)}
-                      className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
-                    >
-                      <option value=""> </option>
-                      {getDropdownOptions(activeBrothers, schedule.gifts[1], {
-                        section: 'gifts',
-                        index: 1,
-                      }).map((opt) => (
-                        <option key={opt.brother.id} value={opt.brother.name}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                    <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                      {schedule.gifts[1]?.trim() ? formatSheetName(schedule.gifts[1]) : ''}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* 4. Cross-Bearer (2 Sundays + optional feastday entries) */}
-              <div className="space-y-1 text-[16px]">
-                <div className="flex items-center gap-3 pb-1">
-                  <span
-                    className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]"
-                    style={sectionHeadingStyle}
-                  >
-                    Cross-Bearer
-                  </span>
-                  {!readOnly && onAddExtraCrossBearer && (
-                    <button
-                      type="button"
-                      onClick={() => onAddExtraCrossBearer(schedule.startDate, '')}
-                      className="no-print text-[11px] font-sans font-medium text-indigo-700 hover:text-indigo-900 hover:underline px-1.5 py-0.5 rounded"
-                    >
-                      + Add date
-                    </button>
-                  )}
-                </div>
-                {lit.upcomingSundays.map((sunLabel, idx) => {
-                  const val = schedule.crossBearer?.[idx] ?? '';
-                  const opts = activeBrothers.filter(
-                    (b) =>
-                      b.name === val ||
-                      (isEligibleForDropdown(b, val) &&
-                        !findAssignmentConflict(
-                          schedule,
-                          { section: 'crossBearer', index: idx as 0 | 1 },
-                          b.name,
-                          rules,
-                          brothers,
-                          chapels,
-                        )),
-                  );
-                  return (
-                    <div key={sunLabel} className="grid grid-cols-12 items-center py-[1px]">
-                      <span className="col-span-5 font-bold text-left tabular-nums">{sunLabel}</span>
-                      <div className="col-span-7">
-                        <select
-                          aria-label={`Cross-Bearer ${sunLabel}`}
-                          value={val}
-                          disabled={readOnly}
-                          onChange={(e) => onChangeCrossBearer(idx as 0 | 1, e.target.value)}
-                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
-                        >
-                          <option value=""> </option>
-                          {opts.map((b) => (
-                            <option key={b.id} value={b.name}>
-                              {formatSheetName(b.name)}
-                            </option>
-                          ))}
-                        </select>
-                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                          {val.trim() ? formatSheetName(val) : ''}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-                {extraCrossBearers.map((entry) => {
-                  const isIsoDate = /^\d{4}-\d{2}-\d{2}$/.test(entry.date.trim());
-                  const opts = activeBrothers.filter(
-                    (b) =>
-                      b.name === entry.brother ||
-                      (isEligibleForDropdown(b, entry.brother) &&
-                        !findAssignmentConflict(
-                          schedule,
-                          { section: 'crossBearer', index: 0 },
-                          b.name,
-                          rules,
-                          brothers,
-                          chapels,
-                        )),
-                  );
-                  return (
-                    <div key={entry.id} className="group grid grid-cols-12 items-center py-[1px]">
-                      <div className="col-span-5 font-bold text-left tabular-nums">
-                        {!readOnly && onChangeExtraCrossBearerDate && isIsoDate ? (
-                          <label className="relative inline-flex items-center cursor-pointer">
-                            <span className="hover:underline">
-                              {formatHomilyDateLabel(entry.date)}
-                            </span>
-                            <input
-                              type="date"
-                              aria-label={`Cross-Bearer feast date ${formatHomilyDateLabel(entry.date)}`}
-                              value={entry.date}
-                              onChange={(e) => {
-                                if (e.target.value) onChangeExtraCrossBearerDate(entry.id, e.target.value);
-                              }}
-                              className="no-print absolute inset-0 opacity-0 cursor-pointer"
-                            />
-                          </label>
-                        ) : (
-                          <span>{formatHomilyDateLabel(entry.date)}</span>
-                        )}
-                      </div>
-                      <div className="col-span-7 flex items-center gap-1 min-w-0">
-                        <select
-                          aria-label={`Cross-Bearer ${formatHomilyDateLabel(entry.date)}`}
-                          value={entry.brother}
-                          disabled={readOnly}
-                          onChange={(e) =>
-                            onChangeExtraCrossBearerBrother?.(entry.id, e.target.value)
-                          }
-                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
-                        >
-                          <option value=""> </option>
-                          {opts.map((b) => (
-                            <option key={b.id} value={b.name}>
-                              {formatSheetName(b.name)}
-                            </option>
-                          ))}
-                        </select>
-                        <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                          {entry.brother.trim() ? formatSheetName(entry.brother) : ''}
-                        </span>
-                        {!readOnly && onRemoveExtraCrossBearer && (
-                          <button
-                            type="button"
-                            aria-label={`Remove Cross-Bearer ${formatHomilyDateLabel(entry.date)}`}
-                            onClick={() => onRemoveExtraCrossBearer(entry.id)}
-                            className="no-print opacity-0 group-hover:opacity-100 focus:opacity-100 text-slate-400 hover:text-rose-600 text-xs font-sans px-1 transition-opacity shrink-0"
+                  {lit.upcomingThursdays.map((thuLabel, idx) => {
+                    const val = schedule.eucharisticHour?.[idx] ?? '';
+                    const opts = eucharisticCandidates.filter(
+                      (b) =>
+                        b.name === val ||
+                        (!b.preachedEucharisticHour &&
+                          isEligibleForDropdown(b, val) &&
+                          !findAssignmentConflict(
+                            schedule,
+                            { section: 'eucharisticHour', index: idx as 0 | 1 },
+                            b.name,
+                            rules,
+                            brothers,
+                            chapels,
+                            allowManualOverride,
+                          )),
+                    );
+                    const isCustomLabel =
+                      Boolean(val.trim()) &&
+                      val !== 'T.B.D.' &&
+                      !eucharisticCandidates.some((b) => b.name === val);
+                    return (
+                      <div key={thuLabel} className="grid grid-cols-12 items-center py-[1px]">
+                        <span className="col-span-5 font-bold text-left tabular-nums">{thuLabel}</span>
+                        <div className="col-span-7">
+                          <select
+                            aria-label={`Eucharistic Hour ${thuLabel}`}
+                            value={val}
+                            disabled={readOnly}
+                            onChange={(e) =>
+                              onChangeEucharisticHour(idx as 0 | 1, e.target.value)
+                            }
+                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
+                              isCustomLabel ? 'font-bold italic' : ''
+                            }`}
                           >
-                            ×
-                          </button>
+                            <option value=""> </option>
+                            {isCustomLabel && <option value={val}>{val}</option>}
+                            {opts.map((b) => (
+                              <option key={b.id} value={b.name}>
+                                {formatSheetName(b.name)}
+                              </option>
+                            ))}
+                            <option value="T.B.D.">T.B.D.</option>
+                          </select>
+                          <span
+                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
+                              isCustomLabel ? 'font-bold italic' : ''
+                            }`}
+                          >
+                            {val.trim()
+                              ? isCustomLabel || val === 'T.B.D.'
+                                ? val
+                                : formatSheetName(val)
+                              : ''}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ),
+            };
+
+            const effectiveLeftOrder = hasCustomDesign && activeDesign.leftSectionOrder?.length
+              ? [
+                  ...activeDesign.leftSectionOrder,
+                  ...DEFAULT_SCHEDULE_LEFT_ORDER.filter(
+                    (k) => !activeDesign.leftSectionOrder?.includes(k),
+                  ),
+                ]
+              : DEFAULT_SCHEDULE_LEFT_ORDER;
+
+            const leftColumnElement = (
+              <div key="services-col" className={`${leftColSpan} space-y-5`}>
+                {effectiveLeftOrder.map((secKey) => leftSectionsMap[secKey])}
+              </div>
+            );
+
+            const week1Block = (
+              <div key="week1" className="space-y-4">
+                <div className="space-y-0.5 text-[16px] pt-4">
+                  {lit.currentWeekDays.map((day, idx) => {
+                    const val = schedule.readers?.[idx] ?? '';
+                    const customDayLabel = schedule.readerDayLabels?.[idx]?.trim();
+                    const opts = getDropdownOptions(
+                      activeBrothers,
+                      val,
+                      { section: 'reader', dayIndex: idx },
+                      idx,
+                    );
+                    const val2 = idx === 6 ? week1SundaySecondVal : '';
+                    const opts2 =
+                      idx === 6
+                        ? getDropdownOptions(activeBrothers, val2, {
+                            section: 'reader',
+                            dayIndex: 7,
+                          })
+                        : [];
+                    return (
+                      <div key={day.isoDate}>
+                        <div className="flex items-center gap-2 py-[1px]">
+                          <span className="w-[106px] shrink-0 font-bold text-left leading-tight">
+                            {customDayLabel || day.dayNameEn}
+                          </span>
+                          <span className="w-[26px] shrink-0 font-bold text-center tabular-nums">
+                            {day.dayNumber}
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            <select
+                              aria-label={`Reader ${customDayLabel || day.dayNameEn} ${day.dayNumber}`}
+                              value={val}
+                              disabled={readOnly}
+                              onChange={(e) => onChangeReader(idx, e.target.value)}
+                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
+                                val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
+                              }`}
+                            >
+                              <option value=""> </option>
+                              {val.trim() && !opts.some((opt) => opt.brother.name === val) && (
+                                <option value={val}>{formatReaderDisplayLabel(val, idx)}</option>
+                              )}
+                              {opts.map((opt) => (
+                                <option key={opt.brother.id} value={opt.brother.name}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <span
+                              className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
+                                val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
+                              }`}
+                            >
+                              {val.trim() ? formatReaderDisplayLabel(formatSheetName(val), idx) : ''}
+                            </span>
+                          </div>
+                        </div>
+                        {idx === 6 && (
+                          <div className="flex items-center gap-2 py-[1px]">
+                            <span className="w-[106px] shrink-0" />
+                            <span className="w-[26px] shrink-0" />
+                            <div className="flex-1 min-w-0 flex items-center gap-1">
+                              <select
+                                aria-label="Reader Sunday 2nd"
+                                title="Sunday 2nd reader — Reads Prayers of the Faithful"
+                                value={val2}
+                                disabled={readOnly}
+                                onChange={(e) => onChangeReader(7, e.target.value)}
+                                className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                              >
+                                <option value=""> </option>
+                                {val2.trim() && !opts2.some((opt) => opt.brother.name === val2) && (
+                                  <option value={val2}>{formatSheetName(val2)}</option>
+                                )}
+                                {opts2.map((opt) => (
+                                  <option key={opt.brother.id} value={opt.brother.name}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <span
+                                className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                              >
+                                {val2.trim() ? formatSheetName(val2) : ''}
+                              </span>
+                              {!readOnly && !val2 && (
+                                <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
+                                  Sunday 2nd
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         )}
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
 
-              {/* 5. Eucharistic Hour */}
-              <div className="space-y-1 text-[16px]">
+                {/* Week 1 Prayers of the Faithful */}
+                <div className="flex items-center gap-4 text-[16px]">
+                  <span className="font-bold text-left shrink-0">Prayers of the Faithful</span>
+                  <span
+                    className="font-normal text-left whitespace-nowrap"
+                    title="Sunday 2nd reader"
+                  >
+                    {week1SundaySecondVal.trim() ? formatSheetName(week1SundaySecondVal) : ''}
+                  </span>
+                </div>
+              </div>
+            );
+
+            const week2Block = (
+              <div key="week2" className="space-y-4">
+                <div className="space-y-0.5 text-[16px] pt-1">
+                  {lit.nextWeekDays.map((day, idx) => {
+                    const val = schedule.prayersOfTheFaithful?.[idx] ?? '';
+                    const customDayLabel = schedule.nextReaderDayLabels?.[idx]?.trim();
+                    const opts = getDropdownOptions(
+                      activeBrothers,
+                      val,
+                      { section: 'prayersOfTheFaithful', dayIndex: idx },
+                      idx,
+                    );
+                    return (
+                      <div key={day.isoDate}>
+                        <div className="flex items-center gap-2 py-[1px]">
+                          <span className="w-[106px] shrink-0 font-bold text-left leading-tight">
+                            {customDayLabel || day.dayNameEn}
+                          </span>
+                          <span className="w-[26px] shrink-0 font-bold text-center tabular-nums">
+                            {day.dayNumber}
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            <select
+                              aria-label={`Next week reader ${customDayLabel || day.dayNameEn} ${day.dayNumber}`}
+                              value={val}
+                              disabled={readOnly}
+                              onChange={(e) => onChangePrayersOfTheFaithful(idx, e.target.value)}
+                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
+                                val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
+                              }`}
+                            >
+                              <option value=""> </option>
+                              {val.trim() && !opts.some((opt) => opt.brother.name === val) && (
+                                <option value={val}>{formatReaderDisplayLabel(val, idx)}</option>
+                              )}
+                              {opts.map((opt) => (
+                                <option key={opt.brother.id} value={opt.brother.name}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <span
+                              className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
+                                val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
+                              }`}
+                            >
+                              {val.trim() ? formatReaderDisplayLabel(formatSheetName(val), idx) : ''}
+                            </span>
+                          </div>
+                        </div>
+                        {idx === 6 && (
+                          <div className="flex items-center gap-2 py-[1px]">
+                            <span className="w-[106px] shrink-0" />
+                            <span className="w-[26px] shrink-0" />
+                            <div className="flex-1 min-w-0 flex items-center gap-1">
+                              <select
+                                aria-label="Next week Sunday 2nd reader"
+                                title="Next week Sunday 2nd reader — Prayers of the Faithful"
+                                value={week2SundaySecondVal}
+                                disabled={readOnly}
+                                onChange={(e) => onChangePrayersOfTheFaithful(7, e.target.value)}
+                                className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
+                              >
+                                <option value=""> </option>
+                                {week2SundaySecondVal.trim() &&
+                                  !week2SundaySecondOpts.some(
+                                    (opt) => opt.brother.name === week2SundaySecondVal,
+                                  ) && (
+                                    <option value={week2SundaySecondVal}>
+                                      {formatSheetName(week2SundaySecondVal)}
+                                    </option>
+                                  )}
+                                {week2SundaySecondOpts.map((opt) => (
+                                  <option key={opt.brother.id} value={opt.brother.name}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <span
+                                className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}`}
+                              >
+                                {week2SundaySecondVal.trim()
+                                  ? formatSheetName(week2SundaySecondVal)
+                                  : ''}
+                              </span>
+                              {!readOnly && !week2SundaySecondVal && (
+                                <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
+                                  Sunday 2nd
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Week 2 Prayers of the Faithful */}
+                <div className="flex items-center gap-4 text-[16px]">
+                  <span className="font-bold text-left shrink-0">Prayers of the Faithful</span>
+                  <span
+                    className="font-normal text-left whitespace-nowrap"
+                    title="Next week Sunday 2nd reader"
+                  >
+                    {week2SundaySecondVal.trim() ? formatSheetName(week2SundaySecondVal) : ''}
+                  </span>
+                </div>
+              </div>
+            );
+
+            const effectiveRightOrder: Array<'week1' | 'week2'> =
+              hasCustomDesign && activeDesign.rightSectionOrder?.length === 2
+                ? activeDesign.rightSectionOrder
+                : ['week1', 'week2'];
+
+            const rightColumnElement = (
+              <div key="readers-col" className={`${rightColSpan} space-y-5`}>
                 <div
-                  className="text-[19px] font-bold text-left pb-1 underline underline-offset-4 decoration-[1.25px]"
+                  className="text-left text-[19px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
                   style={sectionHeadingStyle}
                 >
-                  Eucharistic Hour
+                  Readers
                 </div>
-                {lit.upcomingThursdays.map((thuLabel, idx) => {
-                  const val = schedule.eucharisticHour?.[idx] ?? '';
-                  const opts = eucharisticCandidates.filter(
-                    (b) =>
-                      b.name === val ||
-                      (!b.preachedEucharisticHour &&
-                        isEligibleForDropdown(b, val) &&
-                        !findAssignmentConflict(
-                          schedule,
-                          { section: 'eucharisticHour', index: idx as 0 | 1 },
-                          b.name,
-                          rules,
-                          brothers,
-                          chapels,
-                          allowManualOverride,
-                        )),
-                  );
-                  const isCustomLabel =
-                    Boolean(val.trim()) &&
-                    val !== 'T.B.D.' &&
-                    !eucharisticCandidates.some((b) => b.name === val);
-                  return (
-                    <div key={thuLabel} className="grid grid-cols-12 items-center py-[1px]">
-                      <span className="col-span-5 font-bold text-left tabular-nums">{thuLabel}</span>
-                      <div className="col-span-7">
-                        <select
-                          aria-label={`Eucharistic Hour ${thuLabel}`}
-                          value={val}
-                          disabled={readOnly}
-                          onChange={(e) =>
-                            onChangeEucharisticHour(idx as 0 | 1, e.target.value)
-                          }
-                          className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
-                            isCustomLabel ? 'font-bold italic' : ''
-                          }`}
-                        >
-                          <option value=""> </option>
-                          {isCustomLabel && <option value={val}>{val}</option>}
-                          {opts.map((b) => (
-                            <option key={b.id} value={b.name}>
-                              {formatSheetName(b.name)}
-                            </option>
-                          ))}
-                          <option value="T.B.D.">T.B.D.</option>
-                        </select>
-                        <span
-                          className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
-                            isCustomLabel ? 'font-bold italic' : ''
-                          }`}
-                        >
-                          {val.trim()
-                            ? isCustomLabel || val === 'T.B.D.'
-                              ? val
-                              : formatSheetName(val)
-                            : ''}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
+                {effectiveRightOrder.map((wk) => (wk === 'week1' ? week1Block : week2Block))}
               </div>
-            </div>
+            );
 
-            {/* Right Column: Readers (Week 1 + Prayers + Week 2 + Prayers) */}
-            <div className="col-span-6 space-y-5">
-              <div
-                className="text-left text-[19px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
-                style={sectionHeadingStyle}
-              >
-                Readers
+            const twoColumnBlock = (
+              <div className="pt-3 grid grid-cols-12 gap-x-6 items-start">
+                {hasCustomDesign && activeDesign.swapColumns
+                  ? [rightColumnElement, leftColumnElement]
+                  : [leftColumnElement, rightColumnElement]}
               </div>
+            );
 
-              {/* Week 1 (offset 1 blank row below Readers, matching the PDFs) */}
-              <div className="space-y-0.5 text-[16px] pt-4">
-                {lit.currentWeekDays.map((day, idx) => {
-                  const val = schedule.readers?.[idx] ?? '';
-                  const customDayLabel = schedule.readerDayLabels?.[idx]?.trim();
-                  const opts = getDropdownOptions(
-                    activeBrothers,
-                    val,
-                    { section: 'reader', dayIndex: idx },
-                    idx,
-                  );
-                  const val2 = idx === 6 ? week1SundaySecondVal : '';
-                  const opts2 =
-                    idx === 6
-                      ? getDropdownOptions(activeBrothers, val2, {
-                          section: 'reader',
-                          dayIndex: 7,
-                        })
-                      : [];
-                  return (
-                    <div key={day.isoDate}>
-                      <div className="flex items-center gap-2 py-[1px]">
-                        <span className="w-[106px] shrink-0 font-bold text-left leading-tight">
-                          {customDayLabel || day.dayNameEn}
-                        </span>
-                        <span className="w-[26px] shrink-0 font-bold text-center tabular-nums">
-                          {day.dayNumber}
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <select
-                            aria-label={`Reader ${customDayLabel || day.dayNameEn} ${day.dayNumber}`}
-                            value={val}
-                            disabled={readOnly}
-                            onChange={(e) => onChangeReader(idx, e.target.value)}
-                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
-                              val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
-                            }`}
-                          >
-                            <option value=""> </option>
-                            {val.trim() && !opts.some((opt) => opt.brother.name === val) && (
-                              <option value={val}>{formatReaderDisplayLabel(val, idx)}</option>
-                            )}
-                            {opts.map((opt) => (
-                              <option key={opt.brother.id} value={opt.brother.name}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                          <span
-                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
-                              val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
-                            }`}
-                          >
-                            {val.trim() ? formatReaderDisplayLabel(formatSheetName(val), idx) : ''}
-                          </span>
-                        </div>
-                      </div>
-                      {idx === 6 && (
-                        <div className="flex items-center gap-2 py-[1px]">
-                          <span className="w-[106px] shrink-0" />
-                          <span className="w-[26px] shrink-0" />
-                          <div className="flex-1 min-w-0 flex items-center gap-1">
-                            <select
-                              aria-label="Reader Sunday 2nd"
-                              title="Sunday 2nd reader — Reads Prayers of the Faithful"
-                              value={val2}
-                              disabled={readOnly}
-                              onChange={(e) => onChangeReader(7, e.target.value)}
-                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
-                            >
-                              <option value=""> </option>
-                              {val2.trim() && !opts2.some((opt) => opt.brother.name === val2) && (
-                                <option value={val2}>{formatSheetName(val2)}</option>
-                              )}
-                              {opts2.map((opt) => (
-                                <option key={opt.brother.id} value={opt.brother.name}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                              {val2.trim() ? formatSheetName(val2) : ''}
-                            </span>
-                            {!readOnly && !val2 && (
-                              <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
-                                Sunday 2nd
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Week 1 Prayers of the Faithful */}
-              <div className="flex items-center gap-4 text-[16px]">
-                <span className="font-bold text-left shrink-0">Prayers of the Faithful</span>
-                <span
-                  className="font-normal text-left whitespace-nowrap"
-                  title="Sunday 2nd reader"
+            const notesBlock = (
+              <div className={`pt-4 space-y-2 ${notesAlignCls}`}>
+                <div
+                  className="text-[19px] font-bold"
+                  style={
+                    hasCustomDesign
+                      ? {
+                          fontSize: `${activeDesign.headingSizePx}px`,
+                          color: activeDesign.sectionHeadingColor ?? activeDesign.titleColor,
+                          fontFamily: headerFontCss,
+                        }
+                      : undefined
+                  }
                 >
-                  {week1SundaySecondVal.trim() ? formatSheetName(week1SundaySecondVal) : ''}
-                </span>
-              </div>
-
-              {/* Week 2 */}
-              <div className="space-y-0.5 text-[16px] pt-1">
-                {lit.nextWeekDays.map((day, idx) => {
-                  const val = schedule.prayersOfTheFaithful?.[idx] ?? '';
-                  const customDayLabel = schedule.nextReaderDayLabels?.[idx]?.trim();
-                  const opts = getDropdownOptions(
-                    activeBrothers,
-                    val,
-                    { section: 'prayersOfTheFaithful', dayIndex: idx },
-                    idx,
-                  );
-                  return (
-                    <div key={day.isoDate}>
-                      <div className="flex items-center gap-2 py-[1px]">
-                        <span className="w-[106px] shrink-0 font-bold text-left leading-tight">
-                          {customDayLabel || day.dayNameEn}
-                        </span>
-                        <span className="w-[26px] shrink-0 font-bold text-center tabular-nums">
-                          {day.dayNumber}
-                        </span>
-                        <div className="flex-1 min-w-0">
-                          <select
-                            aria-label={`Next week reader ${customDayLabel || day.dayNameEn} ${day.dayNumber}`}
-                            value={val}
-                            disabled={readOnly}
-                            onChange={(e) => onChangePrayersOfTheFaithful(idx, e.target.value)}
-                            className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls} ${
-                              val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
-                            }`}
-                          >
-                            <option value=""> </option>
-                            {val.trim() && !opts.some((opt) => opt.brother.name === val) && (
-                              <option value={val}>{formatReaderDisplayLabel(val, idx)}</option>
-                            )}
-                            {opts.map((opt) => (
-                              <option key={opt.brother.id} value={opt.brother.name}>
-                                {opt.label}
-                              </option>
-                            ))}
-                          </select>
-                          <span
-                            className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} ${
-                              val.trim() && !opts.some((opt) => opt.brother.name === val) ? 'italic' : ''
-                            }`}
-                          >
-                            {val.trim() ? formatReaderDisplayLabel(formatSheetName(val), idx) : ''}
-                          </span>
-                        </div>
-                      </div>
-                      {idx === 6 && (
-                        <div className="flex items-center gap-2 py-[1px]">
-                          <span className="w-[106px] shrink-0" />
-                          <span className="w-[26px] shrink-0" />
-                          <div className="flex-1 min-w-0 flex items-center gap-1">
-                            <select
-                              aria-label="Next week Sunday 2nd reader"
-                              title="Next week Sunday 2nd reader — Prayers of the Faithful"
-                              value={week2SundaySecondVal}
-                              disabled={readOnly}
-                              onChange={(e) => onChangePrayersOfTheFaithful(7, e.target.value)}
-                              className={`print:hidden w-full bg-transparent border px-1 py-0.5 text-[16px] ${sheetTextColorCls} focus:outline-none appearance-none ${selectInteractiveCls}`}
-                            >
-                              <option value=""> </option>
-                              {week2SundaySecondVal.trim() &&
-                                !week2SundaySecondOpts.some(
-                                  (opt) => opt.brother.name === week2SundaySecondVal,
-                                ) && (
-                                  <option value={week2SundaySecondVal}>
-                                    {formatSheetName(week2SundaySecondVal)}
-                                  </option>
-                                )}
-                              {week2SundaySecondOpts.map((opt) => (
-                                <option key={opt.brother.id} value={opt.brother.name}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            <span className="hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls}">
-                              {week2SundaySecondVal.trim() ? formatSheetName(week2SundaySecondVal) : ''}
-                            </span>
-                            {!readOnly && !week2SundaySecondVal && (
-                              <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
-                                Sunday 2nd
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Week 2 Prayers of the Faithful */}
-              <div className="flex items-center gap-4 text-[16px]">
-                <span className="font-bold text-left shrink-0">Prayers of the Faithful</span>
-                <span
-                  className="font-normal text-left whitespace-nowrap"
-                  title="Next week Sunday 2nd reader"
+                  Notes
+                </div>
+                <textarea
+                  aria-label="Notes"
+                  rows={Math.max(3, schedule.notes.split('\n').length + 1)}
+                  value={schedule.notes}
+                  readOnly={readOnly}
+                  onChange={(e) => onChangeNotes(e.target.value)}
+                  className={`print:hidden w-full ${notesAlignCls} text-[17px] leading-relaxed ${sheetTextColorCls} bg-transparent border border-transparent focus:outline-none resize-none ${
+                    readOnly ? 'cursor-default' : 'hover:border-slate-200 focus:border-slate-400'
+                  }`}
+                  style={
+                    hasCustomDesign
+                      ? { fontSize: `${activeDesign.bodySizePx + 1}px`, color: activeDesign.textColor }
+                      : undefined
+                  }
+                />
+                <div
+                  className={`hidden print:block w-full ${notesAlignCls} text-[17px] leading-relaxed ${sheetTextColorCls} whitespace-pre-wrap`}
+                  style={
+                    hasCustomDesign
+                      ? { fontSize: `${activeDesign.bodySizePx + 1}px`, color: activeDesign.textColor }
+                      : undefined
+                  }
                 >
-                  {week2SundaySecondVal.trim() ? formatSheetName(week2SundaySecondVal) : ''}
-                </span>
+                  {schedule.notes}
+                </div>
+                <p
+                  className={`text-[14px] font-bold pt-2 ${headerAlignCls}`}
+                  style={
+                    hasCustomDesign
+                      ? {
+                          fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
+                          color: activeDesign.subtitleColor,
+                          fontFamily: headerFontCss,
+                        }
+                      : undefined
+                  }
+                >
+                  {hasCustomDesign
+                    ? activeDesign.mottoBottom
+                    : 'Through the Kingdom of Christ to the Glory of God!'}
+                </p>
               </div>
-            </div>
-          </div>
+            );
 
-          {/* Notes & Closing */}
-          <div className="pt-4 space-y-2 text-center">
-            <div className="text-[19px] font-bold">Notes</div>
-            <textarea
-              aria-label="Notes"
-              rows={Math.max(3, schedule.notes.split('\n').length + 1)}
-              value={schedule.notes}
-              readOnly={readOnly}
-              onChange={(e) => onChangeNotes(e.target.value)}
-              className={`print:hidden w-full text-center text-[17px] leading-relaxed ${sheetTextColorCls} bg-transparent border border-transparent focus:outline-none resize-none ${
-                readOnly ? 'cursor-default' : 'hover:border-slate-200 focus:border-slate-400'
-              }`}
-              style={
-                hasCustomDesign
-                  ? { fontSize: `${activeDesign.bodySizePx + 1}px`, color: activeDesign.textColor }
-                  : undefined
-              }
-            />
-            <div
-              className={`hidden print:block w-full text-center text-[17px] leading-relaxed ${sheetTextColorCls} whitespace-pre-wrap`}
-              style={
-                hasCustomDesign
-                  ? { fontSize: `${activeDesign.bodySizePx + 1}px`, color: activeDesign.textColor }
-                  : undefined
-              }
-            >
-              {schedule.notes}
-            </div>
-            <p
-              className="text-[14px] font-bold pt-2"
-              style={
-                hasCustomDesign
-                  ? {
-                      fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
-                      color: activeDesign.subtitleColor,
-                    }
-                  : undefined
-              }
-            >
-              {hasCustomDesign
-                ? activeDesign.mottoBottom
-                : 'Through the Kingdom of Christ to the Glory of God!'}
-            </p>
-          </div>
+            const notesAtTop = hasCustomDesign && activeDesign.notesPosition === 'top';
+            const massTableAtBottom =
+              hasCustomDesign && activeDesign.massTablePosition === 'bottom';
+
+            return (
+              <>
+                {notesAtTop && notesBlock}
+                {!massTableAtBottom && massScheduleBlock}
+                {twoColumnBlock}
+                {massTableAtBottom && massScheduleBlock}
+                {!notesAtTop && notesBlock}
+              </>
+            );
+          })()}
         </div>
       </div>
     </div>

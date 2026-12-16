@@ -78,7 +78,12 @@ import {
   generateSpecialMassSchedule,
   sanitizeSpecialMassScheduleGroups,
 } from './utils/specialMassEngine';
-import { BUILTIN_SPECIAL_DESIGN_PRESETS } from './utils/specialMassDesign';
+import {
+  areDesignsEqual,
+  BUILTIN_SPECIAL_DESIGN_PRESETS,
+  cloneDesignConfig,
+  pushDesignHistorySnapshot,
+} from './utils/specialMassDesign';
 import {
   DeletedIdsRegistry,
   EMPTY_DELETED_IDS,
@@ -3320,16 +3325,101 @@ export default function App() {
                 designPresets={specialDesignPresets}
                 onSaveDesignPreset={handleSaveSpecialDesignPreset}
                 onDeleteDesignPreset={handleDeleteSpecialDesignPreset}
-                onChangeDesign={(nextDesign, presetId) => {
+                onChangeDesign={(nextDesign, presetId, reason) => {
                   if (isReadOnlySchedule) {
                     showToast('Documento en solo lectura. Pulsa "Editar" para cambiar el diseño.');
                     return;
                   }
+                  const cleanReason = reason?.trim() || 'Cambio de diseño';
+                  const coalesceMs =
+                    cleanReason === 'Edición manual' || cleanReason === 'Edición en barra'
+                      ? 4000
+                      : 0;
+                  setActiveSchedule((prev) => {
+                    if (areDesignsEqual(prev.design, nextDesign) && prev.designPresetId === presetId) {
+                      return prev;
+                    }
+                    const snapshotLabel = prev.design
+                      ? `Antes de: ${cleanReason}`
+                      : 'Original clásico';
+                    const nextHistory = pushDesignHistorySnapshot(
+                      prev.designHistory,
+                      prev.design,
+                      prev.designPresetId,
+                      snapshotLabel,
+                      coalesceMs,
+                    );
+                    return {
+                      ...prev,
+                      design: cloneDesignConfig(nextDesign),
+                      designPresetId: presetId,
+                      designHistory: nextHistory,
+                    };
+                  });
+                }}
+                onUndoDesign={() => {
+                  if (isReadOnlySchedule) {
+                    showToast('Documento en solo lectura. Pulsa "Editar" para deshacer cambios.');
+                    return;
+                  }
+                  setActiveSchedule((prev) => {
+                    const history = prev.designHistory ?? [];
+                    if (history.length === 0) return prev;
+                    const [target, ...rest] = history;
+                    return {
+                      ...prev,
+                      design: cloneDesignConfig(target.design),
+                      designPresetId: target.designPresetId,
+                      designHistory: rest,
+                    };
+                  });
+                  showToast('Diseño revertido a la versión anterior.');
+                }}
+                onRestoreDesignVersion={(versionId) => {
+                  if (isReadOnlySchedule) {
+                    showToast('Documento en solo lectura. Pulsa "Editar" para restaurar versiones.');
+                    return;
+                  }
+                  let restoredLabel = '';
+                  setActiveSchedule((prev) => {
+                    const target = (prev.designHistory ?? []).find((v) => v.id === versionId);
+                    if (!target) return prev;
+                    restoredLabel = target.label;
+                    const nextHistory = pushDesignHistorySnapshot(
+                      prev.designHistory,
+                      prev.design,
+                      prev.designPresetId,
+                      prev.design ? 'Antes de restaurar versión' : 'Original clásico',
+                      0,
+                    );
+                    return {
+                      ...prev,
+                      design: cloneDesignConfig(target.design),
+                      designPresetId: target.designPresetId,
+                      designHistory: nextHistory,
+                    };
+                  });
+                  if (restoredLabel) {
+                    showToast(`Versión "${restoredLabel}" restaurada.`);
+                  }
+                }}
+                onSaveDesignCheckpoint={(label) => {
+                  if (isReadOnlySchedule) {
+                    showToast('Documento en solo lectura. Pulsa "Editar" para guardar versiones.');
+                    return;
+                  }
+                  const clean = label?.trim() || 'Punto guardado manualmente';
                   setActiveSchedule((prev) => ({
                     ...prev,
-                    design: nextDesign,
-                    designPresetId: presetId,
+                    designHistory: pushDesignHistorySnapshot(
+                      prev.designHistory,
+                      prev.design,
+                      prev.designPresetId,
+                      clean,
+                      0,
+                    ),
                   }));
+                  showToast(`Versión "${clean}" guardada en el historial.`);
                 }}
                 onNotify={showToast}
                 onChangeAcolyte={handleChangeMassAcolyte}
@@ -3598,6 +3688,10 @@ export default function App() {
                   ? { ...b, preachedEucharisticHour: !b.preachedEucharisticHour }
                   : b,
               );
+              updateBrothers(next);
+            }}
+            onUpdateBrotherSize={(id, size) => {
+              const next = brothers.map((b) => (b.id === id ? { ...b, size } : b));
               updateBrothers(next);
             }}
             onAddBrother={(b) => {

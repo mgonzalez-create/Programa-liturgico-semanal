@@ -503,6 +503,8 @@ export function generateSpecialMassSchedule(
       preferCanRead?: boolean;
       isTuesday?: boolean;
       requiredHumanistSize?: number | null;
+      requiredCohort?: BrotherGroup;
+      minTallerThanSize?: number | null;
       preferCohort?: BrotherGroup;
     } = {},
   ): string => {
@@ -511,12 +513,15 @@ export function generateSpecialMassSchedule(
       preferCanRead = false,
       isTuesday = false,
       requiredHumanistSize = null,
+      requiredCohort,
+      minTallerThanSize = null,
       preferCohort,
     } = options;
 
     let pool = activeBrothers.filter((b) => {
       const n = normalizeLiturgyName(b.name);
       if (noContradictions && usedTodayNorm.has(n)) return false;
+      if (requiredCohort && b.group !== requiredCohort) return false;
       if (isReader) {
         if (excluded.has(n) && !canBrotherRead(b)) return false;
         if (isTuesday && novicesTuesdayRule && b.group === 'novice' && b.year !== 'H2') {
@@ -535,6 +540,16 @@ export function generateSpecialMassSchedule(
       return true;
     });
 
+    if (pool.length === 0 && !isReader && noContradictions) {
+      // Fallback: if all brothers of requiredCohort are busy in another role, still fill Sunday Cross-Bearer avoiding acolytes if possible
+      pool = activeBrothers.filter((b) => {
+        const n = normalizeLiturgyName(b.name);
+        if (requiredCohort && b.group !== requiredCohort) return false;
+        if (excluded.has(n)) return false;
+        return true;
+      });
+    }
+
     if (pool.length === 0 && isReader) {
       pool = activeBrothers.filter((b) => {
         const n = normalizeLiturgyName(b.name);
@@ -551,6 +566,19 @@ export function generateSpecialMassSchedule(
       });
     }
     if (pool.length === 0) return '';
+
+    if (minTallerThanSize !== null) {
+      const strictlyTaller = pool.filter((b) => b.size !== null && b.size > minTallerThanSize);
+      if (strictlyTaller.length > 0) {
+        pool = strictlyTaller;
+      } else {
+        const knownSized = pool.filter((b) => b.size !== null);
+        if (knownSized.length > 0) {
+          const tallest = Math.max(...knownSized.map((b) => b.size as number));
+          pool = knownSized.filter((b) => (b.size as number) >= tallest);
+        }
+      }
+    }
 
     pool.sort((a, b) => {
       if (preferCanRead) {
@@ -619,9 +647,6 @@ export function generateSpecialMassSchedule(
     const gift1 = pickMixedCandidate(dayIdx, usedToday, {
       preferCohort: cohortCycleB,
     });
-    const crossBearer = pickMixedCandidate(dayIdx, usedToday, {
-      preferCohort: cohortCycleB,
-    });
 
     const groupSizeForThurifer =
       sizeRuleEnabled && grp?.cohort === 'humanist'
@@ -631,6 +656,30 @@ export function generateSpecialMassSchedule(
       requiredHumanistSize: groupSizeForThurifer,
       preferCohort: cohortCycleA,
     });
+
+    const isSunday = day.weekdayLabel.toLowerCase() === 'sunday';
+    const altarMaxSize = (() => {
+      let maxSz: number | null = null;
+      for (const name of [...(grp?.acolytes ?? []), thurifer]) {
+        const clean = name.trim();
+        if (!clean) continue;
+        const n = normalizeLiturgyName(resolveCanonicalBrotherName(clean, brothers) ?? clean);
+        const br = brothers.find((b) => normalizeLiturgyName(b.name) === n);
+        if (br && br.size !== null) {
+          maxSz = maxSz === null ? br.size : Math.max(maxSz, br.size);
+        }
+      }
+      return maxSz;
+    })();
+
+    const crossBearer = isSunday
+      ? pickMixedCandidate(dayIdx, usedToday, {
+          requiredCohort: grp?.cohort ?? cohortCycleB,
+          minTallerThanSize: altarMaxSize,
+        })
+      : pickMixedCandidate(dayIdx, usedToday, {
+          preferCohort: cohortCycleB,
+        });
 
     return {
       ...day,
@@ -749,8 +798,55 @@ export function reconcileSpecialMassDayOnGroupChange(
       day.reader2 !== undefined ? keepOrReplace(day.reader2, true, null) : undefined;
     const gift0 = keepOrReplace(day.gifts[0], false, null);
     const gift1 = keepOrReplace(day.gifts[1], false, null);
-    const crossBearer = keepOrReplace(day.crossBearer, false, null);
     const thurifer = keepOrReplace(day.thurifer, false, newHumanistSize);
+
+    const isSunday = day.weekdayLabel.toLowerCase() === 'sunday';
+    let crossBearer: string;
+    if (isSunday) {
+      const altarMaxSize = (() => {
+        let maxSz: number | null = null;
+        for (const name of [...newGroup.acolytes, thurifer]) {
+          const clean = name.trim();
+          if (!clean) continue;
+          const n = normalizeLiturgyName(resolveCanonicalBrotherName(clean, brothers) ?? clean);
+          const br = brothers.find((b) => normalizeLiturgyName(b.name) === n);
+          if (br && br.size !== null) {
+            maxSz = maxSz === null ? br.size : Math.max(maxSz, br.size);
+          }
+        }
+        return maxSz;
+      })();
+
+      const cohortEligible = activePool.filter((b) => {
+        const bn = normalizeLiturgyName(b.name);
+        return b.group === newGroup.cohort && !excluded.has(bn);
+      });
+      const strictlyTaller =
+        altarMaxSize !== null
+          ? cohortEligible.filter((b) => b.size !== null && b.size > altarMaxSize)
+          : [];
+      const heightPool =
+        strictlyTaller.length > 0 ? strictlyTaller : cohortEligible;
+      const unusedHeightPool = noContradictions
+        ? heightPool.filter((b) => !usedToday.has(normalizeLiturgyName(b.name)))
+        : heightPool;
+      const candidatePool = unusedHeightPool.length > 0 ? unusedHeightPool : heightPool;
+
+      const curClean = day.crossBearer.trim();
+      const curNorm = curClean
+        ? normalizeLiturgyName(resolveCanonicalBrotherName(curClean, brothers) ?? curClean)
+        : '';
+      const kept = candidatePool.find((b) => normalizeLiturgyName(b.name) === curNorm);
+      const chosen = kept ?? candidatePool[0];
+      if (chosen) {
+        usedToday.add(normalizeLiturgyName(chosen.name));
+        crossBearer = chosen.name;
+      } else {
+        crossBearer = keepOrReplace(day.crossBearer, false, null);
+      }
+    } else {
+      crossBearer = keepOrReplace(day.crossBearer, false, null);
+    }
 
     return {
       ...day,

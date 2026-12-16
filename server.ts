@@ -15,11 +15,16 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const ALLOWED_FONTS = [
   'Sorts Mill Goudy',
   'Cormorant Garamond',
+  'EB Garamond',
+  'Libre Baskerville',
   'Playfair Display',
   'Cinzel',
   'Lora',
+  'Merriweather',
+  'Oswald',
   'DM Sans',
   'Plus Jakarta Sans',
+  'JetBrains Mono',
 ] as const;
 
 const ALLOWED_BORDERS = ['none', 'thin', 'double', 'ornate'] as const;

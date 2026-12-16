@@ -355,7 +355,7 @@ export const OFFICIAL_RULES: LiturgicalRule[] = [
   {
     id: 'rule-blank-sections',
     title: 'Other sections blank by default',
-    description: 'Prayers of the Faithful, Deacon, Cross-Bearer, and extra priests remain blank by default to preserve the template.',
+    description: 'Deacon and extra priests remain blank by default; Sunday Cross-Bearer defaults automatically to a taller brother of the week cohort (Novice or Humanist).',
     category: 'blank_sections',
     enabled: true,
     builtIn: true,

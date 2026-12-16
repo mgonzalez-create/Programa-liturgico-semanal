@@ -1,4 +1,7 @@
 import {
+  DesignVersionEntry,
+  ScheduleLeftSectionKey,
+  SpecialLeftSectionKey,
   SpecialMassBorderStyle,
   SpecialMassDensity,
   SpecialMassDesignConfig,
@@ -28,6 +31,18 @@ export const SPECIAL_MASS_FONT_OPTIONS: Array<{
     category: 'Litúrgica elegante',
   },
   {
+    value: 'EB Garamond',
+    label: 'EB Garamond (Editorial clásica)',
+    cssFamily: '"EB Garamond", Georgia, serif',
+    category: 'Editorial imprenta',
+  },
+  {
+    value: 'Libre Baskerville',
+    label: 'Libre Baskerville (Libro tradicional)',
+    cssFamily: '"Libre Baskerville", Georgia, serif',
+    category: 'Clásica legible',
+  },
+  {
     value: 'Playfair Display',
     label: 'Playfair Display (Portada)',
     cssFamily: '"Playfair Display", Georgia, serif',
@@ -46,6 +61,18 @@ export const SPECIAL_MASS_FONT_OPTIONS: Array<{
     category: 'Lectura serena',
   },
   {
+    value: 'Merriweather',
+    label: 'Merriweather (Serif robusta)',
+    cssFamily: '"Merriweather", Georgia, serif',
+    category: 'Lectura sólida',
+  },
+  {
+    value: 'Oswald',
+    label: 'Oswald (Condensada de cabecera)',
+    cssFamily: '"Oswald", ui-sans-serif, system-ui, sans-serif',
+    category: 'Display condensada',
+  },
+  {
     value: 'DM Sans',
     label: 'DM Sans (Moderna limpia)',
     cssFamily: '"DM Sans", ui-sans-serif, system-ui, sans-serif',
@@ -57,7 +84,85 @@ export const SPECIAL_MASS_FONT_OPTIONS: Array<{
     cssFamily: '"Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif',
     category: 'Sans geométrica',
   },
+  {
+    value: 'JetBrains Mono',
+    label: 'JetBrains Mono (Tabular)',
+    cssFamily: '"JetBrains Mono", ui-monospace, monospace',
+    category: 'Monoespaciada',
+  },
 ];
+
+export const DEFAULT_SCHEDULE_LEFT_ORDER: ScheduleLeftSectionKey[] = [
+  'homily',
+  'altarServers',
+  'gifts',
+  'crossBearer',
+  'eucharisticHour',
+];
+
+export const DEFAULT_SPECIAL_LEFT_ORDER: SpecialLeftSectionKey[] = [
+  'homily',
+  'group',
+  'gifts',
+];
+
+export function cloneDesignConfig(
+  d?: SpecialMassDesignConfig,
+): SpecialMassDesignConfig | undefined {
+  if (!d) return undefined;
+  return {
+    ...d,
+    ...(d.leftSectionOrder ? { leftSectionOrder: [...d.leftSectionOrder] } : {}),
+    ...(d.rightSectionOrder ? { rightSectionOrder: [...d.rightSectionOrder] } : {}),
+    ...(d.specialLeftOrder ? { specialLeftOrder: [...d.specialLeftOrder] } : {}),
+  };
+}
+
+export function areDesignsEqual(
+  a?: SpecialMassDesignConfig,
+  b?: SpecialMassDesignConfig,
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function pushDesignHistorySnapshot(
+  prevHistory: DesignVersionEntry[] | undefined,
+  prevDesign: SpecialMassDesignConfig | undefined,
+  prevPresetId: string | undefined,
+  label: string,
+  coalesceWithinMs = 0,
+): DesignVersionEntry[] {
+  const history = prevHistory ? [...prevHistory] : [];
+  const snapshotCopy = cloneDesignConfig(prevDesign);
+
+  if (history.length > 0 && areDesignsEqual(history[0].design, snapshotCopy)) {
+    return history;
+  }
+
+  if (coalesceWithinMs > 0 && history.length > 0) {
+    const topTime = Date.parse(history[0].savedAtIso);
+    if (
+      Number.isFinite(topTime) &&
+      Date.now() - topTime < coalesceWithinMs &&
+      history[0].label === label
+    ) {
+      // Keep the earlier baseline snapshot from the start of the rapid edit burst
+      return history;
+    }
+  }
+
+  const entry: DesignVersionEntry = {
+    id: `dv-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    label,
+    savedAtIso: new Date().toISOString(),
+    design: snapshotCopy,
+    ...(prevPresetId ? { designPresetId: prevPresetId } : {}),
+  };
+
+  return [entry, ...history].slice(0, 30);
+}
 
 export function getFontCssStack(font: SpecialMassFontFamily): string {
   return (
@@ -606,6 +711,79 @@ export function parseImportedDesignPresetJson(
       badgeLabel:
         typeof sourceObj.badgeLabel === 'string' ? sourceObj.badgeLabel.trim().slice(0, 48) : '',
       showMatrixBorder: Boolean(sourceObj.showMatrixBorder),
+      ...(SPECIAL_MASS_FONT_OPTIONS.some((f) => f.value === sourceObj.bodyFontFamily)
+        ? { bodyFontFamily: sourceObj.bodyFontFamily as SpecialMassFontFamily }
+        : {}),
+      ...(typeof sourceObj.sectionHeadingColor === 'string' &&
+      /^#[0-9a-fA-F]{3,6}$/.test(sourceObj.sectionHeadingColor.trim())
+        ? { sectionHeadingColor: sourceObj.sectionHeadingColor.trim() }
+        : {}),
+      ...((['uppercase', 'capitalize', 'none'] as const).includes(
+        sourceObj.titleTransform as 'uppercase' | 'capitalize' | 'none',
+      )
+        ? { titleTransform: sourceObj.titleTransform as 'uppercase' | 'capitalize' | 'none' }
+        : {}),
+      ...(typeof sourceObj.titleBold === 'boolean' ? { titleBold: sourceObj.titleBold } : {}),
+      ...(typeof sourceObj.titleItalic === 'boolean' ? { titleItalic: sourceObj.titleItalic } : {}),
+      ...(typeof sourceObj.titleUnderline === 'boolean'
+        ? { titleUnderline: sourceObj.titleUnderline }
+        : {}),
+      ...((['tight', 'normal', 'wide', 'wider'] as const).includes(
+        sourceObj.letterSpacing as 'tight' | 'normal' | 'wide' | 'wider',
+      )
+        ? { letterSpacing: sourceObj.letterSpacing as 'tight' | 'normal' | 'wide' | 'wider' }
+        : {}),
+      ...((['left', 'center', 'right'] as const).includes(
+        sourceObj.headerAlign as 'left' | 'center' | 'right',
+      )
+        ? { headerAlign: sourceObj.headerAlign as 'left' | 'center' | 'right' }
+        : {}),
+      ...((['left', 'center', 'right'] as const).includes(
+        sourceObj.notesAlign as 'left' | 'center' | 'right',
+      )
+        ? { notesAlign: sourceObj.notesAlign as 'left' | 'center' | 'right' }
+        : {}),
+      ...(Number.isFinite(Number(sourceObj.borderRadiusPx))
+        ? { borderRadiusPx: numOr(sourceObj.borderRadiusPx, 0, 20, 2) }
+        : {}),
+      ...((['compact', 'normal', 'wide'] as const).includes(
+        sourceObj.paperPaddingScale as 'compact' | 'normal' | 'wide',
+      )
+        ? { paperPaddingScale: sourceObj.paperPaddingScale as 'compact' | 'normal' | 'wide' }
+        : {}),
+      ...((['50-50', '42-58', '58-42', '35-65'] as const).includes(
+        sourceObj.columnRatio as '50-50' | '42-58' | '58-42' | '35-65',
+      )
+        ? { columnRatio: sourceObj.columnRatio as '50-50' | '42-58' | '58-42' | '35-65' }
+        : {}),
+      ...(typeof sourceObj.swapColumns === 'boolean'
+        ? { swapColumns: sourceObj.swapColumns }
+        : {}),
+      ...((['top', 'bottom'] as const).includes(sourceObj.massTablePosition as 'top' | 'bottom')
+        ? { massTablePosition: sourceObj.massTablePosition as 'top' | 'bottom' }
+        : {}),
+      ...(Array.isArray(sourceObj.leftSectionOrder)
+        ? {
+            leftSectionOrder: sourceObj.leftSectionOrder.filter((x): x is ScheduleLeftSectionKey =>
+              DEFAULT_SCHEDULE_LEFT_ORDER.includes(x as ScheduleLeftSectionKey),
+            ),
+          }
+        : {}),
+      ...(Array.isArray(sourceObj.specialLeftOrder)
+        ? {
+            specialLeftOrder: sourceObj.specialLeftOrder.filter((x): x is SpecialLeftSectionKey =>
+              DEFAULT_SPECIAL_LEFT_ORDER.includes(x as SpecialLeftSectionKey),
+            ),
+          }
+        : {}),
+      ...((['above', 'middle', 'bottom'] as const).includes(
+        sourceObj.specialMatrixPosition as 'above' | 'middle' | 'bottom',
+      )
+        ? { specialMatrixPosition: sourceObj.specialMatrixPosition as 'above' | 'middle' | 'bottom' }
+        : {}),
+      ...((['top', 'bottom'] as const).includes(sourceObj.notesPosition as 'top' | 'bottom')
+        ? { notesPosition: sourceObj.notesPosition as 'top' | 'bottom' }
+        : {}),
     };
 
     const name =
@@ -638,6 +816,21 @@ export function refineOfflineLiturgicalDesign(params: {
   if (/cinzel|roman/.test(lower)) {
     next.fontFamily = 'Cinzel';
     changes.push('tipografía Cinzel romana');
+  } else if (/eb garamond/.test(lower)) {
+    next.fontFamily = 'EB Garamond';
+    changes.push('tipografía EB Garamond');
+  } else if (/baskerville/.test(lower)) {
+    next.fontFamily = 'Libre Baskerville';
+    changes.push('tipografía Libre Baskerville');
+  } else if (/merriweather/.test(lower)) {
+    next.fontFamily = 'Merriweather';
+    changes.push('tipografía Merriweather');
+  } else if (/oswald|condensad/.test(lower)) {
+    next.fontFamily = 'Oswald';
+    changes.push('tipografía Oswald condensada');
+  } else if (/mono|jetbrains/.test(lower)) {
+    next.fontFamily = 'JetBrains Mono';
+    changes.push('tipografía JetBrains Mono');
   } else if (/cormorant|garamond/.test(lower)) {
     next.fontFamily = 'Cormorant Garamond';
     changes.push('tipografía Cormorant Garamond');
@@ -656,6 +849,15 @@ export function refineOfflineLiturgicalDesign(params: {
   } else if (/goudy|cl[aá]sic|original/.test(lower)) {
     next.fontFamily = 'Sorts Mill Goudy';
     changes.push('tipografía Sorts Mill Goudy');
+  }
+
+  // Mix second body font if requested
+  if (/cuerpo.*lora|texto.*lora/.test(lower)) {
+    next.bodyFontFamily = 'Lora';
+    changes.push('fuente de cuerpo Lora');
+  } else if (/cuerpo.*sans|texto.*sans/.test(lower)) {
+    next.bodyFontFamily = 'DM Sans';
+    changes.push('fuente de cuerpo DM Sans');
   }
 
   // 2. Size adjustments
@@ -799,6 +1001,38 @@ export function refineOfflineLiturgicalDesign(params: {
   if (/sin sello|quita.*sello/.test(lower)) {
     next.badgeLabel = '';
     changes.push('sin sello superior');
+  }
+
+  // 6. Positioning & alignment controls
+  if (/intercambia.*column|cambia.*column|invierte.*column|swap column/.test(lower)) {
+    next.swapColumns = !next.swapColumns;
+    changes.push(next.swapColumns ? 'columnas intercambiadas (Der ↔ Izq)' : 'columnas orden estándar');
+  }
+  if (/misas.*abajo|tabla.*abajo|schedule.*abajo/.test(lower)) {
+    next.massTablePosition = 'bottom';
+    next.specialMatrixPosition = 'bottom';
+    changes.push('tabla movida abajo');
+  } else if (/misas.*arriba|tabla.*arriba/.test(lower)) {
+    next.massTablePosition = 'top';
+    next.specialMatrixPosition = 'above';
+    changes.push('tabla movida arriba');
+  }
+  if (/notas.*arriba/.test(lower)) {
+    next.notesPosition = 'top';
+    changes.push('notas arriba');
+  } else if (/notas.*abajo/.test(lower)) {
+    next.notesPosition = 'bottom';
+    changes.push('notas abajo');
+  }
+  if (/t[ií]tulo.*izquierda|alinea.*izquierda/.test(lower)) {
+    next.headerAlign = 'left';
+    changes.push('cabecera a la izquierda');
+  } else if (/t[ií]tulo.*derecha|alinea.*derecha/.test(lower)) {
+    next.headerAlign = 'right';
+    changes.push('cabecera a la derecha');
+  } else if (/t[ií]tulo.*centr|alinea.*centr/.test(lower)) {
+    next.headerAlign = 'center';
+    changes.push('cabecera centrada');
   }
 
   // If no specific keyword matched, create a fresh complementary local variation
