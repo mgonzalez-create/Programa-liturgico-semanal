@@ -1,5 +1,5 @@
 import { User } from 'firebase/auth';
-import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, LogOut, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, X } from 'lucide-react';
+import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, LogOut, Palette, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, Wrench, X } from 'lucide-react';
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
 import { CongregationCalendarView } from './components/CongregationCalendarView';
@@ -44,10 +44,12 @@ import {
   Brother,
   ChapelSlot,
   CrossBearerEntry,
+  DesignVersionEntry,
   ExemptionGroup,
   HomilyAssignment,
   LiturgicalRule,
   Priest,
+  PriestCohortMode,
   ServiceAdjustment,
   ServiceCategoryKey,
   SpecialMassDesignConfig,
@@ -67,9 +69,11 @@ import {
   canBrotherRead,
   findAssignmentConflict,
   generateWeeklySchedule,
+  getEffectivePriestCohortMode,
   getExcludedNames,
   isBrotherOrdinaryForPriest,
   reconcileScheduleWithRoster,
+  repairWeeklySchedule,
   resolveSlotPolicy,
   sortHumanistsForEucharisticHour,
   validateSchedule,
@@ -267,6 +271,14 @@ function migratePriests(list: Priest[]): Priest[] {
         : isAndreas
           ? FR_ANDREAS_ORDINARY_ACOLYTES
           : off?.ordinaryAcolytes;
+    const resolvedCohort: PriestCohortMode | null | undefined =
+      'acolyteCohort' in p
+        ? p.acolyteCohort
+        : isAndreas
+          ? 'currents'
+          : p.allowOtherAcolytes
+            ? 'both'
+            : undefined;
     return {
       ...p,
       needsAcolyte: p.needsAcolyte !== false,
@@ -276,6 +288,7 @@ function migratePriests(list: Priest[]): Priest[] {
       ...(isAndreas || ordinaryAcolytes
         ? { allowOtherAcolytes: p.allowOtherAcolytes ?? false }
         : {}),
+      ...(resolvedCohort !== undefined ? { acolyteCohort: resolvedCohort } : {}),
     };
   });
 
@@ -619,6 +632,31 @@ function loadLocal<T>(key: string, fallback: T): T {
   }
 }
 
+const GUEST_DESIGNS_LS_KEY = 'ordo_guest_designs_v1';
+
+interface GuestDesignEntry {
+  design?: SpecialMassDesignConfig;
+  designPresetId?: string;
+  designHistory?: DesignVersionEntry[];
+}
+
+interface GuestDesignStore {
+  presets: SpecialMassDesignPreset[];
+  weeklyDesigns: Record<string, GuestDesignEntry>;
+  specialDesigns: Record<string, GuestDesignEntry>;
+}
+
+function loadGuestDesignStore(): GuestDesignStore {
+  const raw = loadLocal<Partial<GuestDesignStore>>(GUEST_DESIGNS_LS_KEY, {});
+  return {
+    presets: Array.isArray(raw.presets) ? raw.presets : [],
+    weeklyDesigns:
+      raw.weeklyDesigns && typeof raw.weeklyDesigns === 'object' ? raw.weeklyDesigns : {},
+    specialDesigns:
+      raw.specialDesigns && typeof raw.specialDesigns === 'object' ? raw.specialDesigns : {},
+  };
+}
+
 export default function App() {
   const [freeEntry, setFreeEntry] = useState<boolean>(() => {
     try {
@@ -627,17 +665,31 @@ export default function App() {
       return false;
     }
   });
-  const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
+  const [authRole, setAuthRole] = useState<'editor' | 'guest' | null>(() => {
     try {
-      return (
+      if (
         localStorage.getItem(LS_KEYS.freeEntry) === 'true' ||
         localStorage.getItem(LS_KEYS.rememberedDevice) === 'true' ||
         sessionStorage.getItem(SESSION_AUTH_KEY) === 'authenticated'
-      );
+      ) {
+        return 'editor';
+      }
+      if (sessionStorage.getItem(SESSION_AUTH_KEY) === 'guest') {
+        return 'guest';
+      }
+      return null;
     } catch {
-      return false;
+      return null;
     }
   });
+  const isGuestMode = authRole === 'guest' && !freeEntry;
+  const isUnlocked = authRole !== null || freeEntry;
+  const [guestDesigns, setGuestDesigns] = useState<GuestDesignStore>(() =>
+    loadGuestDesignStore(),
+  );
+  useEffect(() => {
+    safeSetLocal(GUEST_DESIGNS_LS_KEY, JSON.stringify(guestDesigns));
+  }, [guestDesigns]);
   const [activeTab, setActiveTab] = useState<NavTab>('calendar');
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -804,6 +856,7 @@ export default function App() {
     overrides: Partial<PersistedWorkspaceSnapshot> = {},
     immediateServer = false,
   ): Promise<boolean> => {
+    if (isGuestMode) return false;
     const snapshot = buildWorkspaceSnapshot(overrides, true);
     setWorkspaceUpdatedAtIso(snapshot.updatedAtIso);
     safeSetLocal(LS_KEYS.workspaceUpdatedAt, snapshot.updatedAtIso);
@@ -827,8 +880,10 @@ export default function App() {
       ...deletedIds,
       [category]: nextList,
     };
-    setDeletedIds(nextDeleted);
-    safeSetLocal(LS_KEYS.deletedIds, JSON.stringify(nextDeleted));
+    if (!isGuestMode) {
+      setDeletedIds(nextDeleted);
+      safeSetLocal(LS_KEYS.deletedIds, JSON.stringify(nextDeleted));
+    }
     return nextDeleted;
   };
 
@@ -838,6 +893,24 @@ export default function App() {
     design: SpecialMassDesignConfig,
     source?: SpecialMassDesignPreset['source'],
   ) => {
+    if (isGuestMode) {
+      const id = `guest-design-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+      const created: SpecialMassDesignPreset = {
+        id,
+        name,
+        description,
+        builtIn: false,
+        source: source ?? 'custom',
+        design,
+        createdAtIso: new Date().toISOString(),
+      };
+      setGuestDesigns((prev) => ({
+        ...prev,
+        presets: [...prev.presets, created],
+      }));
+      showToast(`Diseño personal "${name}" guardado en Tus Diseños`);
+      return id;
+    }
     const id = `design-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const created: SpecialMassDesignPreset = {
       id,
@@ -856,6 +929,19 @@ export default function App() {
   };
 
   const handleDeleteSpecialDesignPreset = (presetId: string) => {
+    if (isGuestMode) {
+      const isOwnPreset = guestDesigns.presets.some((p) => p.id === presetId);
+      if (!isOwnPreset) {
+        showToast('Modo invitado: solo puedes eliminar tus propios diseños guardados.');
+        return;
+      }
+      setGuestDesigns((prev) => ({
+        ...prev,
+        presets: prev.presets.filter((p) => p.id !== presetId),
+      }));
+      showToast('Diseño personal eliminado');
+      return;
+    }
     const nextPresets = specialDesignPresets.filter(
       (p) => p.id !== presetId || p.builtIn,
     );
@@ -874,17 +960,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.specialFolders, JSON.stringify(specialFolders));
-  }, [specialFolders]);
+  }, [specialFolders, isGuestMode]);
 
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.specialMasses, JSON.stringify(specialMasses));
-  }, [specialMasses]);
+  }, [specialMasses, isGuestMode]);
 
   useEffect(() => {
+    if (isGuestMode) return;
     const customOnly = specialDesignPresets.filter((p) => !p.builtIn);
     safeSetLocal(LS_KEYS.specialDesigns, JSON.stringify(customOnly));
-  }, [specialDesignPresets]);
+  }, [specialDesignPresets, isGuestMode]);
 
   useEffect(() => {
     if (!needsAndreasMigration) return;
@@ -1042,14 +1131,19 @@ export default function App() {
   const [lcDirectivesOpen, setLcDirectivesOpen] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.exemptionGroups, JSON.stringify(exemptionGroups));
-  }, [exemptionGroups]);
+  }, [exemptionGroups, isGuestMode]);
 
   const handleCreateExemptionGroup = (
     title: string,
     description: string | undefined,
     defaultActive: boolean,
   ) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para modificar grupos.');
+      return;
+    }
     const created: ExemptionGroup = {
       id: `exempt-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       title,
@@ -1065,6 +1159,10 @@ export default function App() {
   };
 
   const handleDeleteExemptionGroup = (groupId: string) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para modificar grupos.');
+      return;
+    }
     const nextGroups = exemptionGroups.filter((g) => g.id !== groupId || g.builtIn);
     const nextDeleted = recordDeletedId('exemptionGroups', groupId);
     setExemptionGroups(nextGroups);
@@ -1076,6 +1174,10 @@ export default function App() {
   };
 
   const handleAddExemptionMember = (groupId: string, brotherId: string) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para modificar grupos.');
+      return;
+    }
     if (!brotherId) return;
     setExemptionGroups((prev) =>
       prev.map((g) =>
@@ -1087,6 +1189,10 @@ export default function App() {
   };
 
   const handleRemoveExemptionMember = (groupId: string, brotherId: string) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para modificar grupos.');
+      return;
+    }
     setExemptionGroups((prev) =>
       prev.map((g) =>
         g.id === groupId
@@ -1107,7 +1213,7 @@ export default function App() {
   );
 
   const isSavedOrHistorical = Boolean(activeSchedule.isHistorical || savedCopyForActive);
-  const isReadOnlySchedule = isSavedOrHistorical && !isEditUnlocked;
+  const isReadOnlySchedule = isGuestMode || (isSavedOrHistorical && !isEditUnlocked);
 
   const hasUnsavedChanges = useMemo(() => {
     if (!savedCopyForActive) return true;
@@ -1118,30 +1224,36 @@ export default function App() {
     return stripMeta(activeSchedule) !== stripMeta(savedCopyForActive);
   }, [activeSchedule, savedCopyForActive]);
 
-  // Persist locally on change (safely guarded against storage quota errors)
+  // Persist locally on change (safely guarded against storage quota errors and Guest Mode)
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.brothers, JSON.stringify(brothers));
-  }, [brothers]);
+  }, [brothers, isGuestMode]);
 
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.rules, JSON.stringify(rules));
-  }, [rules]);
+  }, [rules, isGuestMode]);
 
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.chapels, JSON.stringify(chapels));
-  }, [chapels]);
+  }, [chapels, isGuestMode]);
 
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.priests, JSON.stringify(priests));
-  }, [priests]);
+  }, [priests, isGuestMode]);
 
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.schedules, JSON.stringify(savedSchedules));
-  }, [savedSchedules]);
+  }, [savedSchedules, isGuestMode]);
 
   useEffect(() => {
+    if (isGuestMode) return;
     safeSetLocal(LS_KEYS.serviceAdjustments, JSON.stringify(serviceAdjustments));
-  }, [serviceAdjustments]);
+  }, [serviceAdjustments, isGuestMode]);
 
   const applyMergedWorkspaceSnapshot = (merged: PersistedWorkspaceSnapshot) => {
     const nextBros = migrateBrothers(
@@ -1315,9 +1427,9 @@ export default function App() {
     };
   }, []);
 
-  // Debounced background sync to IndexedDB & Server after initial hydration
+  // Debounced background sync to IndexedDB & Server after initial hydration (disabled in Guest Mode)
   useEffect(() => {
-    if (!hasHydratedWorkspaceRef.current) return;
+    if (!hasHydratedWorkspaceRef.current || isGuestMode) return;
     const snapshot = buildWorkspaceSnapshot({}, true);
     void saveSnapshotToIndexedDb(snapshot);
     if (!serverSyncAvailable) return;
@@ -1337,6 +1449,7 @@ export default function App() {
     exemptionGroups,
     serviceAdjustments,
     serverSyncAvailable,
+    isGuestMode,
   ]);
 
   // Startup connection check & Auth subscription
@@ -1801,6 +1914,10 @@ export default function App() {
   };
 
   const handleSaveSchedule = async () => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para guardar semanas.');
+      return;
+    }
     setIsSavingSchedule(true);
     setSyncError(null);
     const wasAlreadySaved = savedSchedules.some((s) => s.id === activeSchedule.id);
@@ -1850,6 +1967,10 @@ export default function App() {
   };
 
   const handleDeleteSavedSchedule = async (id: string) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para eliminar semanas.');
+      return;
+    }
     const nextSaved = savedSchedules.filter((s) => s.id !== id);
     const nextDeleted = recordDeletedId('schedules', id);
     setSavedSchedules(nextSaved);
@@ -1872,6 +1993,10 @@ export default function App() {
     incoming: WeeklySchedule[],
     sourceKeys: string[] = [],
   ) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para importar semanas.');
+      return;
+    }
     if (incoming.length === 0) return;
     setSyncError(null);
     const cleanedIncoming: WeeklySchedule[] = incoming.map((imp) => ({
@@ -1942,6 +2067,10 @@ export default function App() {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para restaurar respaldos.');
+      return;
+    }
     try {
       const text = await file.text();
       const parsed = JSON.parse(text) as PersistedWorkspaceSnapshot;
@@ -1966,6 +2095,10 @@ export default function App() {
   };
 
   const handleUnlockEdit = () => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para modificar horarios.');
+      return;
+    }
     setIsEditUnlocked(true);
     setSyncError(null);
   };
@@ -1984,7 +2117,7 @@ export default function App() {
     type: 'roster' | 'rules' | 'chapels' | 'priests',
     items: Brother[] | LiturgicalRule[] | ChapelSlot[] | Priest[],
   ) => {
-    if (!user) return;
+    if (!user || isGuestMode) return;
     try {
       await saveCloudConfig(user.uid, type, items);
     } catch (err) {
@@ -1993,6 +2126,10 @@ export default function App() {
   };
 
   const updateBrothers = (next: Brother[], nextRulesOverride?: LiturgicalRule[]) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para guardar cambios.');
+      return;
+    }
     setBrothers(next);
     void persistConfig('roster', next);
     const baseRules = nextRulesOverride ?? rules;
@@ -2019,6 +2156,10 @@ export default function App() {
   };
 
   const handleToggleExcludeBrother = (id: string) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para guardar cambios.');
+      return;
+    }
     let turningOnExclusion = false;
     const next = brothers.map((item) => {
       if (item.id !== id) return item;
@@ -2073,6 +2214,10 @@ export default function App() {
   };
 
   const updateRules = (next: LiturgicalRule[]) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para cambiar reglas.');
+      return;
+    }
     setRules(next);
     void persistConfig('rules', next);
     setActiveSchedule((prev) => {
@@ -2098,11 +2243,19 @@ export default function App() {
   };
 
   const updateChapels = (next: ChapelSlot[]) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para cambiar capillas.');
+      return;
+    }
     setChapels(next);
     void persistConfig('chapels', next);
   };
 
   const updatePriests = (next: Priest[]) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para cambiar padres.');
+      return;
+    }
     setPriests(next);
     void persistConfig('priests', next);
     setActiveSchedule((prev) => {
@@ -2125,6 +2278,57 @@ export default function App() {
         serviceAdjustments,
       );
     });
+  };
+
+  const handleSetPriestCohort = (
+    priestId: string,
+    cohort: PriestCohortMode | null,
+  ) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para cambiar grupos de padres.');
+      return;
+    }
+    const next = priests.map((p) =>
+      p.id === priestId
+        ? {
+            ...p,
+            acolyteCohort: cohort,
+            allowOtherAcolytes: cohort === 'both',
+          }
+        : p,
+    );
+    updatePriests(next);
+  };
+
+  const handleRepairWeeklySchedule = () => {
+    if (isReadOnlySchedule) {
+      showToast('Documento en solo lectura. Pulsa "Editar" para reparar.');
+      return;
+    }
+    const repaired = repairWeeklySchedule(
+      activeSchedule,
+      effectiveActiveBrothers,
+      chapels,
+      effectiveActiveRules,
+      priests,
+      savedSchedules,
+      serviceAdjustments,
+    );
+    const remaining = validateSchedule(
+      repaired,
+      effectiveActiveBrothers,
+      chapels,
+      effectiveActiveRules,
+      priests,
+    );
+    setAllowManualOverride(false);
+    setSyncError(null);
+    setActiveSchedule(repaired);
+    showToast(
+      remaining.length === 0
+        ? 'Horario reparado: todas las reglas se cumplen.'
+        : `Horario reparado según las reglas (${remaining.length} aviso(s) restante(s)).`,
+    );
   };
 
   const applyActiveSchedulePolicyUpdate = (nextSchedule: WeeklySchedule) => {
@@ -2256,6 +2460,10 @@ export default function App() {
   const handleAddServiceAdjustment = (
     adj: Omit<ServiceAdjustment, 'id' | 'createdAtIso'>,
   ) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para registrar ajustes.');
+      return;
+    }
     const created: ServiceAdjustment = {
       ...adj,
       id: `adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -2273,6 +2481,10 @@ export default function App() {
     priestName?: string;
     reason: string;
   }) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para registrar cambios.');
+      return;
+    }
     const now = new Date().toISOString();
     const baseRand = Math.random().toString(36).slice(2, 6);
     const deduct: ServiceAdjustment = {
@@ -2304,6 +2516,10 @@ export default function App() {
   };
 
   const handleRemoveServiceAdjustment = (adjustmentId: string) => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para eliminar ajustes.');
+      return;
+    }
     const nextAdjustments = serviceAdjustments.filter((a) => a.id !== adjustmentId);
     const nextDeleted = recordDeletedId('serviceAdjustments', adjustmentId);
     setServiceAdjustments(nextAdjustments);
@@ -2326,10 +2542,21 @@ export default function App() {
       } catch {
         // Ignore storage errors in restricted environments
       }
-      setIsUnlocked(true);
+      setAuthRole('editor');
       return true;
     }
     return false;
+  };
+
+  const handleLoginAsGuest = () => {
+    try {
+      sessionStorage.setItem(SESSION_AUTH_KEY, 'guest');
+    } catch {
+      // Ignore storage errors
+    }
+    setAllowManualOverride(false);
+    setIsEditUnlocked(false);
+    setAuthRole('guest');
   };
 
   const handleSacristyLogout = () => {
@@ -2339,10 +2566,16 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    setIsUnlocked(false);
+    setAllowManualOverride(false);
+    setIsEditUnlocked(false);
+    setAuthRole(null);
   };
 
   const handleToggleFreeEntry = () => {
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para cambiar acceso libre.');
+      return;
+    }
     const next = !freeEntry;
     setFreeEntry(next);
     try {
@@ -2356,7 +2589,7 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-    setIsUnlocked(true);
+    setAuthRole('editor');
     showToast(
       next
         ? 'Free entry enabled on this browser'
@@ -2364,8 +2597,58 @@ export default function App() {
     );
   };
 
+  const displayedSpecialDesignPresets = useMemo(
+    () => (isGuestMode ? [...specialDesignPresets, ...guestDesigns.presets] : specialDesignPresets),
+    [isGuestMode, specialDesignPresets, guestDesigns.presets],
+  );
+
+  const guestOwnedPresetIds = useMemo(
+    () => guestDesigns.presets.map((p) => p.id),
+    [guestDesigns.presets],
+  );
+
+  const displayedWeeklySchedule = useMemo(() => {
+    if (!isGuestMode) return activeSchedule;
+    if (!Object.prototype.hasOwnProperty.call(guestDesigns.weeklyDesigns, activeSchedule.id)) {
+      return activeSchedule;
+    }
+    const entry = guestDesigns.weeklyDesigns[activeSchedule.id];
+    return {
+      ...activeSchedule,
+      design: entry.design,
+      designPresetId: entry.designPresetId,
+      designHistory: entry.designHistory,
+    };
+  }, [isGuestMode, activeSchedule, guestDesigns.weeklyDesigns]);
+
+  const displayedSpecialMasses = useMemo(() => {
+    if (!isGuestMode) return specialMasses;
+    return specialMasses.map((s) => {
+      if (!Object.prototype.hasOwnProperty.call(guestDesigns.specialDesigns, s.id)) {
+        return s;
+      }
+      const entry = guestDesigns.specialDesigns[s.id];
+      return {
+        ...s,
+        design: entry.design,
+        designPresetId: entry.designPresetId,
+        designHistory: entry.designHistory,
+      };
+    });
+  }, [isGuestMode, specialMasses, guestDesigns.specialDesigns]);
+
+  const weeklyErrorCount = useMemo(
+    () => violations.filter((v) => v.severity === 'error').length,
+    [violations],
+  );
+
   if (!isUnlocked && !freeEntry) {
-    return <LoginScreen onVerifyPassword={handleVerifyPassword} />;
+    return (
+      <LoginScreen
+        onVerifyPassword={handleVerifyPassword}
+        onLoginAsGuest={handleLoginAsGuest}
+      />
+    );
   }
 
   return (
@@ -2413,17 +2696,33 @@ export default function App() {
           </nav>
 
           {/* Zone 3: 1 primary action */}
-          {!freeEntry && (
-            <div className="shrink-0">
+          {isGuestMode ? (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 whitespace-nowrap">
+                <Palette className="w-3 h-3" />
+                Modo Invitado · Tus diseños
+              </span>
               <button
                 type="button"
                 onClick={handleSacristyLogout}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-700 text-white hover:bg-indigo-800 transition-colors whitespace-nowrap shrink-0"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
+                Entrar como Editor
               </button>
             </div>
+          ) : (
+            !freeEntry && (
+              <div className="shrink-0">
+                <button
+                  type="button"
+                  onClick={handleSacristyLogout}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  Sign Out
+                </button>
+              </div>
+            )
           )}
         </div>
       </header>
@@ -2501,21 +2800,32 @@ export default function App() {
                   </div>
                 </div>
 
-                {isReadOnlySchedule && (
-                  <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
-                      <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                      <span className="font-medium truncate">Solo lectura (historial)</span>
+                {isGuestMode ? (
+                  <div className="rounded-md border border-indigo-200 bg-indigo-50/70 px-3 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-indigo-900 min-w-0">
+                      <Palette className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                      <span className="font-medium">
+                        Modo Invitado · Horario de solo lectura (puedes editar tus diseños)
+                      </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={handleUnlockEdit}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors shrink-0"
-                    >
-                      <Pencil className="w-3 h-3" />
-                      Editar
-                    </button>
                   </div>
+                ) : (
+                  isReadOnlySchedule && (
+                    <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
+                        <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <span className="font-medium truncate">Solo lectura (historial)</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleUnlockEdit}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors shrink-0"
+                      >
+                        <Pencil className="w-3 h-3" />
+                        Editar
+                      </button>
+                    </div>
+                  )
                 )}
 
                 {/* Week Type Segmented Control */}
@@ -2816,28 +3126,63 @@ export default function App() {
                 )}
               </div>
 
-              {/* Rule Validation Summary */}
+              {/* Comprobador de reglas + Reparar + Insistir */}
               <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Rule Verification
+                    Comprobador de reglas
                   </h2>
                   {violations.length === 0 ? (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      All clear
+                      Todo en regla
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
                       <AlertTriangle className="w-3.5 h-3.5" />
-                      {violations.length} {violations.length === 1 ? 'notice' : 'notices'}
+                      {weeklyErrorCount > 0
+                        ? `${weeklyErrorCount} error${weeklyErrorCount === 1 ? '' : 'es'}`
+                        : `${violations.length} aviso${violations.length === 1 ? '' : 's'}`}
                     </span>
                   )}
                 </div>
 
+                {violations.length > 0 && !isReadOnlySchedule && (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRepairWeeklySchedule}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 transition-colors"
+                    >
+                      <Wrench className="w-3.5 h-3.5" />
+                      Reparar según las reglas
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={allowManualOverride}
+                      onClick={() => setAllowManualOverride((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                        allowManualOverride
+                          ? 'border-amber-400 bg-amber-50 text-amber-900'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {allowManualOverride
+                        ? 'Manteniendo errores (insistir activo)'
+                        : 'Insistir y mantener errores'}
+                    </button>
+                  </div>
+                )}
+
+                {allowManualOverride && !isReadOnlySchedule && (
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
+                    Modo insistir activo: se mantienen manualmente las asignaciones con avisos o excepciones.
+                  </p>
+                )}
+
                 {violations.length === 0 ? (
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    All assignments comply with active rules: Fr. Andreas ordinary acolytes, VanDorpe &amp; O'Connor with novices, remaining chapels with eligible humanists, group/year/size matching, and no contradictions between Reader and Acolyte (except Cross-Bearer and Prayers of the Faithful).
+                    Todas las asignaciones cumplen las reglas activas: grupos por padre, capillas de novicios y humanistas, tamaño del crucífero dominical, y sin conflictos entre lector y acólito.
                   </p>
                 ) : (
                   <ul className="space-y-2 divide-y divide-slate-100">
@@ -3307,7 +3652,7 @@ export default function App() {
             {/* Main Viewport: Exact Spreadsheet Sheet */}
             <div className="xl:col-span-8">
               <ScheduleSheet
-                schedule={activeSchedule}
+                schedule={displayedWeeklySchedule}
                 brothers={effectiveActiveBrothers}
                 chapels={chapels}
                 priests={priests}
@@ -3319,22 +3664,68 @@ export default function App() {
                 }}
                 isSavedSchedule={isSavedOrHistorical}
                 readOnly={isReadOnlySchedule}
+                canEditDesign={isGuestMode ? true : !isReadOnlySchedule}
+                isGuestMode={isGuestMode}
+                guestOwnedPresetIds={isGuestMode ? guestOwnedPresetIds : []}
                 hasUnsavedChanges={hasUnsavedChanges}
                 onUnlockEdit={handleUnlockEdit}
                 onCancelEdit={handleCancelReadOnlyEdit}
-                designPresets={specialDesignPresets}
+                designPresets={displayedSpecialDesignPresets}
                 onSaveDesignPreset={handleSaveSpecialDesignPreset}
                 onDeleteDesignPreset={handleDeleteSpecialDesignPreset}
                 onChangeDesign={(nextDesign, presetId, reason) => {
-                  if (isReadOnlySchedule) {
-                    showToast('Documento en solo lectura. Pulsa "Editar" para cambiar el diseño.');
-                    return;
-                  }
                   const cleanReason = reason?.trim() || 'Cambio de diseño';
                   const coalesceMs =
                     cleanReason === 'Edición manual' || cleanReason === 'Edición en barra'
                       ? 4000
                       : 0;
+                  if (isGuestMode) {
+                    const schedId = activeSchedule.id;
+                    setGuestDesigns((prev) => {
+                      const existingEntry = prev.weeklyDesigns[schedId];
+                      const currentDesign = existingEntry
+                        ? existingEntry.design
+                        : activeSchedule.design;
+                      const currentPresetId = existingEntry
+                        ? existingEntry.designPresetId
+                        : activeSchedule.designPresetId;
+                      const currentHistory = existingEntry
+                        ? existingEntry.designHistory
+                        : activeSchedule.designHistory;
+                      if (
+                        areDesignsEqual(currentDesign, nextDesign) &&
+                        currentPresetId === presetId
+                      ) {
+                        return prev;
+                      }
+                      const snapshotLabel = currentDesign
+                        ? `Antes de: ${cleanReason}`
+                        : 'Original clásico';
+                      const nextHistory = pushDesignHistorySnapshot(
+                        currentHistory,
+                        currentDesign,
+                        currentPresetId,
+                        snapshotLabel,
+                        coalesceMs,
+                      );
+                      return {
+                        ...prev,
+                        weeklyDesigns: {
+                          ...prev.weeklyDesigns,
+                          [schedId]: {
+                            design: cloneDesignConfig(nextDesign),
+                            designPresetId: presetId,
+                            designHistory: nextHistory,
+                          },
+                        },
+                      };
+                    });
+                    return;
+                  }
+                  if (isReadOnlySchedule) {
+                    showToast('Documento en solo lectura. Pulsa "Editar" para cambiar el diseño.');
+                    return;
+                  }
                   setActiveSchedule((prev) => {
                     if (areDesignsEqual(prev.design, nextDesign) && prev.designPresetId === presetId) {
                       return prev;
@@ -3358,6 +3749,31 @@ export default function App() {
                   });
                 }}
                 onUndoDesign={() => {
+                  if (isGuestMode) {
+                    const schedId = activeSchedule.id;
+                    setGuestDesigns((prev) => {
+                      const existingEntry = prev.weeklyDesigns[schedId];
+                      const history =
+                        (existingEntry
+                          ? existingEntry.designHistory
+                          : activeSchedule.designHistory) ?? [];
+                      if (history.length === 0) return prev;
+                      const [target, ...rest] = history;
+                      return {
+                        ...prev,
+                        weeklyDesigns: {
+                          ...prev.weeklyDesigns,
+                          [schedId]: {
+                            design: cloneDesignConfig(target.design),
+                            designPresetId: target.designPresetId,
+                            designHistory: rest,
+                          },
+                        },
+                      };
+                    });
+                    showToast('Tu diseño personal revertido a la versión anterior.');
+                    return;
+                  }
                   if (isReadOnlySchedule) {
                     showToast('Documento en solo lectura. Pulsa "Editar" para deshacer cambios.');
                     return;
@@ -3376,6 +3792,48 @@ export default function App() {
                   showToast('Diseño revertido a la versión anterior.');
                 }}
                 onRestoreDesignVersion={(versionId) => {
+                  if (isGuestMode) {
+                    const schedId = activeSchedule.id;
+                    let restoredLabel = '';
+                    setGuestDesigns((prev) => {
+                      const existingEntry = prev.weeklyDesigns[schedId];
+                      const currentDesign = existingEntry
+                        ? existingEntry.design
+                        : activeSchedule.design;
+                      const currentPresetId = existingEntry
+                        ? existingEntry.designPresetId
+                        : activeSchedule.designPresetId;
+                      const currentHistory =
+                        (existingEntry
+                          ? existingEntry.designHistory
+                          : activeSchedule.designHistory) ?? [];
+                      const target = currentHistory.find((v) => v.id === versionId);
+                      if (!target) return prev;
+                      restoredLabel = target.label;
+                      const nextHistory = pushDesignHistorySnapshot(
+                        currentHistory,
+                        currentDesign,
+                        currentPresetId,
+                        currentDesign ? 'Antes de restaurar versión' : 'Original clásico',
+                        0,
+                      );
+                      return {
+                        ...prev,
+                        weeklyDesigns: {
+                          ...prev.weeklyDesigns,
+                          [schedId]: {
+                            design: cloneDesignConfig(target.design),
+                            designPresetId: target.designPresetId,
+                            designHistory: nextHistory,
+                          },
+                        },
+                      };
+                    });
+                    if (restoredLabel) {
+                      showToast(`Versión "${restoredLabel}" restaurada en Tus Diseños.`);
+                    }
+                    return;
+                  }
                   if (isReadOnlySchedule) {
                     showToast('Documento en solo lectura. Pulsa "Editar" para restaurar versiones.');
                     return;
@@ -3404,11 +3862,45 @@ export default function App() {
                   }
                 }}
                 onSaveDesignCheckpoint={(label) => {
+                  const clean = label?.trim() || 'Punto guardado manualmente';
+                  if (isGuestMode) {
+                    const schedId = activeSchedule.id;
+                    setGuestDesigns((prev) => {
+                      const existingEntry = prev.weeklyDesigns[schedId];
+                      const currentDesign = existingEntry
+                        ? existingEntry.design
+                        : activeSchedule.design;
+                      const currentPresetId = existingEntry
+                        ? existingEntry.designPresetId
+                        : activeSchedule.designPresetId;
+                      const currentHistory = existingEntry
+                        ? existingEntry.designHistory
+                        : activeSchedule.designHistory;
+                      return {
+                        ...prev,
+                        weeklyDesigns: {
+                          ...prev.weeklyDesigns,
+                          [schedId]: {
+                            design: cloneDesignConfig(currentDesign),
+                            designPresetId: currentPresetId,
+                            designHistory: pushDesignHistorySnapshot(
+                              currentHistory,
+                              currentDesign,
+                              currentPresetId,
+                              clean,
+                              0,
+                            ),
+                          },
+                        },
+                      };
+                    });
+                    showToast(`Versión "${clean}" guardada en Tus Diseños.`);
+                    return;
+                  }
                   if (isReadOnlySchedule) {
                     showToast('Documento en solo lectura. Pulsa "Editar" para guardar versiones.');
                     return;
                   }
-                  const clean = label?.trim() || 'Punto guardado manualmente';
                   setActiveSchedule((prev) => ({
                     ...prev,
                     designHistory: pushDesignHistorySnapshot(
@@ -3486,31 +3978,37 @@ export default function App() {
                           return { ...r, priest: cleanPriest, acolyte: policy.pinnedBrother };
                         }
                       }
+                      const cohortMode = getEffectivePriestCohortMode(selectedPriestObj);
                       const curBro = effectiveActiveBrothers.find((b) => b.name === r.acolyte);
-                      const allowsAnyActiveForPriest = Boolean(
-                        selectedPriestObj?.ordinaryAcolytes?.length &&
-                          selectedPriestObj.allowOtherAcolytes,
-                      );
+                      const cohortAllowsBro = (b: Brother): boolean => {
+                        if (cohortMode === 'currents') {
+                          return isBrotherOrdinaryForPriest(b.name, selectedPriestObj);
+                        }
+                        if (cohortMode === 'novice') {
+                          return b.group === 'novice';
+                        }
+                        if (cohortMode === 'humanist') {
+                          return b.group === 'humanist';
+                        }
+                        if (cohortMode === 'both') {
+                          return true;
+                        }
+                        return !policy.requiredGroup || b.group === policy.requiredGroup;
+                      };
                       const curValid =
                         Boolean(r.acolyte.trim()) &&
                         Boolean(curBro?.active) &&
+                        curBro !== undefined &&
                         (!excluded.has(r.acolyte) ||
                           isBrotherOrdinaryForPriest(r.acolyte, selectedPriestObj)) &&
-                        (allowsAnyActiveForPriest ||
-                          !policy.requiredGroup ||
-                          curBro?.group === policy.requiredGroup);
-                      if (
-                        curValid &&
-                        (!selectedPriestObj?.ordinaryAcolytes?.length ||
-                          selectedPriestObj.allowOtherAcolytes ||
-                          isBrotherOrdinaryForPriest(r.acolyte, selectedPriestObj))
-                      ) {
+                        cohortAllowsBro(curBro);
+                      if (curValid) {
                         return { ...r, priest: cleanPriest };
                       }
                       const replacement = effectiveActiveBrothers.find(
                         (b) =>
                           b.active &&
-                          (!policy.requiredGroup || b.group === policy.requiredGroup) &&
+                          cohortAllowsBro(b) &&
                           !excluded.has(b.name) &&
                           !findAssignmentConflict(
                             {
@@ -3739,6 +4237,7 @@ export default function App() {
             savedSchedules={savedSchedules}
             serviceAdjustments={serviceAdjustments}
             isReadOnlySchedule={isReadOnlySchedule}
+            isGuestMode={isGuestMode}
             weekStartDate={activeSchedule.startDate}
             weekEndDate={activeSchedule.endDate}
             onToggleActive={(id) => {
@@ -3789,6 +4288,7 @@ export default function App() {
               );
               updatePriests(next);
             }}
+            onSetPriestCohort={handleSetPriestCohort}
             onUnlockScheduleEdit={() => {
               handleUnlockEdit();
               showToast('Edición desbloqueada para la semana activa');
@@ -3824,15 +4324,154 @@ export default function App() {
         {activeTab === 'special_masses' && (
           <SpecialMassesView
             folders={specialFolders}
-            schedules={specialMasses}
+            schedules={displayedSpecialMasses}
             brothers={brothers}
             priests={priests}
             rules={rules}
             exemptionGroups={exemptionGroups}
-            designPresets={specialDesignPresets}
+            designPresets={displayedSpecialDesignPresets}
+            isGuestMode={isGuestMode}
+            guestOwnedPresetIds={isGuestMode ? guestOwnedPresetIds : []}
             onSaveDesignPreset={handleSaveSpecialDesignPreset}
             onDeleteDesignPreset={handleDeleteSpecialDesignPreset}
+            onGuestUpdateDesign={(scheduleId, nextDesign, presetId, reason) => {
+              const cleanReason = reason?.trim() || 'Cambio de diseño';
+              const coalesceMs =
+                cleanReason === 'Edición manual' || cleanReason === 'Edición en barra'
+                  ? 4000
+                  : 0;
+              const baseSched = specialMasses.find((s) => s.id === scheduleId);
+              setGuestDesigns((prev) => {
+                const existingEntry = prev.specialDesigns[scheduleId];
+                const currentDesign = existingEntry ? existingEntry.design : baseSched?.design;
+                const currentPresetId = existingEntry
+                  ? existingEntry.designPresetId
+                  : baseSched?.designPresetId;
+                const currentHistory = existingEntry
+                  ? existingEntry.designHistory
+                  : baseSched?.designHistory;
+                if (areDesignsEqual(currentDesign, nextDesign) && currentPresetId === presetId) {
+                  return prev;
+                }
+                const snapshotLabel = currentDesign
+                  ? `Antes de: ${cleanReason}`
+                  : 'Original clásico';
+                const nextHistory = pushDesignHistorySnapshot(
+                  currentHistory,
+                  currentDesign,
+                  currentPresetId,
+                  snapshotLabel,
+                  coalesceMs,
+                );
+                return {
+                  ...prev,
+                  specialDesigns: {
+                    ...prev.specialDesigns,
+                    [scheduleId]: {
+                      design: cloneDesignConfig(nextDesign),
+                      designPresetId: presetId,
+                      designHistory: nextHistory,
+                    },
+                  },
+                };
+              });
+            }}
+            onGuestUndoDesign={(scheduleId) => {
+              const baseSched = specialMasses.find((s) => s.id === scheduleId);
+              setGuestDesigns((prev) => {
+                const existingEntry = prev.specialDesigns[scheduleId];
+                const history =
+                  (existingEntry ? existingEntry.designHistory : baseSched?.designHistory) ?? [];
+                if (history.length === 0) return prev;
+                const [target, ...rest] = history;
+                return {
+                  ...prev,
+                  specialDesigns: {
+                    ...prev.specialDesigns,
+                    [scheduleId]: {
+                      design: cloneDesignConfig(target.design),
+                      designPresetId: target.designPresetId,
+                      designHistory: rest,
+                    },
+                  },
+                };
+              });
+              showToast('Tu diseño personal revertido a la versión anterior.');
+            }}
+            onGuestRestoreDesignVersion={(scheduleId, versionId) => {
+              const baseSched = specialMasses.find((s) => s.id === scheduleId);
+              let restoredLabel = '';
+              setGuestDesigns((prev) => {
+                const existingEntry = prev.specialDesigns[scheduleId];
+                const currentDesign = existingEntry ? existingEntry.design : baseSched?.design;
+                const currentPresetId = existingEntry
+                  ? existingEntry.designPresetId
+                  : baseSched?.designPresetId;
+                const currentHistory =
+                  (existingEntry ? existingEntry.designHistory : baseSched?.designHistory) ?? [];
+                const target = currentHistory.find((v) => v.id === versionId);
+                if (!target) return prev;
+                restoredLabel = target.label;
+                const nextHistory = pushDesignHistorySnapshot(
+                  currentHistory,
+                  currentDesign,
+                  currentPresetId,
+                  currentDesign ? 'Antes de restaurar versión' : 'Original clásico',
+                  0,
+                );
+                return {
+                  ...prev,
+                  specialDesigns: {
+                    ...prev.specialDesigns,
+                    [scheduleId]: {
+                      design: cloneDesignConfig(target.design),
+                      designPresetId: target.designPresetId,
+                      designHistory: nextHistory,
+                    },
+                  },
+                };
+              });
+              if (restoredLabel) {
+                showToast(`Versión "${restoredLabel}" restaurada en Tus Diseños.`);
+              }
+            }}
+            onGuestSaveDesignCheckpoint={(scheduleId, label) => {
+              const clean = label?.trim() || 'Punto guardado manualmente';
+              const baseSched = specialMasses.find((s) => s.id === scheduleId);
+              setGuestDesigns((prev) => {
+                const existingEntry = prev.specialDesigns[scheduleId];
+                const currentDesign = existingEntry ? existingEntry.design : baseSched?.design;
+                const currentPresetId = existingEntry
+                  ? existingEntry.designPresetId
+                  : baseSched?.designPresetId;
+                const currentHistory = existingEntry
+                  ? existingEntry.designHistory
+                  : baseSched?.designHistory;
+                return {
+                  ...prev,
+                  specialDesigns: {
+                    ...prev.specialDesigns,
+                    [scheduleId]: {
+                      design: cloneDesignConfig(currentDesign),
+                      designPresetId: currentPresetId,
+                      designHistory: pushDesignHistorySnapshot(
+                        currentHistory,
+                        currentDesign,
+                        currentPresetId,
+                        clean,
+                        0,
+                      ),
+                    },
+                  },
+                };
+              });
+              showToast(`Versión "${clean}" guardada en Tus Diseños.`);
+            }}
             onCreateFolder={(name, description) => {
+              if (isGuestMode) {
+                showToast('Modo invitado (solo lectura). Ingresa como Editor para crear carpetas.');
+                return '';
+              }
               const id = `folder-${Date.now()}`;
               const created: SpecialMassFolder = {
                 id,
@@ -3847,6 +4486,10 @@ export default function App() {
               return id;
             }}
             onUpdateFolder={(updatedFolder) => {
+              if (isGuestMode) {
+                showToast('Modo invitado (solo lectura). Ingresa como Editor para editar carpetas.');
+                return;
+              }
               const nextFolders = specialFolders.map((f) =>
                 f.id === updatedFolder.id ? updatedFolder : f,
               );
@@ -3854,6 +4497,10 @@ export default function App() {
               void persistWorkspaceEverywhere({ specialFolders: nextFolders }, true);
             }}
             onRenameFolder={(folderId, name) => {
+              if (isGuestMode) {
+                showToast('Modo invitado (solo lectura). Ingresa como Editor para renombrar carpetas.');
+                return;
+              }
               const nextFolders = specialFolders.map((f) =>
                 f.id === folderId ? { ...f, name } : f,
               );
@@ -3862,6 +4509,10 @@ export default function App() {
               showToast('Carpeta renombrada');
             }}
             onDeleteFolder={(folderId) => {
+              if (isGuestMode) {
+                showToast('Modo invitado (solo lectura). Ingresa como Editor para eliminar carpetas.');
+                return;
+              }
               const removedScheduleIds = specialMasses
                 .filter((s) => s.folderId === folderId)
                 .map((s) => s.id);
@@ -3890,6 +4541,10 @@ export default function App() {
               showToast('Carpeta eliminada');
             }}
             onSaveSchedule={(updated) => {
+              if (isGuestMode) {
+                showToast('Modo invitado (solo lectura). Ingresa como Editor para guardar programas.');
+                return;
+              }
               const nextMasses = specialMasses.map((s) =>
                 s.id === updated.id ? updated : s,
               );
@@ -3897,12 +4552,20 @@ export default function App() {
               void persistWorkspaceEverywhere({ specialMasses: nextMasses }, true);
             }}
             onCreateSchedule={(created) => {
+              if (isGuestMode) {
+                showToast('Modo invitado (solo lectura). Ingresa como Editor para crear programas.');
+                return;
+              }
               const nextMasses = [created, ...specialMasses];
               setSpecialMasses(nextMasses);
               void persistWorkspaceEverywhere({ specialMasses: nextMasses }, true);
               showToast(`Programa "${created.title}" creado y guardado`);
             }}
             onDeleteSchedule={(scheduleId) => {
+              if (isGuestMode) {
+                showToast('Modo invitado (solo lectura). Ingresa como Editor para eliminar programas.');
+                return;
+              }
               const nextMasses = specialMasses.filter((s) => s.id !== scheduleId);
               const nextDeleted = recordDeletedId('specialMasses', scheduleId);
               setSpecialMasses(nextMasses);

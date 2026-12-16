@@ -89,6 +89,7 @@ export const OFFICIAL_PRIESTS: Priest[] = [
     defaultChapel: 'RCMC Chapel (6:35)',
     ordinaryAcolytes: FR_ANDREAS_ORDINARY_ACOLYTES,
     allowOtherAcolytes: false,
+    acolyteCohort: 'currents',
   },
   { id: 'priest-jerome-dejoie', name: 'Fr. Jerome Dejoie', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory II (7:30)' },
   { id: 'priest-santiago-villafana', name: 'Fr. Santiago Villafaña', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Main Chapel (7:30)' },

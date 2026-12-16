@@ -1,7 +1,9 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   CalendarPlus,
   Check,
+  CheckCircle2,
   ChevronRight,
   Copy,
   Download,
@@ -26,6 +28,7 @@ import {
   Upload,
   Users,
   Wand2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { ReactNode, useMemo, useState } from 'react';
@@ -41,6 +44,7 @@ import {
   SpecialMassDesignConfig,
   SpecialMassDesignPreset,
   SpecialMassFolder,
+  SpecialMassGroup,
   SpecialMassSchedule,
   SpecialMassSubTab,
 } from '../types/liturgy';
@@ -73,6 +77,7 @@ import {
   reconcileSpecialMassDayOnGroupChange,
   reconcileSpecialMassOnGroupAcolyteChange,
   reconcileSpecialMassWithPolicy,
+  repairSpecialMassSchedule,
   SpecialDayRoleTarget,
   validateSpecialMassSchedule,
 } from '../utils/specialMassEngine';
@@ -125,6 +130,17 @@ interface SpecialMassesViewProps {
   onRemoveExemptionMember: (groupId: string, brotherId: string) => void;
   onToggleCanReadBrother: (brotherId: string) => void;
   onToggleExcludeBrother: (brotherId: string) => void;
+  isGuestMode?: boolean;
+  guestOwnedPresetIds?: string[];
+  onGuestUpdateDesign?: (
+    scheduleId: string,
+    nextDesign: SpecialMassDesignConfig | undefined,
+    presetId?: string,
+    reason?: string,
+  ) => void;
+  onGuestUndoDesign?: (scheduleId: string) => void;
+  onGuestRestoreDesignVersion?: (scheduleId: string, versionId: string) => void;
+  onGuestSaveDesignCheckpoint?: (scheduleId: string, label?: string) => void;
   onNotify?: (message: string) => void;
 }
 
@@ -195,6 +211,12 @@ export function SpecialMassesView({
   onRemoveExemptionMember,
   onToggleCanReadBrother,
   onToggleExcludeBrother,
+  isGuestMode = false,
+  guestOwnedPresetIds,
+  onGuestUpdateDesign,
+  onGuestUndoDesign,
+  onGuestRestoreDesignVersion,
+  onGuestSaveDesignCheckpoint,
   onNotify,
 }: SpecialMassesViewProps) {
   const [selectedFolderId, setSelectedFolderId] = useState<string>(
@@ -218,13 +240,16 @@ export function SpecialMassesView({
     folderSchedules[0] ??
     null;
 
-  // Read-only protection matching Weekly Schedule: saved schedules stay protected until "Editar" is clicked
+  // Read-only protection matching Weekly Schedule: saved schedules stay protected until "Editar" is clicked.
+  // In Guest mode, liturgical data is always read-only, while Guest's personal designs are editable.
   const [unlockedIds, setUnlockedIds] = useState<Set<string>>(() => new Set());
   const isReadOnly = Boolean(
-    activeSchedule &&
-      (activeSchedule.isLocked ?? true) &&
-      !unlockedIds.has(activeSchedule.id),
+    isGuestMode ||
+      (activeSchedule &&
+        (activeSchedule.isLocked ?? true) &&
+        !unlockedIds.has(activeSchedule.id)),
   );
+  const designReadOnly = isGuestMode ? false : isReadOnly;
 
   // Root navigation: folder-first directory vs History vs inside a selected folder
   const [rootViewMode, setRootViewMode] = useState<'folders' | 'history' | 'inside_folder'>('folders');
@@ -238,6 +263,12 @@ export function SpecialMassesView({
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadModalMode, setUploadModalMode] = useState<'schedule' | 'design'>('schedule');
   const [offlineSeed, setOfflineSeed] = useState(0);
+
+  // Rule checker override ("Insistir y mantener errores") & Group Add form
+  const [allowSpecialOverride, setAllowSpecialOverride] = useState(false);
+  const [addingGroup, setAddingGroup] = useState(false);
+  const [newGroupLabel, setNewGroupLabel] = useState('');
+  const [newGroupCohort, setNewGroupCohort] = useState<'humanist' | 'novice'>('humanist');
 
   // Folder UI states
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -476,12 +507,16 @@ export function SpecialMassesView({
 
   const handleUnlockEdit = () => {
     if (!activeSchedule) return;
+    if (isGuestMode) {
+      onNotify?.('Modo invitado: los horarios están en solo lectura. Puedes editar tus propios diseños.');
+      return;
+    }
     setUnlockedIds((prev) => new Set(prev).add(activeSchedule.id));
     onNotify?.(`Edición habilitada para "${activeSchedule.title}".`);
   };
 
   const handleSaveAndLockSchedule = () => {
-    if (!activeSchedule) return;
+    if (!activeSchedule || isGuestMode) return;
     onSaveSchedule({
       ...activeSchedule,
       isLocked: true,
@@ -498,6 +533,10 @@ export function SpecialMassesView({
 
   const guardWritable = (): boolean => {
     if (!activeSchedule) return false;
+    if (isGuestMode) {
+      onNotify?.('Modo invitado (solo lectura). Puedes crear y editar únicamente tus propios diseños.');
+      return false;
+    }
     if (isReadOnly) {
       onNotify?.('Programa en solo lectura. Pulsa "Editar" para modificar.');
       return false;
@@ -510,7 +549,12 @@ export function SpecialMassesView({
     presetId?: string,
     reason?: string,
   ) => {
-    if (!activeSchedule || !guardWritable()) return;
+    if (!activeSchedule) return;
+    if (isGuestMode) {
+      onGuestUpdateDesign?.(activeSchedule.id, nextDesign, presetId, reason);
+      return;
+    }
+    if (!guardWritable()) return;
     if (
       areDesignsEqual(activeSchedule.design, nextDesign) &&
       activeSchedule.designPresetId === presetId
@@ -542,13 +586,24 @@ export function SpecialMassesView({
   };
 
   const handleResetToOriginalDesign = () => {
-    if (!activeSchedule || !guardWritable()) return;
+    if (!activeSchedule) return;
+    if (isGuestMode) {
+      onGuestUpdateDesign?.(activeSchedule.id, undefined, undefined, 'Restaurar plantilla base');
+      onNotify?.('Diseño de invitado restaurado al original.');
+      return;
+    }
+    if (!guardWritable()) return;
     updateScheduleDesign(undefined, undefined, 'Restaurar plantilla base');
     onNotify?.('Diseño base original restaurado.');
   };
 
   const handleUndoDesign = () => {
-    if (!activeSchedule || !guardWritable()) return;
+    if (!activeSchedule) return;
+    if (isGuestMode) {
+      onGuestUndoDesign?.(activeSchedule.id);
+      return;
+    }
+    if (!guardWritable()) return;
     const history = activeSchedule.designHistory ?? [];
     if (history.length === 0) return;
     const [target, ...rest] = history;
@@ -563,7 +618,12 @@ export function SpecialMassesView({
   };
 
   const handleRestoreDesignVersion = (versionId: string) => {
-    if (!activeSchedule || !guardWritable()) return;
+    if (!activeSchedule) return;
+    if (isGuestMode) {
+      onGuestRestoreDesignVersion?.(activeSchedule.id, versionId);
+      return;
+    }
+    if (!guardWritable()) return;
     const target = (activeSchedule.designHistory ?? []).find((v) => v.id === versionId);
     if (!target) return;
     const nextHistory = pushDesignHistorySnapshot(
@@ -584,7 +644,12 @@ export function SpecialMassesView({
   };
 
   const handleSaveDesignCheckpoint = (label?: string) => {
-    if (!activeSchedule || !guardWritable()) return;
+    if (!activeSchedule) return;
+    if (isGuestMode) {
+      onGuestSaveDesignCheckpoint?.(activeSchedule.id, label);
+      return;
+    }
+    if (!guardWritable()) return;
     const clean = label?.trim() || 'Punto guardado manualmente';
     const nextHistory = pushDesignHistorySnapshot(
       activeSchedule.designHistory,
@@ -854,25 +919,31 @@ export function SpecialMassesView({
     const currentNorm = normalizeLiturgyName(currentCanon);
 
     return activeBrothers
-      .filter((b) => {
-        if (normalizeLiturgyName(b.name) === currentNorm) return true;
-        return (
-          findSpecialMassDayConflict(
-            schedule,
-            day,
-            target,
-            b.name,
-            effectiveBrothers,
-            effectiveRules,
-          ) === null
-        );
-      })
       .map((b) => {
+        const conflict =
+          normalizeLiturgyName(b.name) === currentNorm
+            ? null
+            : findSpecialMassDayConflict(
+                schedule,
+                day,
+                target,
+                b.name,
+                effectiveBrothers,
+                effectiveRules,
+              );
+        return { brother: b, conflict };
+      })
+      .filter(({ conflict }) => allowSpecialOverride || conflict === null)
+      .map(({ brother: b, conflict }) => {
         const sheet = formatSheetName(b.name);
-        const label =
+        const baseLabel =
           markerDayIdx !== undefined
             ? formatReaderDisplayLabel(sheet, markerDayIdx)
             : sheet;
+        const label =
+          allowSpecialOverride && conflict
+            ? `${baseLabel} (⚠ regla)`
+            : baseLabel;
         return { brother: b, label };
       });
   };
@@ -905,9 +976,12 @@ export function SpecialMassesView({
         effectiveBrothers,
         effectiveRules,
       );
-      if (conflict) {
+      if (conflict && !allowSpecialOverride) {
         onNotify?.(conflict);
         return;
+      }
+      if (conflict && allowSpecialOverride) {
+        onNotify?.(`Asignado manteniendo aviso de regla: ${conflict}`);
       }
     }
     updateDayField(day.isoDate, (d) => {
@@ -936,8 +1010,23 @@ export function SpecialMassesView({
         effectiveBrothers,
         effectiveRules,
       );
-      if (conflict) {
+      if (conflict && !allowSpecialOverride) {
         onNotify?.(conflict);
+        return;
+      }
+      if (conflict && allowSpecialOverride) {
+        const nextGroups = activeSchedule.groups.map((g) => {
+          if (g.id !== groupId) return g;
+          const nextAcolytes: [string, string] = [...g.acolytes] as [string, string];
+          nextAcolytes[slotIdx] = brotherName;
+          return { ...g, acolytes: nextAcolytes };
+        });
+        onSaveSchedule({
+          ...activeSchedule,
+          groups: nextGroups,
+          updatedAtIso: new Date().toISOString(),
+        });
+        onNotify?.(`Acólito asignado manteniendo aviso: ${conflict}`);
         return;
       }
     }
@@ -950,6 +1039,104 @@ export function SpecialMassesView({
       effectiveRules,
     );
     onSaveSchedule(reconciled);
+  };
+
+  const handleAddGroupSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSchedule || !guardWritable()) return;
+    const idx = activeSchedule.groups.length + 1;
+    const defaultLabel =
+      newGroupCohort === 'novice' ? `G${idx} Novicios` : `G${idx} Humanistas`;
+    const cleanLabel = newGroupLabel.trim() || defaultLabel;
+
+    // Pick 2 valid acolytes for the new group automatically while preserving existing groups/days
+    const candidates = activeBrothers.filter((b) => b.group === newGroupCohort);
+    let pair: [string, string] = ['', ''];
+    if (newGroupCohort === 'novice') {
+      const h1 = candidates.find((b) => b.year === 'H1');
+      const h2 = candidates.find((b) => b.year === 'H2');
+      if (h1 && h2) {
+        pair = [h1.name, h2.name];
+      } else if (candidates.length >= 2) {
+        pair = [candidates[0].name, candidates[1].name];
+      }
+    } else {
+      const bySize = new Map<number, typeof candidates>();
+      for (const b of candidates) {
+        if (b.size === null) continue;
+        const arr = bySize.get(b.size) ?? [];
+        arr.push(b);
+        bySize.set(b.size, arr);
+      }
+      for (const [, list] of bySize) {
+        if (list.length >= 2) {
+          pair = [list[0].name, list[1].name];
+          break;
+        }
+      }
+      if (!pair[0] && candidates.length >= 2) {
+        pair = [candidates[0].name, candidates[1].name];
+      }
+    }
+
+    const existingCodes = new Set(activeSchedule.groups.map((g) => g.code.toUpperCase()));
+    let nextNum = activeSchedule.groups.length + 1;
+    while (existingCodes.has(`G${nextNum}`)) nextNum += 1;
+
+    const newGroup: SpecialMassGroup = {
+      id: `g-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      code: `G${nextNum}`,
+      label: cleanLabel,
+      cohort: newGroupCohort,
+      acolytes: pair,
+    };
+
+    onSaveSchedule({
+      ...activeSchedule,
+      groups: [...activeSchedule.groups, newGroup],
+      updatedAtIso: new Date().toISOString(),
+    });
+    setAddingGroup(false);
+    setNewGroupLabel('');
+    onNotify?.(`Grupo "${cleanLabel}" agregado.`);
+  };
+
+  const handleDeleteGroup = (groupId: string) => {
+    if (!activeSchedule || !guardWritable()) return;
+    if (activeSchedule.groups.length <= 1) {
+      onNotify?.('Debe quedar al menos un grupo en el programa.');
+      return;
+    }
+    const remainingGroups = activeSchedule.groups.filter((g) => g.id !== groupId);
+    const fallbackGroup = remainingGroups[0];
+    let updated: SpecialMassSchedule = {
+      ...activeSchedule,
+      groups: remainingGroups,
+      updatedAtIso: new Date().toISOString(),
+    };
+    const affectedDays = updated.days.filter((d) => d.groupId === groupId);
+    for (const d of affectedDays) {
+      updated = reconcileSpecialMassDayOnGroupChange(
+        updated,
+        d.isoDate,
+        fallbackGroup.id,
+        effectiveBrothers,
+        effectiveRules,
+      );
+    }
+    onSaveSchedule(updated);
+    onNotify?.(`Grupo eliminado. Días reasignados a "${fallbackGroup.label}".`);
+  };
+
+  const handleRepairSchedule = () => {
+    if (!activeSchedule || !guardWritable()) return;
+    const repaired = repairSpecialMassSchedule(
+      activeSchedule,
+      effectiveBrothers,
+      effectiveRules,
+    );
+    onSaveSchedule(repaired);
+    onNotify?.('Programa reparado según las reglas litúrgicas activas.');
   };
 
   const handleDayGroupChange = (dayIso: string, newGroupId: string) => {
@@ -979,8 +1166,8 @@ export function SpecialMassesView({
     onSaveSchedule(updated);
     onNotify?.(
       preserveExistingGroups
-        ? 'Roles diarios reasignados con rotación histórica (lectores, ofrendas, cruz y turiferario mixtos).'
-        : 'Grupos (2 acólitos c/u por tamaño) y roles diarios mixtos generados usando historial.',
+        ? 'Roles diarios reasignados respetando el grupo (Novicio o Humanista) y todas las reglas activas.'
+        : 'Grupos (2 acólitos c/u por tamaño) y roles diarios generados por grupo y reglas activas.',
     );
   };
 
@@ -1050,7 +1237,7 @@ export function SpecialMassesView({
       defaultFolderId={effectiveFolderId}
       designPresets={designPresets}
       activeSchedule={rootViewMode === 'inside_folder' ? activeSchedule : null}
-      activeScheduleReadOnly={isReadOnly}
+      activeScheduleReadOnly={designReadOnly}
       effectiveBrothers={
         rootViewMode === 'inside_folder' ? effectiveBrothers : folderEffectiveBrothers
       }
@@ -1058,9 +1245,13 @@ export function SpecialMassesView({
         rootViewMode === 'inside_folder' ? effectiveRules : folderEffectiveRules
       }
       priorSchedules={schedules}
-      initialMode={uploadModalMode}
+      initialMode={isGuestMode ? 'design' : uploadModalMode}
       onClose={() => setUploadModalOpen(false)}
       onCreateScheduleFromTemplate={(generated) => {
+        if (isGuestMode) {
+          onNotify?.('Modo invitado: solo puedes subir o guardar diseños propios.');
+          return;
+        }
         onCreateSchedule(generated);
         setUnlockedIds((prev) => new Set(prev).add(generated.id));
         setSelectedFolderId(generated.folderId);
@@ -1167,26 +1358,28 @@ export function SpecialMassesView({
               <button
                 type="button"
                 onClick={() => {
-                  setUploadModalMode('schedule');
+                  setUploadModalMode(isGuestMode ? 'design' : 'schedule');
                   setUploadModalOpen(true);
                 }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-indigo-300 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5 text-indigo-700" />
-                Subir / Pegar diseño o programa
+                {isGuestMode ? 'Subir diseño' : 'Subir / Pegar diseño o programa'}
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setRootViewMode('folders');
-                  setCreatingFolder((v) => !v);
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-                Nueva carpeta
-              </button>
+              {!isGuestMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRootViewMode('folders');
+                    setCreatingFolder((v) => !v);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  Nueva carpeta
+                </button>
+              )}
             </div>
           </div>
 
@@ -1435,13 +1628,13 @@ export function SpecialMassesView({
           <button
             type="button"
             onClick={() => {
-              setUploadModalMode('schedule');
+              setUploadModalMode(isGuestMode ? 'design' : 'schedule');
               setUploadModalOpen(true);
             }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
           >
             <Upload className="w-3.5 h-3.5" />
-            Subir / Pegar diseño o programa
+            {isGuestMode ? 'Subir diseño' : 'Subir / Pegar diseño o programa'}
           </button>
         </div>
       </div>
@@ -1460,14 +1653,16 @@ export function SpecialMassesView({
                   Sin oratorios · Grupos de 2 acólitos
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setCreatingFolder((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
-              >
-                <FolderPlus className="w-3.5 h-3.5" />
-                Nueva carpeta
-              </button>
+              {!isGuestMode && (
+                <button
+                  type="button"
+                  onClick={() => setCreatingFolder((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  Nueva carpeta
+                </button>
+              )}
             </div>
 
           {creatingFolder && (
@@ -1734,14 +1929,16 @@ export function SpecialMassesView({
             <h2 className="text-sm font-semibold text-slate-900 truncate">
               Carpeta: {activeFolder?.name ?? 'Sin carpeta'}
             </h2>
-            <button
-              type="button"
-              onClick={() => setCreatingSchedule((v) => !v)}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              Nuevo programa
-            </button>
+            {!isGuestMode && (
+              <button
+                type="button"
+                onClick={() => setCreatingSchedule((v) => !v)}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Nuevo programa
+              </button>
+            )}
           </div>
 
           {creatingSchedule && (
@@ -1870,10 +2067,67 @@ export function SpecialMassesView({
                   </h2>
                 </div>
                 <p className="text-xs text-slate-500">
-                  Solo los 2 acólitos pertenecen al grupo (con igual tamaño en Humanistas). Lectores, ofrendas, cruz y turiferario pueden variar entre Humanistas y Novicios.
+                  Cada celebración usa un solo grupo (Novicios o Humanistas, sin mezclar entre grupos) respetando tamaño, exentos, idioma y reglas activas.
                 </p>
               </div>
+              {!isReadOnly && (
+                <button
+                  type="button"
+                  onClick={() => setAddingGroup((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 whitespace-nowrap shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Agregar grupo
+                </button>
+              )}
             </div>
+
+            {addingGroup && !isReadOnly && (
+              <form
+                onSubmit={handleAddGroupSubmit}
+                className="p-3 bg-slate-50 border border-slate-200 rounded-md space-y-2.5"
+              >
+                <div className="text-xs font-semibold text-slate-800">
+                  Crear nuevo grupo en este programa
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    aria-label="Tipo de grupo nuevo"
+                    value={newGroupCohort}
+                    onChange={(e) =>
+                      setNewGroupCohort(e.target.value as 'humanist' | 'novice')
+                    }
+                    className="bg-white border border-slate-200 rounded px-2 py-1.5 text-xs focus:outline-none focus:border-indigo-600"
+                  >
+                    <option value="humanist">Solo Humanistas</option>
+                    <option value="novice">Solo Novicios</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={newGroupLabel}
+                    onChange={(e) => setNewGroupLabel(e.target.value)}
+                    placeholder={`G${activeSchedule.groups.length + 1} ${newGroupCohort === 'novice' ? 'Novicios' : 'Humanistas'}`}
+                    maxLength={40}
+                    className="bg-white border border-slate-200 rounded px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-600"
+                  />
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setAddingGroup(false)}
+                    className="px-2.5 py-1 text-xs text-slate-600 hover:text-slate-900"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3 py-1 text-xs font-medium text-white bg-indigo-700 rounded hover:bg-indigo-800"
+                  >
+                    Crear grupo
+                  </button>
+                </div>
+              </form>
+            )}
 
             <div className="space-y-3">
               {activeSchedule.groups.map((grp) => {
@@ -1894,6 +2148,7 @@ export function SpecialMassesView({
                     resolveCanonicalBrotherName(curVal, effectiveBrothers) ?? curVal,
                   );
                   return activeBrothers.filter((b) => {
+                    if (allowSpecialOverride) return true;
                     if (b.group !== cohort) return false;
                     const bn = normalizeLiturgyName(b.name);
                     if (bn === curNorm) return true;
@@ -1929,30 +2184,36 @@ export function SpecialMassesView({
                           ({cohort === 'novice' ? 'Solo Novicios' : 'Solo Humanistas'})
                         </span>
                       </div>
-                      <span className="text-[11px] text-slate-500 tabular-nums shrink-0">
-                        {grpSize !== null ? `T${grpSize} · ` : ''}
-                        {assignedDaysCount} {assignedDaysCount === 1 ? 'día' : 'días'}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[11px] text-slate-500 tabular-nums">
+                          {grpSize !== null ? `T${grpSize} · ` : ''}
+                          {assignedDaysCount} {assignedDaysCount === 1 ? 'día' : 'días'}
+                        </span>
+                        {!isReadOnly && activeSchedule.groups.length > 1 && (
+                          <button
+                            type="button"
+                            aria-label={`Eliminar grupo ${grp.label}`}
+                            title="Eliminar este grupo"
+                            onClick={() => handleDeleteGroup(grp.id)}
+                            className="p-0.5 text-slate-400 hover:text-rose-600 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {hasCohortMismatch && (
                       <div className="flex items-center justify-between gap-2 text-[11px] text-rose-800 bg-rose-100/70 border border-rose-200 rounded px-2 py-1">
                         <span>Contiene un hermano de otro grupo.</span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onSaveSchedule(
-                              reconcileSpecialMassWithPolicy(
-                                activeSchedule,
-                                effectiveBrothers,
-                                effectiveRules,
-                              ),
-                            );
-                            onNotify?.(`Grupo ${grp.label} corregido con ${cohort === 'novice' ? 'Novicios' : 'Humanistas'}.`);
-                          }}
-                          className="font-semibold underline hover:text-rose-950 shrink-0"
-                        >
-                          Corregir
-                        </button>
+                        {!isReadOnly && (
+                          <button
+                            type="button"
+                            onClick={handleRepairSchedule}
+                            className="font-semibold underline hover:text-rose-950 shrink-0"
+                          >
+                            Reparar
+                          </button>
+                        )}
                       </div>
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
@@ -1975,6 +2236,7 @@ export function SpecialMassesView({
                                 {b.group === 'humanist' && b.size !== null
                                   ? `${formatSheetName(b.name)} (T${b.size})`
                                   : formatSheetName(b.name)}
+                                {b.group !== cohort ? ' (⚠ otro grupo)' : ''}
                               </option>
                             ))}
                           </select>
@@ -2009,48 +2271,65 @@ export function SpecialMassesView({
           </div>
         )}
 
-        {/* 4. Validación de reglas + Reglas y Exentos de este programa */}
+        {/* 4. Comprobador de reglas + Reparar + Reglas y Exentos de este programa */}
         {activeSchedule && (
           <div className="space-y-4">
-            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                <span className="text-slate-900">Reglas y consistencia</span>
-                <div className="flex items-center gap-2">
-                  <span
-                    className={
-                      violations.length === 0 ? 'text-emerald-700' : 'text-amber-700'
-                    }
-                  >
-                    {violations.length === 0
-                      ? '0 contradicciones'
-                      : `${violations.length} aviso(s)`}
-                  </span>
+            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold">
+                <div className="flex items-center gap-1.5 text-slate-900">
+                  {violations.length === 0 ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                  )}
+                  <span>Comprobador de reglas</span>
+                </div>
+                <span
+                  className={
+                    violations.length === 0 ? 'text-emerald-700' : 'text-rose-700'
+                  }
+                >
+                  {violations.length === 0
+                    ? '0 errores · Cumple todo'
+                    : `${violations.length} ${violations.length === 1 ? 'fallo detectado' : 'fallos detectados'}`}
+                </span>
+              </div>
+
+              {!isReadOnly && (
+                <div className="flex flex-wrap items-center gap-2">
                   {violations.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => {
-                        onSaveSchedule(
-                          reconcileSpecialMassWithPolicy(
-                            activeSchedule,
-                            effectiveBrothers,
-                            effectiveRules,
-                          ),
-                        );
-                        onNotify?.('Conflictos reconciliados según reglas y exentos activos.');
-                      }}
-                      className="px-2 py-0.5 text-[11px] font-medium rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                      onClick={handleRepairSchedule}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 transition-colors"
                     >
-                      Reconciliar
+                      <Wrench className="w-3.5 h-3.5" />
+                      Reparar según las reglas
                     </button>
                   )}
+                  <button
+                    type="button"
+                    aria-pressed={allowSpecialOverride}
+                    onClick={() => setAllowSpecialOverride((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                      allowSpecialOverride
+                        ? 'bg-amber-100 border-amber-300 text-amber-900 hover:bg-amber-200'
+                        : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    {allowSpecialOverride
+                      ? 'Insistir: manteniendo errores'
+                      : 'Insistir y mantener errores'}
+                  </button>
                 </div>
-              </div>
+              )}
+
               {violations.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  Oratorios ocultos · Acólitos por grupo y tamaño · Lectores, ofrendas, cruz y turiferario mixtos (Humanistas y Novicios), sin roles duplicados.
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Sin mezcla entre Novicios y Humanistas · Acólitos por tamaño en Humanistas y H1+H2 en Novicios · Lectores, exentos, idioma y Cruz del Domingo conformes.
                 </p>
               ) : (
-                <ul className="space-y-1.5 max-h-48 overflow-y-auto text-xs">
+                <ul className="space-y-1.5 max-h-52 overflow-y-auto text-xs">
                   {violations.map((v) => (
                     <li
                       key={v.id}
@@ -2470,7 +2749,14 @@ export function SpecialMassesView({
             <div className="no-print bg-white border border-slate-200 rounded-lg px-4 py-3 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
                 <div className="flex items-center gap-2 text-xs min-w-0">
-                  {isReadOnly ? (
+                  {isGuestMode ? (
+                    <>
+                      <Lock className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+                      <span className="font-medium text-indigo-900 truncate">
+                        Modo invitado · Horarios en solo lectura; puedes crear y editar <strong>tus diseños</strong>
+                      </span>
+                    </>
+                  ) : isReadOnly ? (
                     <>
                       <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
                       <span className="font-medium text-slate-700 truncate">
@@ -2485,24 +2771,26 @@ export function SpecialMassesView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {isReadOnly ? (
-                    <button
-                      type="button"
-                      onClick={handleUnlockEdit}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
-                    >
-                      <Pencil className="w-3.5 h-3.5" />
-                      Editar
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleSaveAndLockSchedule}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      Guardar en historial
-                    </button>
+                  {!isGuestMode && (
+                    isReadOnly ? (
+                      <button
+                        type="button"
+                        onClick={handleUnlockEdit}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                      >
+                        <Pencil className="w-3.5 h-3.5" />
+                        Editar
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={handleSaveAndLockSchedule}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-emerald-700 text-white hover:bg-emerald-800 whitespace-nowrap"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        Guardar en historial
+                      </button>
+                    )
                   )}
 
                   <button
@@ -2531,7 +2819,7 @@ export function SpecialMassesView({
                       setDesignStudioInitialTab('generator');
                       setDesignStudioOpen(true);
                       if (!activeSchedule) return;
-                      if (isReadOnly) {
+                      if (designReadOnly) {
                         onNotify?.('Programa en solo lectura. Pulsa "Editar" para aplicar un diseño offline.');
                         return;
                       }
@@ -2624,7 +2912,7 @@ export function SpecialMassesView({
                     {toolbarOpen ? 'Ocultar barra' : 'Barra de herramientas'}
                   </button>
 
-                  {designHistory.length > 0 && !isReadOnly && (
+                  {designHistory.length > 0 && !designReadOnly && (
                     <button
                       type="button"
                       onClick={handleUndoDesign}
@@ -2636,7 +2924,7 @@ export function SpecialMassesView({
                     </button>
                   )}
 
-                  {hasCustomDesign && !isReadOnly && (
+                  {hasCustomDesign && !designReadOnly && (
                     <button
                       type="button"
                       onClick={handleResetToOriginalDesign}
@@ -2766,12 +3054,39 @@ export function SpecialMassesView({
               </div>
             </div>
 
+            {allowSpecialOverride && !isReadOnly && (
+              <div className="no-print px-3.5 py-2 rounded-md border border-amber-200 bg-amber-50 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Modo <strong>Insistir</strong> activo: las listas muestran todos los hermanos y permiten guardar asignaciones aunque marquen aviso de regla.
+                </span>
+                <div className="flex items-center gap-3 shrink-0">
+                  {violations.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRepairSchedule}
+                      className="font-semibold text-indigo-800 hover:underline"
+                    >
+                      Reparar según las reglas
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setAllowSpecialOverride(false)}
+                    className="font-medium underline"
+                  >
+                    Volver a modo estricto
+                  </button>
+                </div>
+              </div>
+            )}
+
             {toolbarOpen && (
               <SpecialMassFormatToolbar
                 design={activeDesign}
                 sheetKind="special"
                 designHistory={designHistory}
-                readOnly={isReadOnly}
+                readOnly={designReadOnly}
+                isGuestMode={isGuestMode}
                 onUnlockReadOnly={handleUnlockEdit}
                 onChangeDesign={(nextDesign, presetId, reason) =>
                   updateScheduleDesign(nextDesign, presetId, reason)
@@ -2812,7 +3127,9 @@ export function SpecialMassesView({
                 scheduleTitle={activeSchedule.title}
                 daysCount={activeSchedule.days.length}
                 presets={designPresets}
-                readOnly={isReadOnly}
+                readOnly={designReadOnly}
+                isGuestMode={isGuestMode}
+                guestOwnedPresetIds={guestOwnedPresetIds}
                 initialTab={designStudioInitialTab}
                 onUnlockReadOnly={handleUnlockEdit}
                 onChangeDesign={(nextDesign, presetId, reason) =>
@@ -2825,7 +3142,7 @@ export function SpecialMassesView({
                 onSaveCheckpoint={handleSaveDesignCheckpoint}
                 hasCustomDesign={hasCustomDesign}
                 onOpenUploadModal={() => {
-                  setUploadModalMode('schedule');
+                  setUploadModalMode(isGuestMode ? 'design' : 'schedule');
                   setUploadModalOpen(true);
                 }}
                 onNotify={onNotify}

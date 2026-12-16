@@ -18,6 +18,8 @@ export interface Brother {
   notes?: string;
 }
 
+export type PriestCohortMode = 'novice' | 'humanist' | 'both' | 'currents';
+
 export interface Priest {
   id: string;
   name: string;
@@ -27,6 +29,7 @@ export interface Priest {
   defaultChapel?: string;
   ordinaryAcolytes?: string[];
   allowOtherAcolytes?: boolean;
+  acolyteCohort?: PriestCohortMode | null;
   notes?: string;
 }
 

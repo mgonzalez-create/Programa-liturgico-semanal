@@ -34,6 +34,7 @@ import { formatHomilyDateLabel, getLiturgicalWeekInfo } from '../utils/liturgica
 import {
   findAssignmentConflict,
   formatSheetName,
+  getEffectivePriestCohortMode,
   isBrotherOrdinaryForPriest,
   resolveSlotPolicy,
   sortHumanistsForEucharisticHour,
@@ -82,6 +83,9 @@ interface ScheduleSheetProps {
   onToggleManualOverride: () => void;
   isSavedSchedule?: boolean;
   readOnly?: boolean;
+  canEditDesign?: boolean;
+  isGuestMode?: boolean;
+  guestOwnedPresetIds?: string[];
   hasUnsavedChanges?: boolean;
   onUnlockEdit?: () => void;
   onCancelEdit?: () => void;
@@ -172,6 +176,9 @@ export function ScheduleSheet({
   onToggleManualOverride,
   isSavedSchedule = false,
   readOnly = false,
+  canEditDesign,
+  isGuestMode = false,
+  guestOwnedPresetIds = [],
   hasUnsavedChanges = false,
   onUnlockEdit,
   onCancelEdit,
@@ -192,6 +199,7 @@ export function ScheduleSheet({
   const [formatToolbarOpen, setFormatToolbarOpen] = useState(false);
   const [offlineSeed, setOfflineSeed] = useState(0);
 
+  const effectiveDesignReadOnly = canEditDesign !== undefined ? !canEditDesign : readOnly;
   const hasCustomDesign = Boolean(schedule.design);
   const activeDesign: SpecialMassDesignConfig =
     schedule.design ?? createDefaultDesignConfig('indigo');
@@ -200,7 +208,7 @@ export function ScheduleSheet({
   const handleInstantOfflineDesign = () => {
     setDesignStudioTab('generator');
     setDesignStudioOpen(true);
-    if (readOnly) {
+    if (effectiveDesignReadOnly) {
       onNotify?.('Documento en solo lectura. Pulsa "Editar" para aplicar un diseño.');
       return;
     }
@@ -217,7 +225,7 @@ export function ScheduleSheet({
   };
 
   const handleResetToOriginal = () => {
-    if (readOnly) {
+    if (effectiveDesignReadOnly) {
       onNotify?.('Documento en solo lectura. Pulsa "Editar" para restaurar el diseño.');
       return;
     }
@@ -403,7 +411,12 @@ export function ScheduleSheet({
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-600">
           <span className="font-medium text-slate-900">Weekly Schedule</span>
-          {readOnly ? (
+          {isGuestMode ? (
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800">
+              <Palette className="w-3 h-3" />
+              Invitado · Tus diseños activos
+            </span>
+          ) : readOnly ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-slate-200 bg-slate-100 text-slate-700">
               <Lock className="w-3 h-3" />
               Solo lectura
@@ -426,7 +439,7 @@ export function ScheduleSheet({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {readOnly && onUnlockEdit && (
+          {!isGuestMode && readOnly && onUnlockEdit && (
             <button
               type="button"
               onClick={onUnlockEdit}
@@ -565,7 +578,7 @@ export function ScheduleSheet({
                 Barra formato
               </button>
 
-              {onUndoDesign && designHistory.length > 0 && !readOnly && (
+              {onUndoDesign && designHistory.length > 0 && !effectiveDesignReadOnly && (
                 <button
                   type="button"
                   onClick={onUndoDesign}
@@ -577,7 +590,7 @@ export function ScheduleSheet({
                 </button>
               )}
 
-              {hasCustomDesign && !readOnly && (
+              {hasCustomDesign && !effectiveDesignReadOnly && (
                 <button
                   type="button"
                   onClick={handleResetToOriginal}
@@ -639,7 +652,8 @@ export function ScheduleSheet({
           design={activeDesign}
           sheetKind="weekly"
           designHistory={designHistory}
-          readOnly={readOnly}
+          readOnly={effectiveDesignReadOnly}
+          isGuestMode={isGuestMode}
           onUnlockReadOnly={() => onUnlockEdit?.()}
           onChangeDesign={(nextDesign, presetId, reason) =>
             onChangeDesign(nextDesign, presetId, reason)
@@ -676,7 +690,9 @@ export function ScheduleSheet({
           scheduleTitle={schedule.liturgicalWeekEn}
           daysCount={7}
           presets={designPresets}
-          readOnly={readOnly}
+          readOnly={effectiveDesignReadOnly}
+          isGuestMode={isGuestMode}
+          guestOwnedPresetIds={guestOwnedPresetIds}
           initialTab={designStudioTab}
           onUnlockReadOnly={() => onUnlockEdit?.()}
           onChangeDesign={(nextDesign, presetId, reason) =>
@@ -692,20 +708,30 @@ export function ScheduleSheet({
         />
       )}
 
-      {readOnly && onUnlockEdit && (
-        <div className="no-print px-3.5 py-2 rounded-md border border-slate-200 bg-slate-100/80 text-xs text-slate-700 flex items-center justify-between gap-2">
+      {isGuestMode ? (
+        <div className="no-print px-3.5 py-2 rounded-md border border-indigo-200 bg-indigo-50/70 text-xs text-indigo-900 flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">
-            <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            Documento en modo solo lectura para mantener intacto el historial de análisis.
+            <Palette className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+            Modo Invitado: los horarios, acólitos y reglas son de solo lectura, pero puedes crear y editar libremente tus propios diseños personales.
           </span>
-          <button
-            type="button"
-            onClick={onUnlockEdit}
-            className="font-semibold text-indigo-700 hover:text-indigo-900 underline shrink-0"
-          >
-            Editar
-          </button>
         </div>
+      ) : (
+        readOnly &&
+        onUnlockEdit && (
+          <div className="no-print px-3.5 py-2 rounded-md border border-slate-200 bg-slate-100/80 text-xs text-slate-700 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-2">
+              <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+              Documento en modo solo lectura para mantener intacto el historial de análisis.
+            </span>
+            <button
+              type="button"
+              onClick={onUnlockEdit}
+              className="font-semibold text-indigo-700 hover:text-indigo-900 underline shrink-0"
+            >
+              Editar
+            </button>
+          </div>
+        )
       )}
 
       {!readOnly && allowManualOverride && (
@@ -1028,17 +1054,23 @@ export function ScheduleSheet({
                           ? [...priestNames, row.priest]
                           : priestNames;
 
-                      const hasOrdinaryList = Boolean(priestObj?.ordinaryAcolytes?.length);
-                      const massAcolytePool =
-                        hasOrdinaryList &&
-                        priestObj &&
-                        !priestObj.allowOtherAcolytes &&
-                        !allowManualOverride
+                      const cohortMode = getEffectivePriestCohortMode(priestObj);
+                      const massAcolytePool = allowManualOverride
+                        ? activeBrothers
+                        : cohortMode === 'currents' && priestObj
                           ? activeBrothers.filter(
                               (b) =>
                                 b.name === row.acolyte || isBrotherOrdinaryForPriest(b.name, priestObj),
                             )
-                          : activeBrothers;
+                          : cohortMode === 'novice'
+                            ? activeBrothers.filter(
+                                (b) => b.name === row.acolyte || b.group === 'novice',
+                              )
+                            : cohortMode === 'humanist'
+                              ? activeBrothers.filter(
+                                  (b) => b.name === row.acolyte || b.group === 'humanist',
+                                )
+                              : activeBrothers;
                       const massAcolyteOptions = getDropdownOptions(massAcolytePool, row.acolyte, {
                         section: 'acolyte',
                         slotId: row.slotId,

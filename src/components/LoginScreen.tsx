@@ -1,11 +1,12 @@
-import { AlertCircle, Eye, EyeOff, Lock } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Lock, Palette, UserCheck } from 'lucide-react';
 import { FormEvent, useState } from 'react';
 
 interface LoginScreenProps {
   onVerifyPassword: (password: string, rememberDevice: boolean) => boolean;
+  onLoginAsGuest?: () => void;
 }
 
-export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
+export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenProps) {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(false);
@@ -15,7 +16,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
     e.preventDefault();
     const ok = onVerifyPassword(password, rememberDevice);
     if (!ok) {
-      setError('Incorrect password. Please check and try again.');
+      setError('Contraseña incorrecta. Verifica e intenta de nuevo.');
     } else {
       setError(null);
       setPassword('');
@@ -32,17 +33,17 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
       </header>
 
       <main className="flex-1 flex items-center justify-center py-10">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-7 sm:p-8 space-y-6">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-7 sm:p-8 space-y-6 shadow-xs">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-800">
               <Lock className="w-3.5 h-3.5" />
-              <span>Sacristy Access</span>
+              <span>Acceso de Sacristía · Modo Editor</span>
             </div>
             <h1 className="font-serif text-2xl font-bold text-slate-900 text-balance">
-              Sign In
+              Iniciar sesión como Editor
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Enter the password to view and manage the weekly liturgical schedule.
+              Ingresa la contraseña de sacristía para editar horarios, grupos, reglas y datos compartidos del Ordo.
             </p>
           </div>
 
@@ -52,7 +53,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
                 htmlFor="sacristy-password"
                 className="block text-xs font-medium text-slate-700"
               >
-                Password
+                Contraseña de Editor
               </label>
               <div className="relative">
                 <input
@@ -65,7 +66,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
                   }}
                   autoFocus
                   autoComplete="current-password"
-                  placeholder="Enter password"
+                  placeholder="Ingresa la contraseña"
                   className={`w-full pl-3.5 pr-11 py-2.5 text-sm bg-white border rounded-md focus:outline-none transition-colors ${
                     error
                       ? 'border-red-500 focus:border-red-600 text-slate-900'
@@ -75,7 +76,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded transition-colors"
                 >
                   {showPassword ? (
@@ -95,7 +96,7 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
               />
               <span className="leading-relaxed">
-                Remember access in this browser (sign in freely without re-entering the password until you click “Sign Out”).
+                Recordar acceso de Editor en este navegador (entrar libremente hasta cerrar sesión).
               </span>
             </label>
 
@@ -111,11 +112,28 @@ export function LoginScreen({ onVerifyPassword }: LoginScreenProps) {
 
             <button
               type="submit"
-              className="w-full py-2.5 px-4 text-sm font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2"
+              className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 inline-flex items-center justify-center gap-2"
             >
-              Sign In
+              <UserCheck className="w-4 h-4" />
+              Entrar como Editor
             </button>
           </form>
+
+          {onLoginAsGuest && (
+            <div className="pt-4 border-t border-slate-200 space-y-2.5">
+              <button
+                type="button"
+                onClick={onLoginAsGuest}
+                className="w-full py-2.5 px-4 text-sm font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:ring-offset-2 inline-flex items-center justify-center gap-2"
+              >
+                <Palette className="w-4 h-4 text-indigo-700" />
+                Ingresar como invitado
+              </button>
+              <p className="text-[11px] text-slate-500 leading-relaxed text-center">
+                Sin contraseña: podrás consultar todo el Ordo en modo lectura y crear o modificar únicamente <strong>tus propios diseños</strong>.
+              </p>
+            </div>
+          )}
         </div>
       </main>
 

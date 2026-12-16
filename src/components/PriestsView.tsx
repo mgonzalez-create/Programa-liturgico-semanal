@@ -21,12 +21,14 @@ import {
   HomilyAssignment,
   LiturgicalRule,
   Priest,
+  PriestCohortMode,
   ServiceAdjustment,
   WeeklySchedule,
 } from '../types/liturgy';
 import { formatHomilyDateLabel } from '../utils/liturgicalCalendar';
 import {
   findAssignmentConflict,
+  getEffectivePriestCohortMode,
   getExcludedNames,
   isBrotherOrdinaryForPriest,
 } from '../utils/schedulerEngine';
@@ -47,6 +49,7 @@ interface PriestsViewProps {
   savedSchedules: WeeklySchedule[];
   serviceAdjustments: ServiceAdjustment[];
   isReadOnlySchedule: boolean;
+  isGuestMode?: boolean;
   weekStartDate: string;
   weekEndDate: string;
   onToggleActive: (id: string) => void;
@@ -68,10 +71,18 @@ interface PriestsViewProps {
     nextOrdinaries: string[],
   ) => void;
   onTogglePriestAllowOtherAcolytes: (priestId: string) => void;
+  onSetPriestCohort: (priestId: string, cohort: PriestCohortMode | null) => void;
   onUnlockScheduleEdit?: () => void;
 }
 
 type PriestsFilter = 'all' | 'active' | 'inactive' | 'acolyte' | 'homily';
+
+function isAndreasPriest(p: Priest): boolean {
+  return (
+    p.id === 'priest-andreas-kramarz' ||
+    p.name.toLowerCase().includes('andreas kramarz')
+  );
+}
 
 export function PriestsView({
   priests,
@@ -83,6 +94,7 @@ export function PriestsView({
   savedSchedules,
   serviceAdjustments,
   isReadOnlySchedule,
+  isGuestMode = false,
   weekStartDate,
   weekEndDate,
   onToggleActive,
@@ -96,7 +108,8 @@ export function PriestsView({
   onChangeMassAcolyte,
   onSelectOtherAcolyteForPriest,
   onUpdatePriestOrdinaryAcolytes,
-  onTogglePriestAllowOtherAcolytes,
+  onTogglePriestAllowOtherAcolytes: _onTogglePriestAllowOtherAcolytes,
+  onSetPriestCohort,
   onUnlockScheduleEdit,
 }: PriestsViewProps) {
   const [filter, setFilter] = useState<PriestsFilter>('all');
@@ -107,9 +120,6 @@ export function PriestsView({
   const [addingOrdinaryForPriestId, setAddingOrdinaryForPriestId] = useState<string | null>(
     null,
   );
-  const [otherGroupChoiceByPriest, setOtherGroupChoiceByPriest] = useState<
-    Record<string, 'humanist' | 'novice' | null>
-  >({});
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -187,6 +197,47 @@ export function PriestsView({
     [priests],
   );
 
+  const renderCohortButtons = (p: Priest) => {
+    const isAndreas = isAndreasPriest(p);
+    const activeCohort: PriestCohortMode | null =
+      p.acolyteCohort === undefined ? null : p.acolyteCohort;
+    const options: { value: PriestCohortMode; label: string }[] = isAndreas
+      ? [
+          { value: 'novice', label: 'Novicio' },
+          { value: 'humanist', label: 'Humanista' },
+          { value: 'currents', label: 'Currents' },
+        ]
+      : [
+          { value: 'novice', label: 'Novicio' },
+          { value: 'humanist', label: 'Humanista' },
+          { value: 'both', label: 'Novicios / Humanistas' },
+        ];
+
+    return (
+      <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label={`Tipo de acólito para ${p.name}`}>
+        {options.map((opt) => {
+          const isSelected = activeCohort === opt.value;
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              disabled={isGuestMode}
+              aria-pressed={isSelected}
+              onClick={() => onSetPriestCohort(p.id, isSelected ? null : opt.value)}
+              className={`px-2 py-0.5 text-[11px] font-medium rounded border transition-colors whitespace-nowrap disabled:opacity-55 disabled:cursor-not-allowed ${
+                isSelected
+                  ? 'bg-indigo-700 border-indigo-700 text-white'
+                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+
   const renderPriestAcolyteSelect = (p: Priest, compact = false) => {
     const needsAcolyte = p.needsAcolyte !== false;
     const massRow = massRowByPriestNorm.get(normalizeLiturgyName(p.name));
@@ -201,14 +252,15 @@ export function PriestsView({
       return <span className="text-xs text-slate-400">Sin capilla esta semana</span>;
     }
 
+    const chosenCohort: PriestCohortMode | null =
+      p.acolyteCohort === undefined ? null : p.acolyteCohort;
+
     const pStats = computePriestAcolyteStats(
       allSchedulesForStats,
       p.name,
       brothers,
       serviceAdjustments,
     );
-    const hasOrdinaries = Boolean(p.ordinaryAcolytes?.length);
-    const strictOrdinaryOnly = hasOrdinaries && !p.allowOtherAcolytes;
     const rawCurrentVal = massRow.acolyte ?? '';
     const canonicalCurrent =
       (rawCurrentVal
@@ -216,13 +268,49 @@ export function PriestsView({
         : '') || '';
     const currentNorm = normalizeLiturgyName(canonicalCurrent);
 
-    const candidatePool = strictOrdinaryOnly
-      ? activeBrothers.filter(
-          (b) =>
-            normalizeLiturgyName(b.name) === currentNorm ||
-            isBrotherOrdinaryForPriest(b.name, p),
-        )
-      : activeBrothers;
+    // Locked until the user explicitly chooses Novicio / Humanista / Novicios-Humanistas (or Currents for Fr. Andreas)
+    if (!chosenCohort) {
+      return (
+        <div className="space-y-1 inline-flex flex-col items-end w-full">
+          {renderCohortButtons(p)}
+          <select
+            aria-label={`Lista bloqueada de acólito para ${p.name}`}
+            value={canonicalCurrent}
+            disabled
+            className={`${
+              compact ? 'w-full max-w-[235px]' : 'w-full max-w-[260px]'
+            } bg-slate-100 border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-500 cursor-not-allowed`}
+          >
+            <option value={canonicalCurrent}>
+              {canonicalCurrent
+                ? `🔒 ${canonicalCurrent} (elige grupo para habilitar)`
+                : '🔒 Bloqueada: elige grupo arriba'}
+            </option>
+          </select>
+        </div>
+      );
+    }
+
+    const candidatePool =
+      chosenCohort === 'currents'
+        ? activeBrothers.filter(
+            (b) =>
+              normalizeLiturgyName(b.name) === currentNorm ||
+              isBrotherOrdinaryForPriest(b.name, p),
+          )
+        : chosenCohort === 'novice'
+          ? activeBrothers.filter(
+              (b) =>
+                normalizeLiturgyName(b.name) === currentNorm ||
+                b.group === 'novice',
+            )
+          : chosenCohort === 'humanist'
+            ? activeBrothers.filter(
+                (b) =>
+                  normalizeLiturgyName(b.name) === currentNorm ||
+                  b.group === 'humanist',
+              )
+            : activeBrothers;
 
     const validOptions = candidatePool.filter((b) => {
       if (normalizeLiturgyName(b.name) === currentNorm) return true;
@@ -245,29 +333,32 @@ export function PriestsView({
       canonicalCurrent;
 
     return (
-      <select
-        aria-label={`Acolyte for ${p.name}`}
-        value={selectValue}
-        disabled={isReadOnlySchedule}
-        onChange={(e) => onChangeMassAcolyte(massRow.slotId, e.target.value)}
-        className={`${
-          compact ? 'w-full max-w-[200px]' : 'w-full max-w-[235px]'
-        } bg-white border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-500`}
-      >
-        <option value="">— Sin asignar —</option>
-        {selectValue &&
-          !validOptions.some(
-            (b) => normalizeLiturgyName(b.name) === normalizeLiturgyName(selectValue),
-          ) && <option value={selectValue}>{selectValue}</option>}
-        {validOptions.map((b) => {
-          const cnt = pStats.get(b.name)?.count ?? 0;
-          return (
-            <option key={b.id} value={b.name}>
-              {b.name} ({cnt}×)
-            </option>
-          );
-        })}
-      </select>
+      <div className="space-y-1 inline-flex flex-col items-end w-full">
+        {renderCohortButtons(p)}
+        <select
+          aria-label={`Acolyte for ${p.name}`}
+          value={selectValue}
+          disabled={isReadOnlySchedule || isGuestMode}
+          onChange={(e) => onChangeMassAcolyte(massRow.slotId, e.target.value)}
+          className={`${
+            compact ? 'w-full max-w-[235px]' : 'w-full max-w-[260px]'
+          } bg-white border border-slate-200 rounded-md px-2.5 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-500`}
+        >
+          <option value="">— Sin asignar —</option>
+          {selectValue &&
+            !validOptions.some(
+              (b) => normalizeLiturgyName(b.name) === normalizeLiturgyName(selectValue),
+            ) && <option value={selectValue}>{selectValue}</option>}
+          {validOptions.map((b) => {
+            const cnt = pStats.get(b.name)?.count ?? 0;
+            return (
+              <option key={b.id} value={b.name}>
+                {b.name} ({cnt}×)
+              </option>
+            );
+          })}
+        </select>
+      </div>
     );
   };
 
@@ -371,7 +462,7 @@ export function PriestsView({
                 </div>
               )}
 
-              {/* Two-Box Layout for Fr. Andreas Kramarz (and any configured priest with ordinary acolytes) */}
+              {/* Fr. Andreas Kramarz: Novicio | Humanista | Currents selector + unlocked brothers/Currents list */}
               {specialOrdinaryPriests.map((ordPriest) => {
                 const ordinaryList =
                   ordPriest.ordinaryAcolytes && ordPriest.ordinaryAcolytes.length > 0
@@ -390,7 +481,7 @@ export function PriestsView({
                 const currentAssignedCanon = currentAssigned
                   ? resolveCanonicalBrotherName(currentAssigned, brothers) ?? currentAssigned
                   : '';
-                const allowOthers = Boolean(ordPriest.allowOtherAcolytes);
+                const activeMode = getEffectivePriestCohortMode(ordPriest);
                 const isAddingHere = addingOrdinaryForPriestId === ordPriest.id;
                 const ordNormSet = new Set(ordinaryList.map(normalizeLiturgyName));
                 const availableToAdd = activeBrothers.filter(
@@ -412,7 +503,7 @@ export function PriestsView({
                   : '';
                 const lastWeekAcolyteNorm = normalizeLiturgyName(lastWeekAcolyteCanon);
 
-                // Box 1: Ordinary Acolytes ranked fairly across all history + adjustments
+                // Currents list ranked fairly across all history + adjustments
                 const sortedRecommended = ordinaryList
                   .map((broName) => {
                     const broObj = brothers.find(
@@ -468,13 +559,17 @@ export function PriestsView({
                         normalizeLiturgyName(currentAssignedCanon),
                   ) ?? sortedRecommended.find((item) => item.broObj?.active && !item.conflict);
 
-                // Box 2: Choose another brother (Humanist or Novice)
-                const selectedOtherGroup = otherGroupChoiceByPriest[ordPriest.id] ?? null;
                 const simulatedPriestsOpen = priests.map((pr) =>
-                  pr.id === ordPriest.id ? { ...pr, allowOtherAcolytes: true } : pr,
+                  pr.id === ordPriest.id
+                    ? {
+                        ...pr,
+                        acolyteCohort: activeMode ?? 'both',
+                        allowOtherAcolytes: activeMode !== 'currents',
+                      }
+                    : pr,
                 );
 
-                const evaluateOtherGroupBrothers = (grp: 'humanist' | 'novice') => {
+                const evaluateCohortBrothers = (grp: 'humanist' | 'novice') => {
                   return activeBrothers
                     .filter((b) => b.group === grp)
                     .map((b) => {
@@ -566,393 +661,353 @@ export function PriestsView({
                     });
                 };
 
-                const humanistOtherRows = evaluateOtherGroupBrothers('humanist');
-                const noviceOtherRows = evaluateOtherGroupBrothers('novice');
-                const humanistEligibleCount = humanistOtherRows.filter((r) => r.eligible).length;
-                const noviceEligibleCount = noviceOtherRows.filter((r) => r.eligible).length;
-                const displayedOtherRows =
-                  selectedOtherGroup === 'humanist'
-                    ? humanistOtherRows
-                    : selectedOtherGroup === 'novice'
-                      ? noviceOtherRows
+                const displayedGroupRows =
+                  activeMode === 'humanist'
+                    ? evaluateCohortBrothers('humanist')
+                    : activeMode === 'novice'
+                      ? evaluateCohortBrothers('novice')
                       : [];
 
                 return (
-                  <div key={ordPriest.id} className="space-y-4">
-                    {/* CUADRO 1: Ordinary Acolytes */}
-                    <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                      <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                        <div className="space-y-0.5 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <Users className="w-4 h-4 text-indigo-700 shrink-0" />
-                            <h2 className="text-sm font-semibold text-slate-900">
-                              {ordPriest.name} · Cuadro 1: Acólitos ordinarios ({ordinaryList.length})
-                            </h2>
-                          </div>
-                          <p className="text-xs text-slate-600">
-                            {massRow
-                              ? `${massRow.place.trim() || ordPriest.defaultChapel || 'Misa diaria'} · ${massRow.time}`
-                              : ordPriest.defaultChapel || 'Misa diaria'}{' '}
-                            · Lista ordinaria equilibrada con todo el historial para evitar repeticiones.
-                          </p>
+                  <div key={ordPriest.id} className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+                    <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <Users className="w-4 h-4 text-indigo-700 shrink-0" />
+                          <h2 className="text-sm font-semibold text-slate-900">
+                            {ordPriest.name} · Acólitos y cantantes ordinarios (Currents)
+                          </h2>
                         </div>
-
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          {massRow && bestAutoPick && (
-                            <button
-                              type="button"
-                              disabled={isReadOnlySchedule}
-                              title={`Sugerencia equilibrada según historial: ${bestAutoPick.broName} (${bestAutoPick.stat.count}×)`}
-                              onClick={() =>
-                                onChangeMassAcolyte(massRow.slotId, bestAutoPick.broName)
-                              }
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
-                            >
-                              <Sparkles className="w-3.5 h-3.5" />
-                              Auto-elegir ({bestAutoPick.broName.replace(/^Br\.\s*/i, '')})
-                            </button>
-                          )}
-                        </div>
+                        <p className="text-xs text-slate-600">
+                          {massRow
+                            ? `${massRow.place.trim() || ordPriest.defaultChapel || 'Misa diaria'} · ${massRow.time}`
+                            : ordPriest.defaultChapel || 'Misa diaria'}{' '}
+                          · Selecciona <strong>Novicio</strong>, <strong>Humanista</strong> o <strong>Currents</strong> para habilitar la lista correspondiente.
+                        </p>
                       </div>
 
-                      <div className="divide-y divide-slate-100">
-                        {sortedRecommended.map(({ broName, broObj, stat, conflict }) => {
-                          const isAssignedThisWeek =
-                            Boolean(currentAssignedCanon) &&
-                            normalizeLiturgyName(currentAssignedCanon) ===
-                              normalizeLiturgyName(broName);
-                          const isAbsent = broObj ? !broObj.active : false;
-                          const hasConflict = Boolean(conflict) && !isAssignedThisWeek;
+                      {currentAssignedCanon && (
+                        <span className="text-xs text-slate-600">
+                          Actual: <strong className="text-slate-900">{currentAssignedCanon}</strong>
+                        </span>
+                      )}
+                    </div>
+
+                    {/* Selector obligatorio: Novicio | Humanista | Currents */}
+                    <div className="px-4 py-3 border-b border-slate-100 bg-white flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-xs font-semibold text-slate-700">
+                          Modo para {ordPriest.name.replace(/^Fr\.\s*/i, 'P. ')}:
+                        </span>
+                        {(
+                          [
+                            { mode: 'novice', label: 'Novicio' },
+                            { mode: 'humanist', label: 'Humanista' },
+                            { mode: 'currents', label: `Currents (${ordinaryList.length})` },
+                          ] as const
+                        ).map((opt) => {
+                          const isSelected = activeMode === opt.mode;
                           return (
-                            <div
-                              key={broName}
-                              className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm ${
-                                isAssignedThisWeek ? 'bg-indigo-50/50' : 'hover:bg-slate-50/70'
+                            <button
+                              key={opt.mode}
+                              type="button"
+                              disabled={isGuestMode}
+                              aria-pressed={isSelected}
+                              onClick={() =>
+                                onSetPriestCohort(ordPriest.id, isSelected ? null : opt.mode)
+                              }
+                              className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap disabled:opacity-55 disabled:cursor-not-allowed ${
+                                isSelected
+                                  ? 'bg-indigo-700 border-indigo-700 text-white'
+                                  : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
                               }`}
                             >
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="font-medium text-slate-900">{broName}</span>
-                                  {broObj?.excludeFromAcolyte && (
-                                    <span className="text-[11px] text-slate-500">
-                                      (Sacristán · ordinario habilitado)
-                                    </span>
-                                  )}
-                                  {isAbsent && (
-                                    <span className="text-[11px] text-rose-600">(Ausente)</span>
-                                  )}
-                                </div>
-                                <div className="text-xs text-slate-500">
-                                  {broObj
-                                    ? `${broObj.group === 'novice' ? 'Novicio' : 'Humanista'} · ${broObj.year}`
-                                    : 'Hermano registrado'}
-                                  {hasConflict ? (
-                                    <span className="text-rose-700"> · No disponible: {conflict}</span>
-                                  ) : null}
-                                </div>
-                              </div>
-
-                              <div className="flex items-center gap-3 shrink-0">
-                                <div className="text-right">
-                                  <div className="text-xs font-semibold text-slate-800 tabular-nums">
-                                    {stat.count} {stat.count === 1 ? 'vez' : 'veces'}
-                                  </div>
-                                  <div className="text-[11px] text-slate-400 tabular-nums">
-                                    {stat.lastDate ? `Última: ${stat.lastDate}` : 'Sin historial aún'}
-                                  </div>
-                                </div>
-
-                                {massRow && (
-                                  <button
-                                    type="button"
-                                    disabled={isReadOnlySchedule || isAbsent || hasConflict}
-                                    title={hasConflict ? conflict ?? undefined : undefined}
-                                    onClick={() =>
-                                      onChangeMassAcolyte(
-                                        massRow.slotId,
-                                        isAssignedThisWeek ? '' : broName,
-                                      )
-                                    }
-                                    className={`px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
-                                      isAssignedThisWeek
-                                        ? 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
-                                        : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                                    }`}
-                                  >
-                                    {isAssignedThisWeek ? 'Asignado' : 'Elegir'}
-                                  </button>
-                                )}
-
-                                <button
-                                  type="button"
-                                  aria-label={`Quitar a ${broName} de ordinarios de ${ordPriest.name}`}
-                                  onClick={() =>
-                                    onUpdatePriestOrdinaryAcolytes(
-                                      ordPriest.id,
-                                      ordinaryList.filter(
-                                        (n) =>
-                                          normalizeLiturgyName(n) !==
-                                          normalizeLiturgyName(broName),
-                                      ),
-                                    )
-                                  }
-                                  className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0"
-                                >
-                                  <X className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </div>
+                              {opt.label}
+                            </button>
                           );
                         })}
                       </div>
 
-                      <div className="px-4 py-2.5 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-                        {isAddingHere ? (
-                          <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-                            <select
-                              aria-label={`Añadir acólito ordinario a ${ordPriest.name}`}
-                              defaultValue=""
-                              onChange={(e) => {
-                                const picked = e.target.value;
-                                if (!picked) return;
-                                onUpdatePriestOrdinaryAcolytes(ordPriest.id, [
-                                  ...ordinaryList,
-                                  picked,
-                                ]);
-                                setAddingOrdinaryForPriestId(null);
-                              }}
-                              className="w-full max-w-xs bg-white border border-slate-300 rounded-md px-2.5 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600"
-                            >
-                              <option value="">Seleccionar hermano...</option>
-                              {availableToAdd.map((b) => (
-                                <option key={b.id} value={b.name}>
-                                  {b.name} ({b.group === 'novice' ? 'Novicio' : 'Humanista'} · {b.year})
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => setAddingOrdinaryForPriestId(null)}
-                              className="text-xs text-slate-500 hover:text-slate-800 px-2 py-1"
-                            >
-                              Cancelar
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setAddingOrdinaryForPriestId(ordPriest.id)}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:text-indigo-900"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            Agregar acólito ordinario
-                          </button>
-                        )}
-
-                        {ordPriest.id === 'priest-andreas-kramarz' && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdatePriestOrdinaryAcolytes(
-                                ordPriest.id,
-                                FR_ANDREAS_ORDINARY_ACOLYTES,
-                              )
-                            }
-                            className="text-xs text-slate-500 hover:text-slate-800 whitespace-nowrap"
-                          >
-                            Restaurar lista base (6)
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* CUADRO 2: Elegir otro hermano (Humanista o Novicio) */}
-                    <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-                      <div className="px-4 py-3.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-                        <div className="space-y-0.5 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <UserCheck className="w-4 h-4 text-indigo-700 shrink-0" />
-                            <h2 className="text-sm font-semibold text-slate-900">
-                              {ordPriest.name} · Cuadro 2: Elegir otro hermano (Humanista o Novicio)
-                            </h2>
-                          </div>
-                          <p className="text-xs text-slate-600">
-                            Primero selecciona <strong>Humanistas</strong> o <strong>Novicios</strong> para desplegar la tabla de hermanos elegibles sin contradicciones esta semana.
-                          </p>
-                        </div>
-
+                      {activeMode === 'currents' && massRow && bestAutoPick && !isGuestMode && (
                         <button
                           type="button"
-                          aria-pressed={allowOthers}
-                          onClick={() => onTogglePriestAllowOtherAcolytes(ordPriest.id)}
-                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                            allowOthers
-                              ? 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
-                              : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                          }`}
+                          disabled={isReadOnlySchedule}
+                          title={`Sugerencia equilibrada según historial: ${bestAutoPick.broName} (${bestAutoPick.stat.count}×)`}
+                          onClick={() =>
+                            onChangeMassAcolyte(massRow.slotId, bestAutoPick.broName)
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0"
                         >
-                          <UserCheck className="w-3.5 h-3.5" />
-                          {allowOthers ? 'Modo abierto activado' : 'Rotación: solo ordinarios'}
+                          <Sparkles className="w-3.5 h-3.5" />
+                          Auto-elegir ({bestAutoPick.broName.replace(/^Br\.\s*/i, '')})
                         </button>
-                      </div>
-
-                      <div className="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-3 bg-white">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-medium text-slate-700 mr-1">
-                            Selecciona grupo:
-                          </span>
-                          <button
-                            type="button"
-                            aria-pressed={selectedOtherGroup === 'humanist'}
-                            onClick={() =>
-                              setOtherGroupChoiceByPriest((prev) => ({
-                                ...prev,
-                                [ordPriest.id]:
-                                  prev[ordPriest.id] === 'humanist' ? null : 'humanist',
-                              }))
-                            }
-                            className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                              selectedOtherGroup === 'humanist'
-                                ? 'bg-indigo-700 border-indigo-700 text-white'
-                                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            Humanistas ({humanistEligibleCount} elegibles)
-                          </button>
-                          <button
-                            type="button"
-                            aria-pressed={selectedOtherGroup === 'novice'}
-                            onClick={() =>
-                              setOtherGroupChoiceByPriest((prev) => ({
-                                ...prev,
-                                [ordPriest.id]:
-                                  prev[ordPriest.id] === 'novice' ? null : 'novice',
-                              }))
-                            }
-                            className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                              selectedOtherGroup === 'novice'
-                                ? 'bg-indigo-700 border-indigo-700 text-white'
-                                : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-50'
-                            }`}
-                          >
-                            Novicios ({noviceEligibleCount} elegibles)
-                          </button>
-                        </div>
-
-                        {currentAssignedCanon && (
-                          <span className="text-xs text-slate-600">
-                            Actual:{' '}
-                            <strong className="text-slate-900">{currentAssignedCanon}</strong>
-                          </span>
-                        )}
-                      </div>
-
-                      {!selectedOtherGroup ? (
-                        <div className="px-4 py-4 text-xs text-slate-500">
-                          Elige <strong>Humanistas</strong> o <strong>Novicios</strong> arriba para desplegar la tabla de elegibilidad y seleccionar a otro hermano para {ordPriest.name}.
-                        </div>
-                      ) : (
-                        <div className="overflow-x-auto">
-                          {!massRow && (
-                            <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800">
-                              {ordPriest.name} no tiene una Misa asignada en la semana activa ({activeSchedule.startDate}).
-                            </div>
-                          )}
-                          <table className="w-full text-left border-collapse text-sm">
-                            <thead>
-                              <tr className="bg-slate-50/70 border-b border-slate-200 text-xs font-semibold text-slate-700">
-                                <th className="py-2 px-4">
-                                  Hermano ({selectedOtherGroup === 'humanist' ? 'Humanistas' : 'Novicios'})
-                                </th>
-                                <th className="py-2 px-3 text-right">Con {ordPriest.name.replace(/^Fr\.\s*/i, 'P. ')}</th>
-                                <th className="py-2 px-3">Estado / Reglas</th>
-                                <th className="py-2 px-4 text-right">Acción</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {displayedOtherRows.map(
-                                ({
-                                  brother,
-                                  isOrd,
-                                  stat,
-                                  isAssignedHere,
-                                  blockReason,
-                                  eligible,
-                                }) => (
-                                  <tr
-                                    key={brother.id}
-                                    className={
-                                      isAssignedHere
-                                        ? 'bg-indigo-50/50'
-                                        : eligible
-                                          ? 'hover:bg-slate-50/70'
-                                          : 'bg-slate-50/40 text-slate-500'
-                                    }
-                                  >
-                                    <td className="py-2 px-4">
-                                      <div className="font-medium text-slate-900">
-                                        {brother.name}
-                                      </div>
-                                      <div className="text-[11px] text-slate-500">
-                                        {brother.year}
-                                        {isOrd ? ' · Ordinario' : ''}
-                                      </div>
-                                    </td>
-                                    <td className="py-2 px-3 text-right tabular-nums">
-                                      <div className="text-xs font-semibold text-slate-800">
-                                        {stat.count}×
-                                      </div>
-                                      <div className="text-[11px] text-slate-400">
-                                        {stat.lastDate ?? '—'}
-                                      </div>
-                                    </td>
-                                    <td className="py-2 px-3 text-xs">
-                                      {isAssignedHere ? (
-                                        <span className="font-medium text-indigo-700">
-                                          Asignado esta semana
-                                        </span>
-                                      ) : eligible ? (
-                                        <span className="font-medium text-emerald-700">
-                                          Elegible
-                                        </span>
-                                      ) : (
-                                        <span className="text-rose-700">{blockReason}</span>
-                                      )}
-                                    </td>
-                                    <td className="py-2 px-4 text-right whitespace-nowrap">
-                                      {massRow ? (
-                                        <button
-                                          type="button"
-                                          disabled={
-                                            isReadOnlySchedule || (!eligible && !isAssignedHere)
-                                          }
-                                          onClick={() =>
-                                            onSelectOtherAcolyteForPriest(
-                                              ordPriest.id,
-                                              massRow.slotId,
-                                              isAssignedHere ? '' : brother.name,
-                                            )
-                                          }
-                                          className={`px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
-                                            isAssignedHere
-                                              ? 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
-                                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                                          }`}
-                                        >
-                                          {isAssignedHere ? 'Asignado' : 'Elegir'}
-                                        </button>
-                                      ) : (
-                                        <span className="text-xs text-slate-400">—</span>
-                                      )}
-                                    </td>
-                                  </tr>
-                                ),
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
                       )}
                     </div>
+
+                    {!activeMode ? (
+                      <div className="px-4 py-6 bg-slate-50/70 text-xs text-slate-600 flex items-center gap-2">
+                        <Lock className="w-4 h-4 text-slate-500 shrink-0" />
+                        <span>
+                          <strong>Lista bloqueada:</strong> elige <strong>Novicio</strong>, <strong>Humanista</strong> o <strong>Currents</strong> arriba para habilitar la selección de hermanos (y en Currents podrás agregar o eliminar cantantes ordinarios).
+                        </span>
+                      </div>
+                    ) : activeMode === 'currents' ? (
+                      <>
+                        <div className="divide-y divide-slate-100">
+                          {sortedRecommended.map(({ broName, broObj, stat, conflict }) => {
+                            const isAssignedThisWeek =
+                              Boolean(currentAssignedCanon) &&
+                              normalizeLiturgyName(currentAssignedCanon) ===
+                                normalizeLiturgyName(broName);
+                            const isAbsent = broObj ? !broObj.active : false;
+                            const hasConflict = Boolean(conflict) && !isAssignedThisWeek;
+                            return (
+                              <div
+                                key={broName}
+                                className={`px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-sm ${
+                                  isAssignedThisWeek ? 'bg-indigo-50/50' : 'hover:bg-slate-50/70'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="font-medium text-slate-900">{broName}</span>
+                                    {broObj?.excludeFromAcolyte && (
+                                      <span className="text-[11px] text-slate-500">
+                                        (Sacristán · ordinario habilitado)
+                                      </span>
+                                    )}
+                                    {isAbsent && (
+                                      <span className="text-[11px] text-rose-600">(Ausente)</span>
+                                    )}
+                                  </div>
+                                  <div className="text-xs text-slate-500">
+                                    {broObj
+                                      ? `${broObj.group === 'novice' ? 'Novicio' : 'Humanista'} · ${broObj.year}`
+                                      : 'Hermano registrado'}
+                                    {hasConflict ? (
+                                      <span className="text-rose-700"> · No disponible: {conflict}</span>
+                                    ) : null}
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-3 shrink-0">
+                                  <div className="text-right">
+                                    <div className="text-xs font-semibold text-slate-800 tabular-nums">
+                                      {stat.count} {stat.count === 1 ? 'vez' : 'veces'}
+                                    </div>
+                                    <div className="text-[11px] text-slate-400 tabular-nums">
+                                      {stat.lastDate ? `Última: ${stat.lastDate}` : 'Sin historial aún'}
+                                    </div>
+                                  </div>
+
+                                  {massRow && (
+                                    <button
+                                      type="button"
+                                      disabled={isReadOnlySchedule || isGuestMode || isAbsent || hasConflict}
+                                      title={hasConflict ? conflict ?? undefined : undefined}
+                                      onClick={() =>
+                                        onChangeMassAcolyte(
+                                          massRow.slotId,
+                                          isAssignedThisWeek ? '' : broName,
+                                        )
+                                      }
+                                      className={`px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+                                        isAssignedThisWeek
+                                          ? 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
+                                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                      }`}
+                                    >
+                                      {isAssignedThisWeek ? 'Asignado' : 'Elegir'}
+                                    </button>
+                                  )}
+
+                                  {!isGuestMode && (
+                                    <button
+                                      type="button"
+                                      aria-label={`Quitar a ${broName} de Currents de ${ordPriest.name}`}
+                                      onClick={() =>
+                                        onUpdatePriestOrdinaryAcolytes(
+                                          ordPriest.id,
+                                          ordinaryList.filter(
+                                            (n) =>
+                                              normalizeLiturgyName(n) !==
+                                              normalizeLiturgyName(broName),
+                                          ),
+                                        )
+                                      }
+                                      className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {!isGuestMode && (
+                          <div className="px-4 py-2.5 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                            {isAddingHere ? (
+                              <div className="flex items-center gap-2 flex-1 min-w-[220px]">
+                                <select
+                                  aria-label={`Añadir cantante u ordinario a ${ordPriest.name}`}
+                                  defaultValue=""
+                                  onChange={(e) => {
+                                    const picked = e.target.value;
+                                    if (!picked) return;
+                                    onUpdatePriestOrdinaryAcolytes(ordPriest.id, [
+                                      ...ordinaryList,
+                                      picked,
+                                    ]);
+                                    setAddingOrdinaryForPriestId(null);
+                                  }}
+                                  className="w-full max-w-xs bg-white border border-slate-300 rounded-md px-2.5 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600"
+                                >
+                                  <option value="">Seleccionar hermano...</option>
+                                  {availableToAdd.map((b) => (
+                                    <option key={b.id} value={b.name}>
+                                      {b.name} ({b.group === 'novice' ? 'Novicio' : 'Humanista'} · {b.year})
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => setAddingOrdinaryForPriestId(null)}
+                                  className="text-xs text-slate-500 hover:text-slate-800 px-2 py-1"
+                                >
+                                  Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setAddingOrdinaryForPriestId(ordPriest.id)}
+                                className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:text-indigo-900"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                Agregar hermano a Currents
+                              </button>
+                            )}
+
+                            {ordPriest.id === 'priest-andreas-kramarz' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onUpdatePriestOrdinaryAcolytes(
+                                    ordPriest.id,
+                                    FR_ANDREAS_ORDINARY_ACOLYTES,
+                                  )
+                                }
+                                className="text-xs text-slate-500 hover:text-slate-800 whitespace-nowrap"
+                              >
+                                Restaurar lista base (6)
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        {!massRow && (
+                          <div className="px-4 py-2 bg-amber-50 border-b border-amber-200 text-xs text-amber-800">
+                            {ordPriest.name} no tiene una Misa asignada en la semana activa ({activeSchedule.startDate}).
+                          </div>
+                        )}
+                        <table className="w-full text-left border-collapse text-sm">
+                          <thead>
+                            <tr className="bg-slate-50/70 border-b border-slate-200 text-xs font-semibold text-slate-700">
+                              <th className="py-2 px-4">
+                                Hermano ({activeMode === 'humanist' ? 'Humanistas' : 'Novicios'})
+                              </th>
+                              <th className="py-2 px-3 text-right">Con {ordPriest.name.replace(/^Fr\.\s*/i, 'P. ')}</th>
+                              <th className="py-2 px-3">Estado / Reglas</th>
+                              <th className="py-2 px-4 text-right">Acción</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {displayedGroupRows.map(
+                              ({
+                                brother,
+                                isOrd,
+                                stat,
+                                isAssignedHere,
+                                blockReason,
+                                eligible,
+                              }) => (
+                                <tr
+                                  key={brother.id}
+                                  className={
+                                    isAssignedHere
+                                      ? 'bg-indigo-50/50'
+                                      : eligible
+                                        ? 'hover:bg-slate-50/70'
+                                        : 'bg-slate-50/40 text-slate-500'
+                                  }
+                                >
+                                  <td className="py-2 px-4">
+                                    <div className="font-medium text-slate-900">
+                                      {brother.name}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {brother.year}
+                                      {isOrd ? ' · Currents' : ''}
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-3 text-right tabular-nums">
+                                    <div className="text-xs font-semibold text-slate-800">
+                                      {stat.count}×
+                                    </div>
+                                    <div className="text-[11px] text-slate-400">
+                                      {stat.lastDate ?? '—'}
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-3 text-xs">
+                                    {isAssignedHere ? (
+                                      <span className="font-medium text-indigo-700">
+                                        Asignado esta semana
+                                      </span>
+                                    ) : eligible ? (
+                                      <span className="font-medium text-emerald-700">
+                                        Elegible
+                                      </span>
+                                    ) : (
+                                      <span className="text-rose-700">{blockReason}</span>
+                                    )}
+                                  </td>
+                                  <td className="py-2 px-4 text-right whitespace-nowrap">
+                                    {massRow ? (
+                                      <button
+                                        type="button"
+                                        disabled={
+                                          isReadOnlySchedule || isGuestMode || (!eligible && !isAssignedHere)
+                                        }
+                                        onClick={() =>
+                                          onSelectOtherAcolyteForPriest(
+                                            ordPriest.id,
+                                            massRow.slotId,
+                                            isAssignedHere ? '' : brother.name,
+                                          )
+                                        }
+                                        className={`px-2.5 py-1 text-xs font-medium rounded border transition-colors whitespace-nowrap shrink-0 disabled:opacity-45 disabled:cursor-not-allowed ${
+                                          isAssignedHere
+                                            ? 'bg-indigo-700 border-indigo-700 text-white hover:bg-indigo-800'
+                                            : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                                        }`}
+                                      >
+                                        {isAssignedHere ? 'Asignado' : 'Elegir'}
+                                      </button>
+                                    ) : (
+                                      <span className="text-xs text-slate-400">—</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ),
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1215,6 +1270,7 @@ export function PriestsView({
                           <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
                             <button
                               type="button"
+                              disabled={isGuestMode}
                               aria-pressed={needsAcolyte}
                               title={
                                 needsAcolyte
@@ -1222,7 +1278,7 @@ export function PriestsView({
                                   : 'Active without acolyte (left blank)'
                               }
                               onClick={() => onToggleNeedsAcolyte(p.id)}
-                              className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded border transition-colors ${
+                              className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                 needsAcolyte
                                   ? 'bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100'
                                   : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200/70'
@@ -1237,8 +1293,9 @@ export function PriestsView({
                             </button>
                             <button
                               type="button"
+                              disabled={isGuestMode}
                               onClick={() => onToggleActive(p.id)}
-                              className={`text-xs font-medium px-2.5 py-1 rounded border transition-colors ${
+                              className={`text-xs font-medium px-2.5 py-1 rounded border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
                                 p.active
                                   ? 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
                                   : 'bg-slate-100 border-slate-200 text-slate-400'
@@ -1246,7 +1303,7 @@ export function PriestsView({
                             >
                               {p.active ? 'Active' : 'Absent'}
                             </button>
-                            {p.id.startsWith('custom-pr-') && (
+                            {p.id.startsWith('custom-pr-') && !isGuestMode && (
                               <button
                                 type="button"
                                 aria-label={`Delete ${p.name}`}
@@ -1275,52 +1332,64 @@ export function PriestsView({
         </div>
 
         {/* Right: Add Priest Form */}
-        <form
-          onSubmit={handleAdd}
-          className="lg:col-span-4 bg-white border border-slate-200 rounded-lg p-5 space-y-4"
-        >
-          <div className="border-b border-slate-100 pb-3 space-y-1">
-            <h2 className="text-base font-semibold text-slate-900">Add Priest</h2>
-            <p className="text-xs text-slate-500">
-              Add new or visiting priests and manage whether they are active or absent this week.
+        {!isGuestMode ? (
+          <form
+            onSubmit={handleAdd}
+            className="lg:col-span-4 bg-white border border-slate-200 rounded-lg p-5 space-y-4"
+          >
+            <div className="border-b border-slate-100 pb-3 space-y-1">
+              <h2 className="text-base font-semibold text-slate-900">Add Priest</h2>
+              <p className="text-xs text-slate-500">
+                Add new or visiting priests and manage whether they are active or absent this week.
+              </p>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700">Full Name</label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Fr. Carlos Méndez"
+                maxLength={90}
+                className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700">
+                Usual Chapel or Oratory (optional)
+              </label>
+              <input
+                type="text"
+                value={defaultChapel}
+                onChange={(e) => setDefaultChapel(e.target.value)}
+                placeholder="e.g. Oratory IV (6:35)"
+                maxLength={90}
+                className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors"
+            >
+              <Plus className="w-4 h-4" />
+              Add to Roster
+            </button>
+          </form>
+        ) : (
+          <div className="lg:col-span-4 bg-slate-50 border border-slate-200 rounded-lg p-5 space-y-2 text-xs text-slate-600">
+            <div className="flex items-center gap-2 font-semibold text-slate-800">
+              <Lock className="w-4 h-4 text-indigo-700" />
+              <span>Modo invitado (solo lectura)</span>
+            </div>
+            <p className="leading-relaxed">
+              Puedes consultar los padres, sus grupos configurados y los horarios, pero solo un Editor con clave puede modificar las listas compartidas.
             </p>
           </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-700">Full Name</label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Fr. Carlos Méndez"
-              maxLength={90}
-              className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-700">
-              Usual Chapel or Oratory (optional)
-            </label>
-            <input
-              type="text"
-              value={defaultChapel}
-              onChange={(e) => setDefaultChapel(e.target.value)}
-              placeholder="e.g. Oratory IV (6:35)"
-              maxLength={90}
-              className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
-            />
-          </div>
-
-          <button
-            type="submit"
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors"
-          >
-            <Plus className="w-4 h-4" />
-            Add to Roster
-          </button>
-        </form>
+        )}
       </div>
     </div>
   );

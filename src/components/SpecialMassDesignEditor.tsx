@@ -68,6 +68,7 @@ export interface SpecialMassFormatToolbarProps {
   sheetKind?: 'weekly' | 'special';
   designHistory?: DesignVersionEntry[];
   readOnly: boolean;
+  isGuestMode?: boolean;
   onUnlockReadOnly: () => void;
   onChangeDesign: (nextDesign: SpecialMassDesignConfig, presetId?: string, reason?: string) => void;
   onOpenFullStudio: () => void;
@@ -86,6 +87,7 @@ export function SpecialMassFormatToolbar({
   sheetKind = 'special',
   designHistory = [],
   readOnly,
+  isGuestMode = false,
   onUnlockReadOnly,
   onChangeDesign,
   onOpenFullStudio,
@@ -112,363 +114,393 @@ export function SpecialMassFormatToolbar({
   const headerAlign = design.headerAlign ?? 'center';
 
   return (
-    <div className="no-print bg-slate-50 border border-slate-300 rounded-md px-3 py-2 flex flex-wrap items-center gap-2 text-xs shadow-xs">
-      {/* Primary & Body Fonts */}
-      <div className="flex flex-wrap items-center gap-1.5 pr-2 border-r border-slate-200">
-        <Type className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
-        <select
-          aria-label="Fuente principal (Barra de formato)"
-          title="Fuente principal (Títulos y encabezados)"
-          disabled={readOnly}
-          value={design.fontFamily}
-          onChange={(e) =>
-            patch({ fontFamily: e.target.value as SpecialMassFontFamily }, `Fuente: ${e.target.value}`)
-          }
-          className="bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-400 max-w-[155px]"
-        >
-          {SPECIAL_MASS_FONT_OPTIONS.map((f) => (
-            <option key={f.value} value={f.value}>
-              {f.value}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Fuente de cuerpo (Barra de formato)"
-          title="Fuente secundaria para tablas y texto"
-          disabled={readOnly}
-          value={design.bodyFontFamily ?? ''}
-          onChange={(e) =>
-            patch(
-              {
-                bodyFontFamily: e.target.value
-                  ? (e.target.value as SpecialMassFontFamily)
-                  : undefined,
-              },
-              e.target.value ? `Fuente cuerpo: ${e.target.value}` : 'Fuente única',
-            )
-          }
-          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-700 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-400 max-w-[140px]"
-        >
-          <option value="">Cuerpo: Igual</option>
-          {SPECIAL_MASS_FONT_OPTIONS.map((f) => (
-            <option key={`body-${f.value}`} value={f.value}>
-              Cuerpo: {f.value}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Title size & styles (B / I / U / AA) */}
-      <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
-        <span className="text-[11px] font-medium text-slate-500">Título</span>
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Reducir título"
-          onClick={() => patch({ titleSizePx: Math.max(18, design.titleSizePx - 1) })}
-          className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50 font-semibold"
-        >
-          A-
-        </button>
-        <span className="w-6 text-center font-mono text-[11px] tabular-nums text-slate-800">
-          {design.titleSizePx}
-        </span>
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Agrandar título"
-          onClick={() => patch({ titleSizePx: Math.min(40, design.titleSizePx + 1) })}
-          className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50 font-semibold"
-        >
-          A+
-        </button>
-
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Título en negrita"
-          onClick={() => patch({ titleBold: !design.titleBold })}
-          className={`px-1.5 py-0.5 border rounded font-bold disabled:opacity-50 ${
-            design.titleBold
-              ? 'bg-indigo-700 border-indigo-700 text-white'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          B
-        </button>
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Título en cursiva"
-          onClick={() => patch({ titleItalic: !design.titleItalic })}
-          className={`px-1.5 py-0.5 border rounded italic font-serif disabled:opacity-50 ${
-            design.titleItalic
-              ? 'bg-indigo-700 border-indigo-700 text-white'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          I
-        </button>
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Subrayado del título"
-          onClick={() => patch({ titleUnderline: !isUnderline })}
-          className={`px-1.5 py-0.5 border rounded underline disabled:opacity-50 ${
-            isUnderline
-              ? 'bg-indigo-700 border-indigo-700 text-white'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          U
-        </button>
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Alternar mayúsculas en título"
-          onClick={() =>
-            patch({ titleTransform: isUppercase ? 'none' : 'uppercase' })
-          }
-          className={`px-1.5 py-0.5 border rounded text-[10px] font-semibold disabled:opacity-50 ${
-            isUppercase
-              ? 'bg-indigo-700 border-indigo-700 text-white'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          AA
-        </button>
-      </div>
-
-      {/* Body size A- / A+ */}
-      <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
-        <span className="text-[11px] font-medium text-slate-500">Texto</span>
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Reducir texto"
-          onClick={() => patch({ bodySizePx: Math.max(11, design.bodySizePx - 1) })}
-          className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50"
-        >
-          -
-        </button>
-        <span className="w-6 text-center font-mono text-[11px] tabular-nums text-slate-800">
-          {design.bodySizePx}
-        </span>
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Agrandar texto"
-          onClick={() => patch({ bodySizePx: Math.min(20, design.bodySizePx + 1) })}
-          className="px-1.5 py-0.5 bg-white border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50"
-        >
-          +
-        </button>
-      </div>
-
-      {/* Alignment & Column Swap quick buttons */}
-      <div className="flex items-center gap-1 pr-2 border-r border-slate-200">
-        {(
-          [
-            { align: 'left', Icon: AlignLeft, title: 'Cabecera a la izquierda' },
-            { align: 'center', Icon: AlignCenter, title: 'Cabecera centrada' },
-            { align: 'right', Icon: AlignRight, title: 'Cabecera a la derecha' },
-          ] as const
-        ).map((item) => {
-          const AlignIcon = item.Icon;
-          return (
+    <div className="no-print bg-slate-50 border border-slate-300 rounded-lg p-3 space-y-2.5 text-xs shadow-xs">
+      {/* Inline quick guide so any user understands writing vs styling naturally */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-200/80">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+          <span className="font-semibold text-indigo-800">Barra de diseño y escritura:</span>
+          {isGuestMode ? (
+            <span>
+              Modo invitado activo — puedes cambiar libremente todos los estilos abajo y guardar <strong>tus diseños</strong>.
+            </span>
+          ) : (
+            <span>
+              Haz clic directo en títulos, listas o notas de la hoja para editar el texto; usa estas secciones para estilo, fuentes y orden.
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {readOnly && !isGuestMode && (
             <button
-              key={item.align}
               type="button"
-              disabled={readOnly}
-              title={item.title}
-              onClick={() => patch({ headerAlign: item.align })}
-              className={`p-1 border rounded disabled:opacity-50 ${
-                headerAlign === item.align
-                  ? 'bg-indigo-700 border-indigo-700 text-white'
-                  : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-              }`}
+              onClick={onUnlockReadOnly}
+              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-amber-100 border border-amber-300 text-amber-900 rounded hover:bg-amber-200"
             >
-              <AlignIcon className="w-3.5 h-3.5" />
+              <Lock className="w-3 h-3" />
+              Desbloquear edición
             </button>
-          );
-        })}
-
-        <button
-          type="button"
-          disabled={readOnly}
-          title="Intercambiar columna izquierda y derecha"
-          onClick={() => patch({ swapColumns: !design.swapColumns }, 'Intercambio de columnas')}
-          className={`inline-flex items-center gap-1 px-1.5 py-1 border rounded text-[11px] font-medium disabled:opacity-50 ${
-            design.swapColumns
-              ? 'bg-indigo-700 border-indigo-700 text-white'
-              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-100'
-          }`}
-        >
-          <ArrowLeftRight className="w-3 h-3" />
-          Izq↔Der
-        </button>
+          )}
+          {onUndoVersion && designHistory.length > 0 && !readOnly && (
+            <button
+              type="button"
+              onClick={onUndoVersion}
+              title="Volver a la versión inmediatamente anterior"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100"
+            >
+              <Undo2 className="w-3 h-3 text-indigo-700" />
+              Deshacer
+            </button>
+          )}
+          {onOpenHistoryTab && (
+            <button
+              type="button"
+              onClick={onOpenHistoryTab}
+              title="Ver historial de versiones del diseño"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
+            >
+              <History className="w-3 h-3 text-indigo-700" />
+              Versiones ({designHistory.length})
+            </button>
+          )}
+          {onOpenLayoutTab && (
+            <button
+              type="button"
+              onClick={onOpenLayoutTab}
+              title="Mover bloques y columnas de lugar"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
+            >
+              <LayoutGrid className="w-3 h-3 text-indigo-700" />
+              Posición
+            </button>
+          )}
+          {onResetToOriginal && hasCustomDesign && !readOnly && (
+            <button
+              type="button"
+              onClick={onResetToOriginal}
+              title="Regresar al formato clásico original"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Original
+            </button>
+          )}
+          {onOpenUploadModal && (
+            <button
+              type="button"
+              onClick={onOpenUploadModal}
+              title="Subir o pegar plantilla de diseño JSON"
+              className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
+            >
+              <Upload className="w-3 h-3 text-indigo-700" />
+              Subir diseño
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onOpenGeneratorTab ?? onOpenFullStudio}
+            title="Abrir asistente de diseño por chat o generador offline"
+            className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-indigo-700 text-white rounded hover:bg-indigo-800"
+          >
+            <Sparkles className="w-3 h-3" />
+            Chat IA / Offline
+          </button>
+        </div>
       </div>
 
-      {/* Color swatches */}
-      <div className="flex items-center gap-1.5 pr-2 border-r border-slate-200">
-        {(
-          [
-            { key: 'titleColor', label: 'Tít', title: 'Color del título' },
-            { key: 'textColor', label: 'Ink', title: 'Color del texto' },
-            { key: 'accentColor', label: 'Ac', title: 'Color de acento y líneas' },
-            { key: 'paperBgColor', label: 'Papel', title: 'Color de fondo de hoja' },
-            { key: 'headerBgColor', label: 'Cab', title: 'Color de cabecera' },
-          ] as const
-        ).map((c) => (
-          <label
-            key={c.key}
-            title={c.title}
-            className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-white border border-slate-200 rounded cursor-pointer hover:border-indigo-400"
+      {/* Row 1: Tipografía, Título, Texto, Cabecera */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-md px-2 py-1">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700">
+            <Type className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+            Tipografía:
+          </span>
+          <select
+            aria-label="Fuente principal (Barra de formato)"
+            title="Fuente para título y encabezados"
+            disabled={readOnly}
+            value={design.fontFamily}
+            onChange={(e) =>
+              patch({ fontFamily: e.target.value as SpecialMassFontFamily }, `Fuente: ${e.target.value}`)
+            }
+            className="bg-slate-50 border border-slate-200 rounded px-2 py-0.5 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-400 max-w-[155px]"
           >
-            <input
-              type="color"
-              disabled={readOnly}
-              value={design[c.key]}
-              onChange={(e) => patch({ [c.key]: e.target.value })}
-              className="w-4 h-4 p-0 border-0 bg-transparent cursor-pointer"
-            />
-            <span className="text-[10px] font-medium text-slate-600">{c.label}</span>
-          </label>
-        ))}
+            {SPECIAL_MASS_FONT_OPTIONS.map((f) => (
+              <option key={f.value} value={f.value}>
+                {f.value}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Fuente de cuerpo (Barra de formato)"
+            title="Fuente secundaria para listas y texto"
+            disabled={readOnly}
+            value={design.bodyFontFamily ?? ''}
+            onChange={(e) =>
+              patch(
+                {
+                  bodyFontFamily: e.target.value
+                    ? (e.target.value as SpecialMassFontFamily)
+                    : undefined,
+                },
+                e.target.value ? `Fuente cuerpo: ${e.target.value}` : 'Fuente única',
+              )
+            }
+            className="bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-[11px] text-slate-700 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-400 max-w-[145px]"
+          >
+            <option value="">Cuerpo: Igual al título</option>
+            {SPECIAL_MASS_FONT_OPTIONS.map((f) => (
+              <option key={`body-${f.value}`} value={f.value}>
+                Cuerpo: {f.value}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-md px-2 py-1">
+          <span className="text-[11px] font-semibold text-slate-700 mr-0.5">Título:</span>
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Reducir tamaño del título"
+            onClick={() => patch({ titleSizePx: Math.max(18, design.titleSizePx - 1) })}
+            className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50 font-semibold"
+          >
+            A-
+          </button>
+          <span className="w-6 text-center font-mono text-[11px] tabular-nums text-slate-800">
+            {design.titleSizePx}
+          </span>
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Aumentar tamaño del título"
+            onClick={() => patch({ titleSizePx: Math.min(40, design.titleSizePx + 1) })}
+            className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50 font-semibold"
+          >
+            A+
+          </button>
+
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Negrita en el título"
+            onClick={() => patch({ titleBold: !design.titleBold })}
+            className={`px-1.5 py-0.5 border rounded font-bold disabled:opacity-50 ${
+              design.titleBold
+                ? 'bg-indigo-700 border-indigo-700 text-white'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            B
+          </button>
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Cursiva en el título"
+            onClick={() => patch({ titleItalic: !design.titleItalic })}
+            className={`px-1.5 py-0.5 border rounded italic font-serif disabled:opacity-50 ${
+              design.titleItalic
+                ? 'bg-indigo-700 border-indigo-700 text-white'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            I
+          </button>
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Subrayado del título"
+            onClick={() => patch({ titleUnderline: !isUnderline })}
+            className={`px-1.5 py-0.5 border rounded underline disabled:opacity-50 ${
+              isUnderline
+                ? 'bg-indigo-700 border-indigo-700 text-white'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            U
+          </button>
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Mayúsculas / Normal en el título"
+            onClick={() =>
+              patch({ titleTransform: isUppercase ? 'none' : 'uppercase' })
+            }
+            className={`px-1.5 py-0.5 border rounded text-[10px] font-semibold disabled:opacity-50 ${
+              isUppercase
+                ? 'bg-indigo-700 border-indigo-700 text-white'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            AA
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-md px-2 py-1">
+          <span className="text-[11px] font-semibold text-slate-700 mr-0.5">Texto:</span>
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Reducir tamaño del texto"
+            onClick={() => patch({ bodySizePx: Math.max(11, design.bodySizePx - 1) })}
+            className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50"
+          >
+            -
+          </button>
+          <span className="w-6 text-center font-mono text-[11px] tabular-nums text-slate-800">
+            {design.bodySizePx}
+          </span>
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Aumentar tamaño del texto"
+            onClick={() => patch({ bodySizePx: Math.min(20, design.bodySizePx + 1) })}
+            className="px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded hover:bg-slate-100 disabled:opacity-50"
+          >
+            +
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 bg-white border border-slate-200 rounded-md px-2 py-1">
+          <span className="text-[11px] font-semibold text-slate-700 mr-0.5">Alineación:</span>
+          {(
+            [
+              { align: 'left', Icon: AlignLeft, title: 'Alinear cabecera a la izquierda' },
+              { align: 'center', Icon: AlignCenter, title: 'Centrar cabecera' },
+              { align: 'right', Icon: AlignRight, title: 'Alinear cabecera a la derecha' },
+            ] as const
+          ).map((item) => {
+            const AlignIcon = item.Icon;
+            return (
+              <button
+                key={item.align}
+                type="button"
+                disabled={readOnly}
+                title={item.title}
+                onClick={() => patch({ headerAlign: item.align })}
+                className={`p-1 border rounded disabled:opacity-50 ${
+                  headerAlign === item.align
+                    ? 'bg-indigo-700 border-indigo-700 text-white'
+                    : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <AlignIcon className="w-3.5 h-3.5" />
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            disabled={readOnly}
+            title="Intercambiar columna izquierda y derecha"
+            onClick={() => patch({ swapColumns: !design.swapColumns }, 'Intercambio de columnas')}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 border rounded text-[11px] font-medium disabled:opacity-50 ${
+              design.swapColumns
+                ? 'bg-indigo-700 border-indigo-700 text-white'
+                : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+            }`}
+          >
+            <ArrowLeftRight className="w-3 h-3" />
+            Columnas Izq↔Der
+          </button>
+        </div>
       </div>
 
-      {/* Structure quick selects */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <select
-          aria-label="Marco (Barra)"
-          disabled={readOnly}
-          value={design.borderStyle}
-          onChange={(e) =>
-            patch({ borderStyle: e.target.value as SpecialMassBorderStyle })
-          }
-          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-800 disabled:bg-slate-100"
-        >
-          <option value="none">Sin marco</option>
-          <option value="thin">Marco fino</option>
-          <option value="double">Doble marco</option>
-          <option value="ornate">Marco solemne</option>
-        </select>
+      {/* Row 2: Colores + Estilo de hoja */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-md px-2 py-1">
+          <span className="text-[11px] font-semibold text-slate-700">Colores:</span>
+          {(
+            [
+              { key: 'titleColor', label: 'Título', title: 'Color del título principal' },
+              { key: 'textColor', label: 'Texto', title: 'Color de texto y nombres' },
+              { key: 'accentColor', label: 'Acento', title: 'Color de acento y líneas' },
+              { key: 'paperBgColor', label: 'Hoja', title: 'Color de fondo de la hoja' },
+              { key: 'headerBgColor', label: 'Cabecera', title: 'Color de fondo de la cabecera' },
+            ] as const
+          ).map((c) => (
+            <label
+              key={c.key}
+              title={c.title}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 bg-slate-50 border border-slate-200 rounded cursor-pointer hover:border-indigo-400"
+            >
+              <input
+                type="color"
+                disabled={readOnly}
+                value={design[c.key]}
+                onChange={(e) => patch({ [c.key]: e.target.value })}
+                className="w-3.5 h-3.5 p-0 border-0 bg-transparent cursor-pointer"
+              />
+              <span className="text-[10px] font-medium text-slate-700">{c.label}</span>
+            </label>
+          ))}
+        </div>
 
-        <select
-          aria-label="Cabecera (Barra)"
-          disabled={readOnly}
-          value={design.headerStyle}
-          onChange={(e) =>
-            patch({ headerStyle: e.target.value as SpecialMassHeaderStyle })
-          }
-          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-800 disabled:bg-slate-100"
-        >
-          <option value="minimal">Cabecera abierta</option>
-          <option value="framed-banner">Cabecera recuadro</option>
-          <option value="top-band">Banda superior</option>
-        </select>
+        <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-md px-2 py-1">
+          <span className="text-[11px] font-semibold text-slate-700">Hoja:</span>
+          <select
+            aria-label="Marco (Barra)"
+            title="Estilo de borde de la hoja"
+            disabled={readOnly}
+            value={design.borderStyle}
+            onChange={(e) =>
+              patch({ borderStyle: e.target.value as SpecialMassBorderStyle })
+            }
+            className="bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-[11px] text-slate-800 disabled:bg-slate-100"
+          >
+            <option value="none">Marco: Ninguno</option>
+            <option value="thin">Marco: Fino</option>
+            <option value="double">Marco: Doble</option>
+            <option value="ornate">Marco: Solemne</option>
+          </select>
 
-        <select
-          aria-label="Adorno (Barra)"
-          disabled={readOnly}
-          value={design.flourishStyle}
-          onChange={(e) =>
-            patch({ flourishStyle: e.target.value as SpecialMassFlourishStyle })
-          }
-          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-800 disabled:bg-slate-100"
-        >
-          <option value="classic-cross">Cruz ornamental</option>
-          <option value="double-rule">Doble filete</option>
-          <option value="minimal-line">Línea limpia</option>
-          <option value="none">Sin adorno</option>
-        </select>
+          <select
+            aria-label="Cabecera (Barra)"
+            title="Diseño de la cabecera superior"
+            disabled={readOnly}
+            value={design.headerStyle}
+            onChange={(e) =>
+              patch({ headerStyle: e.target.value as SpecialMassHeaderStyle })
+            }
+            className="bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-[11px] text-slate-800 disabled:bg-slate-100"
+          >
+            <option value="minimal">Cabecera: Abierta</option>
+            <option value="framed-banner">Cabecera: Recuadro</option>
+            <option value="top-band">Cabecera: Banda sup.</option>
+          </select>
 
-        <select
-          aria-label="Espaciado (Barra)"
-          disabled={readOnly}
-          value={design.density}
-          onChange={(e) =>
-            patch({ density: e.target.value as SpecialMassDensity })
-          }
-          className="bg-white border border-slate-200 rounded px-1.5 py-1 text-[11px] text-slate-800 disabled:bg-slate-100"
-        >
-          <option value="compact">Compacto</option>
-          <option value="standard">Estándar</option>
-          <option value="airy">Amplio</option>
-        </select>
-      </div>
+          <select
+            aria-label="Adorno (Barra)"
+            title="Adorno debajo del título"
+            disabled={readOnly}
+            value={design.flourishStyle}
+            onChange={(e) =>
+              patch({ flourishStyle: e.target.value as SpecialMassFlourishStyle })
+            }
+            className="bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-[11px] text-slate-800 disabled:bg-slate-100"
+          >
+            <option value="classic-cross">Adorno: Cruz</option>
+            <option value="double-rule">Adorno: Doble filete</option>
+            <option value="minimal-line">Adorno: Línea</option>
+            <option value="none">Adorno: Ninguno</option>
+          </select>
 
-      <div className="ml-auto flex flex-wrap items-center gap-1.5">
-        {readOnly && (
-          <button
-            type="button"
-            onClick={onUnlockReadOnly}
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold bg-amber-100 border border-amber-300 text-amber-900 rounded hover:bg-amber-200"
+          <select
+            aria-label="Espaciado (Barra)"
+            title="Densidad del espacio entre secciones"
+            disabled={readOnly}
+            value={design.density}
+            onChange={(e) =>
+              patch({ density: e.target.value as SpecialMassDensity })
+            }
+            className="bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-[11px] text-slate-800 disabled:bg-slate-100"
           >
-            <Lock className="w-3 h-3" />
-            Desbloquear
-          </button>
-        )}
-        {onUndoVersion && designHistory.length > 0 && !readOnly && (
-          <button
-            type="button"
-            onClick={onUndoVersion}
-            title="Volver a la versión inmediatamente anterior"
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100"
-          >
-            <Undo2 className="w-3 h-3 text-indigo-700" />
-            Deshacer
-          </button>
-        )}
-        {onOpenHistoryTab && (
-          <button
-            type="button"
-            onClick={onOpenHistoryTab}
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
-          >
-            <History className="w-3 h-3 text-indigo-700" />
-            Versiones ({designHistory.length})
-          </button>
-        )}
-        {onOpenLayoutTab && (
-          <button
-            type="button"
-            onClick={onOpenLayoutTab}
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
-          >
-            <LayoutGrid className="w-3 h-3 text-indigo-700" />
-            Posición
-          </button>
-        )}
-        {onResetToOriginal && hasCustomDesign && !readOnly && (
-          <button
-            type="button"
-            onClick={onResetToOriginal}
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-300 text-slate-700 rounded hover:bg-slate-100"
-          >
-            <RotateCcw className="w-3 h-3" />
-            Original
-          </button>
-        )}
-        {onOpenUploadModal && (
-          <button
-            type="button"
-            onClick={onOpenUploadModal}
-            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 text-slate-700 rounded hover:bg-slate-100"
-          >
-            <Upload className="w-3 h-3 text-indigo-700" />
-            Subir diseño
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onOpenGeneratorTab ?? onOpenFullStudio}
-          className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-indigo-700 text-white rounded hover:bg-indigo-800"
-        >
-          <Sparkles className="w-3 h-3" />
-          Chat IA / Offline
-        </button>
+            <option value="compact">Espacio: Compacto</option>
+            <option value="standard">Espacio: Estándar</option>
+            <option value="airy">Espacio: Amplio</option>
+          </select>
+        </div>
       </div>
     </div>
   );
@@ -507,6 +539,8 @@ interface SpecialMassDesignEditorProps {
   onRestoreVersion?: (versionId: string) => void;
   onSaveCheckpoint?: (label?: string) => void;
   hasCustomDesign?: boolean;
+  isGuestMode?: boolean;
+  guestOwnedPresetIds?: string[];
   onNotify?: (message: string) => void;
 }
 
@@ -540,6 +574,8 @@ export function SpecialMassDesignEditor({
   onRestoreVersion,
   onSaveCheckpoint,
   hasCustomDesign = false,
+  isGuestMode = false,
+  guestOwnedPresetIds,
   onNotify,
 }: SpecialMassDesignEditorProps) {
   const [studioTab, setStudioTab] = useState<StudioTab>(initialTab);
@@ -1080,7 +1116,10 @@ export function SpecialMassDesignEditor({
                       </div>
                     </button>
 
-                    {!preset.builtIn && (
+                    {!preset.builtIn &&
+                      (!isGuestMode ||
+                        preset.id.startsWith('guest-design-') ||
+                        Boolean(guestOwnedPresetIds?.includes(preset.id))) && (
                       <div className="flex justify-end pt-1 border-t border-slate-100">
                         <button
                           type="button"
