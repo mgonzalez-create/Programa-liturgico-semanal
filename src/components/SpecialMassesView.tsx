@@ -12,7 +12,6 @@ import {
   FolderOpen,
   FolderPlus,
   History,
-  LayoutGrid,
   Lock,
   Palette,
   Pencil,
@@ -21,19 +20,18 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
-  SlidersHorizontal,
   Sparkles,
   Trash2,
-  Undo2,
   Upload,
   Users,
-  Wand2,
   Wrench,
   X,
 } from 'lucide-react';
 import { ReactNode, useMemo, useState } from 'react';
 import {
   Brother,
+  DesignElementTarget,
+  DesignVersionEntry,
   ExemptionGroup,
   LiturgicalRule,
   Priest,
@@ -61,7 +59,6 @@ import {
   cloneDesignConfig,
   createDefaultDesignConfig,
   DEFAULT_SPECIAL_LEFT_ORDER,
-  generateOfflineLiturgicalDesign,
   getFontCssStack,
   pushDesignHistorySnapshot,
   resolveScheduleDesign,
@@ -92,8 +89,8 @@ import { ExemptionGroupsPanel } from './ExemptionGroupsPanel';
 import { formatReaderDisplayLabel } from './ScheduleSheet';
 import { ScopedRulesPanel } from './ScopedRulesPanel';
 import {
-  SpecialMassDesignEditor,
-  SpecialMassFormatToolbar,
+  SpecialMassContextToolbar,
+  SpecialMassThemesSidebar,
 } from './SpecialMassDesignEditor';
 import { SpecialMassHistoryPanel } from './SpecialMassHistoryPanel';
 import { SpecialMassUploadModal } from './SpecialMassUploadModal';
@@ -132,6 +129,17 @@ interface SpecialMassesViewProps {
   onToggleExcludeBrother: (brotherId: string) => void;
   isGuestMode?: boolean;
   guestOwnedPresetIds?: string[];
+  globalDesign?: SpecialMassDesignConfig;
+  globalPresetId?: string;
+  globalDesignHistory?: DesignVersionEntry[];
+  onGlobalUpdateDesign?: (
+    nextDesign: SpecialMassDesignConfig | undefined,
+    presetId?: string,
+    reason?: string,
+  ) => void;
+  onGlobalUndoDesign?: () => void;
+  onGlobalRestoreDesignVersion?: (versionId: string) => void;
+  onGlobalSaveDesignCheckpoint?: (label?: string) => void;
   onGuestUpdateDesign?: (
     scheduleId: string,
     nextDesign: SpecialMassDesignConfig | undefined,
@@ -213,6 +221,13 @@ export function SpecialMassesView({
   onToggleExcludeBrother,
   isGuestMode = false,
   guestOwnedPresetIds,
+  globalDesign,
+  globalPresetId,
+  globalDesignHistory,
+  onGlobalUpdateDesign,
+  onGlobalUndoDesign,
+  onGlobalRestoreDesignVersion,
+  onGlobalSaveDesignCheckpoint,
   onGuestUpdateDesign,
   onGuestUndoDesign,
   onGuestRestoreDesignVersion,
@@ -249,20 +264,17 @@ export function SpecialMassesView({
         (activeSchedule.isLocked ?? true) &&
         !unlockedIds.has(activeSchedule.id)),
   );
-  const designReadOnly = isGuestMode ? false : isReadOnly;
+  // Visual theme/typography state in Special Masses stays shared and directly editable.
+  const designReadOnly = false;
 
   // Root navigation: folder-first directory vs History vs inside a selected folder
   const [rootViewMode, setRootViewMode] = useState<'folders' | 'history' | 'inside_folder'>('folders');
 
-  // Design studio, Docs/Slides toolbar & Upload modal UI state
-  const [designStudioOpen, setDesignStudioOpen] = useState(false);
-  const [designStudioInitialTab, setDesignStudioInitialTab] = useState<
-    'formats' | 'editor' | 'layout' | 'generator' | 'history'
-  >('generator');
-  const [toolbarOpen, setToolbarOpen] = useState(false);
+  // Google Docs / Canva contextual editing + right Themes sidebar state
+  const [selectedElement, setSelectedElement] = useState<DesignElementTarget>('title');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [uploadModalMode, setUploadModalMode] = useState<'schedule' | 'design'>('schedule');
-  const [offlineSeed, setOfflineSeed] = useState(0);
 
   // Rule checker override ("Insistir y mantener errores") & Group Add form
   const [allowSpecialOverride, setAllowSpecialOverride] = useState(false);
@@ -311,18 +323,24 @@ export function SpecialMassesView({
   const [newDayGroupId, setNewDayGroupId] = useState('');
 
   const activeFolder = folders.find((f) => f.id === effectiveFolderId) ?? null;
-  const activeDesign = useMemo(
-    () => resolveScheduleDesign(activeSchedule),
-    [activeSchedule],
+  const activeDesign: SpecialMassDesignConfig = useMemo(
+    () =>
+      cloneDesignConfig(globalDesign) ?? resolveScheduleDesign(activeSchedule),
+    [globalDesign, activeSchedule],
   );
+  const activePresetId = globalPresetId ?? activeSchedule?.designPresetId;
   const originalBaselineDesign = useMemo(
     () => createDefaultDesignConfig(activeSchedule?.accentColor ?? 'crimson'),
     [activeSchedule?.accentColor],
   );
-  const designHistory = activeSchedule?.designHistory ?? [];
+  const designHistory =
+    globalDesignHistory ?? activeSchedule?.designHistory ?? [];
   const hasCustomDesign = Boolean(
-    activeSchedule?.design &&
-      !areDesignsEqual(activeSchedule.design, originalBaselineDesign),
+    (globalDesign ?? activeSchedule?.design) &&
+      !areDesignsEqual(
+        globalDesign ?? activeSchedule?.design,
+        originalBaselineDesign,
+      ),
   );
 
   const folderScopes: RuleAndExemptionScope[] = useMemo(
@@ -549,6 +567,10 @@ export function SpecialMassesView({
     presetId?: string,
     reason?: string,
   ) => {
+    if (onGlobalUpdateDesign) {
+      onGlobalUpdateDesign(nextDesign, presetId, reason);
+      return;
+    }
     if (!activeSchedule) return;
     if (isGuestMode) {
       onGuestUpdateDesign?.(activeSchedule.id, nextDesign, presetId, reason);
@@ -586,6 +608,11 @@ export function SpecialMassesView({
   };
 
   const handleResetToOriginalDesign = () => {
+    if (onGlobalUpdateDesign) {
+      onGlobalUpdateDesign(undefined, undefined, 'Restaurar plantilla base');
+      onNotify?.('Diseño base original restaurado para Misas Especiales.');
+      return;
+    }
     if (!activeSchedule) return;
     if (isGuestMode) {
       onGuestUpdateDesign?.(activeSchedule.id, undefined, undefined, 'Restaurar plantilla base');
@@ -598,6 +625,10 @@ export function SpecialMassesView({
   };
 
   const handleUndoDesign = () => {
+    if (onGlobalUndoDesign) {
+      onGlobalUndoDesign();
+      return;
+    }
     if (!activeSchedule) return;
     if (isGuestMode) {
       onGuestUndoDesign?.(activeSchedule.id);
@@ -618,6 +649,10 @@ export function SpecialMassesView({
   };
 
   const handleRestoreDesignVersion = (versionId: string) => {
+    if (onGlobalRestoreDesignVersion) {
+      onGlobalRestoreDesignVersion(versionId);
+      return;
+    }
     if (!activeSchedule) return;
     if (isGuestMode) {
       onGuestRestoreDesignVersion?.(activeSchedule.id, versionId);
@@ -644,6 +679,10 @@ export function SpecialMassesView({
   };
 
   const handleSaveDesignCheckpoint = (label?: string) => {
+    if (onGlobalSaveDesignCheckpoint) {
+      onGlobalSaveDesignCheckpoint(label);
+      return;
+    }
     if (!activeSchedule) return;
     if (isGuestMode) {
       onGuestSaveDesignCheckpoint?.(activeSchedule.id, label);
@@ -1129,14 +1168,22 @@ export function SpecialMassesView({
   };
 
   const handleRepairSchedule = () => {
-    if (!activeSchedule || !guardWritable()) return;
+    if (!activeSchedule) return;
+    if (isGuestMode) {
+      onNotify?.('Modo invitado (solo lectura). Ingresa como Editor para reparar programas.');
+      return;
+    }
+    if (isReadOnly) {
+      setUnlockedIds((prev) => new Set(prev).add(activeSchedule.id));
+    }
     const repaired = repairSpecialMassSchedule(
       activeSchedule,
       effectiveBrothers,
       effectiveRules,
     );
+    setAllowSpecialOverride(false);
     onSaveSchedule(repaired);
-    onNotify?.('Programa reparado según las reglas litúrgicas activas.');
+    onNotify?.(`"${activeSchedule.title}" reparado según las reglas litúrgicas activas.`);
   };
 
   const handleDayGroupChange = (dayIso: string, newGroupId: string) => {
@@ -1324,35 +1371,13 @@ export function SpecialMassesView({
                     setActiveDocTabId('general');
                     setFocusedDayIso(target.days[0]?.isoDate ?? '');
                   }
-                  setDesignStudioInitialTab('generator');
-                  setDesignStudioOpen(true);
+                  setSidebarOpen(true);
                   setRootViewMode('inside_folder');
                 }}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                Chat IA & Diseño
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  const target =
-                    activeSchedule ?? schedules.find((s) => s.folderId === effectiveFolderId) ?? schedules[0];
-                  if (target) {
-                    setSelectedFolderId(target.folderId);
-                    setSelectedScheduleId(target.id);
-                    setActiveDocTabId('general');
-                    setFocusedDayIso(target.days[0]?.isoDate ?? '');
-                  }
-                  setDesignStudioInitialTab('generator');
-                  setDesignStudioOpen(true);
-                  setRootViewMode('inside_folder');
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-indigo-200 bg-white text-indigo-900 hover:bg-indigo-50 whitespace-nowrap"
-              >
-                <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
-                Diseño Offline
+                <Palette className="w-3.5 h-3.5" />
+                Temas y Estilo
               </button>
 
               <button
@@ -1437,6 +1462,12 @@ export function SpecialMassesView({
                 b.updatedAtIso.localeCompare(a.updatedAtIso),
               )[0];
               const isRenaming = renamingFolderId === folder.id;
+              const folderViolationCount = items.reduce((acc, sched) => {
+                const scopes: RuleAndExemptionScope[] = [folder, sched];
+                const effBros = resolveEffectiveBrothers(brothers, exemptionGroups, scopes);
+                const effRules = resolveEffectiveRules(rules, scopes);
+                return acc + validateSpecialMassSchedule(sched, effBros, effRules).length;
+              }, 0);
 
               return (
                 <div
@@ -1519,6 +1550,32 @@ export function SpecialMassesView({
                           {items.length === 1 ? 'programa guardado' : 'programas guardados'}
                           {latest ? ` · Último: ${latest.title}` : ''}
                         </div>
+                        {items.length > 0 && (
+                          <div
+                            className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                              folderViolationCount === 0
+                                ? 'text-emerald-700'
+                                : 'text-rose-700'
+                            }`}
+                          >
+                            {folderViolationCount === 0 ? (
+                              <>
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Todos los documentos cumplen las reglas</span>
+                              </>
+                            ) : (
+                              <>
+                                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                                <span>
+                                  {folderViolationCount}{' '}
+                                  {folderViolationCount === 1
+                                    ? 'fallo de reglas detectado'
+                                    : 'fallos de reglas detectados'}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        )}
                       </button>
 
                       <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 text-xs">
@@ -1576,6 +1633,9 @@ export function SpecialMassesView({
             allSchedules={schedules}
             activeFolderId={effectiveFolderId}
             activeScheduleId={activeSchedule?.id ?? null}
+            brothers={brothers}
+            rules={rules}
+            exemptionGroups={exemptionGroups}
             defaultScopeMode="general"
             headingLabel="History · Saved Special Masses"
             onSelectProgram={(folderId, scheduleId, docTabId, dayIso) => {
@@ -1596,7 +1656,7 @@ export function SpecialMassesView({
   }
 
   return (
-    <div className="max-w-7xl mx-auto space-y-4">
+    <div className="max-w-[1540px] mx-auto space-y-4">
       {uploadModalElement}
 
       {/* Top Folder Breadcrumb Bar */}
@@ -1639,9 +1699,15 @@ export function SpecialMassesView({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
+      <div
+        className={
+          sidebarOpen && activeSchedule
+            ? 'grid grid-cols-1 xl:grid-cols-[296px_minmax(0,1fr)_304px] gap-5 items-start'
+            : 'grid grid-cols-1 xl:grid-cols-[316px_minmax(0,1fr)] gap-6 items-start'
+        }
+      >
         {/* Left Rail: Folders, Documents, Group Config & Validation */}
-        <aside className="no-print xl:col-span-4 space-y-5">
+        <aside className="no-print space-y-5">
           {/* 1. Carpetas */}
           <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
             <div className="flex items-start justify-between gap-2">
@@ -2041,6 +2107,9 @@ export function SpecialMassesView({
           allSchedules={schedules}
           activeFolderId={effectiveFolderId}
           activeScheduleId={activeSchedule?.id ?? null}
+          brothers={brothers}
+          rules={rules}
+          exemptionGroups={exemptionGroups}
           defaultScopeMode="folder"
           headingLabel="History"
           onSelectProgram={(folderId, scheduleId, docTabId, dayIso) => {
@@ -2205,7 +2274,7 @@ export function SpecialMassesView({
                     {hasCohortMismatch && (
                       <div className="flex items-center justify-between gap-2 text-[11px] text-rose-800 bg-rose-100/70 border border-rose-200 rounded px-2 py-1">
                         <span>Contiene un hermano de otro grupo.</span>
-                        {!isReadOnly && (
+                        {!isGuestMode && (
                           <button
                             type="button"
                             onClick={handleRepairSchedule}
@@ -2295,7 +2364,7 @@ export function SpecialMassesView({
                 </span>
               </div>
 
-              {!isReadOnly && (
+              {!isGuestMode && (
                 <div className="flex flex-wrap items-center gap-2">
                   {violations.length > 0 && (
                     <button
@@ -2310,7 +2379,12 @@ export function SpecialMassesView({
                   <button
                     type="button"
                     aria-pressed={allowSpecialOverride}
-                    onClick={() => setAllowSpecialOverride((v) => !v)}
+                    onClick={() => {
+                      if (isReadOnly) {
+                        setUnlockedIds((prev) => new Set(prev).add(activeSchedule.id));
+                      }
+                      setAllowSpecialOverride((v) => !v);
+                    }}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors ${
                       allowSpecialOverride
                         ? 'bg-amber-100 border-amber-300 text-amber-900 hover:bg-amber-200'
@@ -2449,8 +2523,8 @@ export function SpecialMassesView({
         )}
       </aside>
 
-      {/* Right Main Document Viewport */}
-      <div className="xl:col-span-8 space-y-4">
+      {/* Center Main Document Viewport */}
+      <div className="min-w-0 space-y-4">
         {!activeSchedule ? (
           <div className="bg-white border border-slate-200 rounded-lg p-10 text-center space-y-3">
             <h2 className="font-serif text-xl font-semibold text-slate-900">
@@ -2796,152 +2870,10 @@ export function SpecialMassesView({
                   <button
                     type="button"
                     onClick={() => {
-                      if (designStudioOpen && designStudioInitialTab === 'generator') {
-                        setDesignStudioOpen(false);
-                      } else {
-                        setDesignStudioInitialTab('generator');
-                        setDesignStudioOpen(true);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-                      designStudioOpen && designStudioInitialTab === 'generator'
-                        ? 'bg-indigo-900 text-white ring-2 ring-indigo-300'
-                        : 'bg-indigo-700 text-white hover:bg-indigo-800'
-                    }`}
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Chat IA & Diseño
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDesignStudioInitialTab('generator');
-                      setDesignStudioOpen(true);
-                      if (!activeSchedule) return;
-                      if (designReadOnly) {
-                        onNotify?.('Programa en solo lectura. Pulsa "Editar" para aplicar un diseño offline.');
-                        return;
-                      }
-                      const nextSeed = offlineSeed + 1;
-                      setOfflineSeed(nextSeed);
-                      const res = generateOfflineLiturgicalDesign({
-                        prompt: activeSchedule.title,
-                        seasonMood: 'auto',
-                        variantIndex: nextSeed,
-                      });
-                      updateScheduleDesign(res.design, undefined, `Diseño Local: ${res.presetName}`);
-                      onNotify?.(`Diseño offline "${res.presetName}" aplicado.`);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 whitespace-nowrap"
-                  >
-                    <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
-                    Diseño Offline
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (designStudioOpen && (designStudioInitialTab === 'formats' || designStudioInitialTab === 'editor')) {
-                        setDesignStudioOpen(false);
-                      } else {
-                        setDesignStudioInitialTab('formats');
-                        setDesignStudioOpen(true);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                      designStudioOpen && (designStudioInitialTab === 'formats' || designStudioInitialTab === 'editor')
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <Palette className="w-3.5 h-3.5 text-indigo-700" />
-                    Formatos y Editor
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (designStudioOpen && designStudioInitialTab === 'layout') {
-                        setDesignStudioOpen(false);
-                      } else {
-                        setDesignStudioInitialTab('layout');
-                        setDesignStudioOpen(true);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                      designStudioOpen && designStudioInitialTab === 'layout'
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <LayoutGrid className="w-3.5 h-3.5 text-indigo-700" />
-                    Posición
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (designStudioOpen && designStudioInitialTab === 'history') {
-                        setDesignStudioOpen(false);
-                      } else {
-                        setDesignStudioInitialTab('history');
-                        setDesignStudioOpen(true);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                      designStudioOpen && designStudioInitialTab === 'history'
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <History className="w-3.5 h-3.5 text-indigo-700" />
-                    Versiones ({designHistory.length})
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setToolbarOpen((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                      toolbarOpen
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-700" />
-                    {toolbarOpen ? 'Ocultar barra' : 'Barra de herramientas'}
-                  </button>
-
-                  {designHistory.length > 0 && !designReadOnly && (
-                    <button
-                      type="button"
-                      onClick={handleUndoDesign}
-                      title="Volver a la versión inmediatamente anterior"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                    >
-                      <Undo2 className="w-3.5 h-3.5 text-indigo-700" />
-                      Deshacer
-                    </button>
-                  )}
-
-                  {hasCustomDesign && !designReadOnly && (
-                    <button
-                      type="button"
-                      onClick={handleResetToOriginalDesign}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Diseño original
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
                       setUploadModalMode('design');
                       setUploadModalOpen(true);
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                   >
                     <Upload className="w-3.5 h-3.5 text-indigo-700" />
                     Subir diseño
@@ -3080,89 +3012,60 @@ export function SpecialMassesView({
               </div>
             )}
 
-            {toolbarOpen && (
-              <SpecialMassFormatToolbar
-                design={activeDesign}
-                sheetKind="special"
-                designHistory={designHistory}
-                readOnly={designReadOnly}
-                isGuestMode={isGuestMode}
-                onUnlockReadOnly={handleUnlockEdit}
-                onChangeDesign={(nextDesign, presetId, reason) =>
-                  updateScheduleDesign(nextDesign, presetId, reason)
-                }
-                onOpenFullStudio={() => {
-                  setDesignStudioInitialTab('editor');
-                  setDesignStudioOpen(true);
-                }}
-                onOpenGeneratorTab={() => {
-                  setDesignStudioInitialTab('generator');
-                  setDesignStudioOpen(true);
-                }}
-                onOpenLayoutTab={() => {
-                  setDesignStudioInitialTab('layout');
-                  setDesignStudioOpen(true);
-                }}
-                onOpenHistoryTab={() => {
-                  setDesignStudioInitialTab('history');
-                  setDesignStudioOpen(true);
-                }}
-                onUndoVersion={handleUndoDesign}
-                onResetToOriginal={handleResetToOriginalDesign}
-                hasCustomDesign={hasCustomDesign}
-                onOpenUploadModal={() => {
-                  setUploadModalMode('design');
-                  setUploadModalOpen(true);
-                }}
-                onNotify={onNotify}
-              />
-            )}
-
-            {designStudioOpen && (
-              <SpecialMassDesignEditor
-                design={activeDesign}
-                sheetKind="special"
-                activePresetId={activeSchedule.designPresetId}
-                designHistory={designHistory}
-                scheduleTitle={activeSchedule.title}
-                daysCount={activeSchedule.days.length}
-                presets={designPresets}
-                readOnly={designReadOnly}
-                isGuestMode={isGuestMode}
-                guestOwnedPresetIds={guestOwnedPresetIds}
-                initialTab={designStudioInitialTab}
-                onUnlockReadOnly={handleUnlockEdit}
-                onChangeDesign={(nextDesign, presetId, reason) =>
-                  updateScheduleDesign(nextDesign, presetId, reason)
-                }
-                onSavePreset={onSaveDesignPreset}
-                onDeletePreset={onDeleteDesignPreset}
-                onResetToOriginal={handleResetToOriginalDesign}
-                onRestoreVersion={handleRestoreDesignVersion}
-                onSaveCheckpoint={handleSaveDesignCheckpoint}
-                hasCustomDesign={hasCustomDesign}
-                onOpenUploadModal={() => {
-                  setUploadModalMode(isGuestMode ? 'design' : 'schedule');
-                  setUploadModalOpen(true);
-                }}
-                onNotify={onNotify}
-              />
-            )}
+            {/* 1. Barra superior contextual estilo Google Docs / Slides encima de la hoja */}
+            <SpecialMassContextToolbar
+              design={activeDesign}
+              selectedElement={selectedElement}
+              onSelectElement={setSelectedElement}
+              designHistory={designHistory}
+              readOnly={designReadOnly}
+              isGuestMode={isGuestMode}
+              sidebarOpen={sidebarOpen}
+              onToggleSidebar={() => setSidebarOpen((v) => !v)}
+              onUnlockReadOnly={handleUnlockEdit}
+              onChangeDesign={(nextDesign, presetId, reason) =>
+                updateScheduleDesign(nextDesign, presetId, reason)
+              }
+              onUndoVersion={handleUndoDesign}
+              onResetToOriginal={handleResetToOriginalDesign}
+              hasCustomDesign={hasCustomDesign}
+              onNotify={onNotify}
+            />
 
             {/* Printable Special Liturgy Sheet styled dynamically via activeDesign */}
             {(() => {
               const headerFontCss = getFontCssStack(activeDesign.fontFamily);
-              const bodyFontCss = activeDesign.bodyFontFamily
-                ? getFontCssStack(activeDesign.bodyFontFamily)
-                : headerFontCss;
+              const subtitleFontCss = getFontCssStack(
+                activeDesign.subtitleFontFamily ?? activeDesign.fontFamily,
+              );
+              const headingsFontCss = getFontCssStack(
+                activeDesign.headingsFontFamily ?? activeDesign.fontFamily,
+              );
+              const bodyFontCss = getFontCssStack(
+                activeDesign.tableFontFamily ??
+                  activeDesign.bodyFontFamily ??
+                  activeDesign.fontFamily,
+              );
+              const notesFontCss = getFontCssStack(
+                activeDesign.notesFontFamily ??
+                  activeDesign.bodyFontFamily ??
+                  activeDesign.fontFamily,
+              );
               const alignCls = (align?: SheetTextAlign) =>
                 align === 'left'
                   ? 'text-left'
                   : align === 'right'
                     ? 'text-right'
-                    : 'text-center';
+                    : align === 'justify'
+                      ? 'text-justify'
+                      : 'text-center';
               const headerAlignCls = alignCls(activeDesign.headerAlign);
-              const notesAlignCls = alignCls(activeDesign.notesAlign);
+              const subtitleAlignCls = alignCls(
+                activeDesign.subtitleAlign ?? activeDesign.headerAlign,
+              );
+              const headingsAlignCls = alignCls(activeDesign.headingsAlign ?? 'left');
+              const tableAlignCls = alignCls(activeDesign.tableAlign ?? 'center');
+              const notesAlignCls = alignCls(activeDesign.notesAlign ?? 'center');
               const titleLetterSpacing =
                 activeDesign.letterSpacing === 'tight'
                   ? '-0.02em'
@@ -3170,6 +3073,32 @@ export function SpecialMassesView({
                     ? '0.09em'
                     : '0.02em';
               const sectionColor = activeDesign.sectionHeadingColor ?? activeDesign.titleColor;
+              const headingsWeightCls =
+                (activeDesign.headingsBold ?? true) ? 'font-bold' : 'font-normal';
+              const headingsItalicCls = activeDesign.headingsItalic ? 'italic' : '';
+              const headingsUnderlineCls =
+                (activeDesign.headingsUnderline ?? true)
+                  ? 'underline underline-offset-4 decoration-[1.25px]'
+                  : '';
+              const tableTextSize = activeDesign.tableSizePx ?? activeDesign.bodySizePx;
+              const tableTextColor = activeDesign.tableTextColor ?? activeDesign.textColor;
+              const tableWeightCls = activeDesign.tableBold ? 'font-bold' : '';
+              const tableItalicCls = activeDesign.tableItalic ? 'italic' : '';
+              const tableUnderlineCls = activeDesign.tableUnderline
+                ? 'underline underline-offset-2'
+                : '';
+              const notesTextSize = activeDesign.notesSizePx ?? activeDesign.bodySizePx;
+              const notesTextColor = activeDesign.notesColor ?? activeDesign.textColor;
+              const notesWeightCls = activeDesign.notesBold ? 'font-bold' : '';
+              const notesItalicCls = activeDesign.notesItalic ? 'italic' : '';
+              const notesUnderlineCls = activeDesign.notesUnderline
+                ? 'underline underline-offset-2'
+                : '';
+              const activeRingCls = (target: DesignElementTarget) =>
+                selectedElement === target
+                  ? 'ring-2 ring-indigo-500/45 bg-indigo-50/15 print:ring-0 print:bg-transparent rounded-sm transition-shadow'
+                  : 'hover:ring-1 hover:ring-slate-300/70 print:hover:ring-0 rounded-sm transition-shadow';
+
               const paperPaddingCls =
                 activeDesign.paperPaddingScale === 'compact'
                   ? 'px-4 py-5 md:px-6 md:py-6'
@@ -3215,7 +3144,7 @@ export function SpecialMassesView({
                     <p
                       className="font-bold tracking-normal"
                       style={{
-                        fontSize: `${Math.max(11, activeDesign.bodySizePx - 2)}px`,
+                        fontSize: `${Math.max(11, tableTextSize - 2)}px`,
                         color: activeDesign.subtitleColor,
                       }}
                     >
@@ -3238,62 +3167,72 @@ export function SpecialMassesView({
                     </div>
                   )}
 
-                  <input
-                    type="text"
-                    aria-label="Special Liturgy Sheet Title"
-                    disabled={isReadOnly}
-                    value={activeSchedule.title}
-                    onChange={(e) => {
-                      if (!guardWritable()) return;
-                      onSaveSchedule({
-                        ...activeSchedule,
-                        title: e.target.value,
-                        updatedAtIso: new Date().toISOString(),
-                      });
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedElement('title');
                     }}
-                    style={{
-                      fontSize: `${activeDesign.titleSizePx}px`,
-                      color: activeDesign.titleColor,
-                      fontFamily: headerFontCss,
-                      letterSpacing: titleLetterSpacing,
-                    }}
-                    className={`print:hidden w-full ${headerAlignCls} ${
-                      activeDesign.titleBold ? 'font-bold' : 'font-normal'
-                    } ${activeDesign.titleItalic ? 'italic' : ''} ${
-                      (activeDesign.titleTransform ?? 'uppercase') === 'uppercase'
-                        ? 'uppercase'
-                        : ''
-                    } ${
-                      activeDesign.titleUnderline
-                        ? 'underline underline-offset-4 decoration-[1.25px]'
-                        : ''
-                    } bg-transparent border border-transparent focus:outline-none ${
-                      isReadOnly
-                        ? 'cursor-default'
-                        : 'hover:border-slate-300/70 focus:border-slate-400'
-                    }`}
-                  />
-                  <h2
-                    className={`hidden print:block w-full ${headerAlignCls} ${
-                      activeDesign.titleBold ? 'font-bold' : 'font-normal'
-                    } ${activeDesign.titleItalic ? 'italic' : ''} ${
-                      (activeDesign.titleTransform ?? 'uppercase') === 'uppercase'
-                        ? 'uppercase'
-                        : ''
-                    } ${
-                      activeDesign.titleUnderline
-                        ? 'underline underline-offset-4 decoration-[1.25px]'
-                        : ''
-                    }`}
-                    style={{
-                      fontSize: `${activeDesign.titleSizePx}px`,
-                      color: activeDesign.titleColor,
-                      fontFamily: headerFontCss,
-                      letterSpacing: titleLetterSpacing,
-                    }}
+                    title="Clic para editar formato del título en la barra superior"
+                    className={`cursor-pointer px-1 -mx-1 ${activeRingCls('title')}`}
                   >
-                    {activeSchedule.title}
-                  </h2>
+                    <input
+                      type="text"
+                      aria-label="Special Liturgy Sheet Title"
+                      readOnly={isReadOnly}
+                      value={activeSchedule.title}
+                      onFocus={() => setSelectedElement('title')}
+                      onChange={(e) => {
+                        if (!guardWritable()) return;
+                        onSaveSchedule({
+                          ...activeSchedule,
+                          title: e.target.value,
+                          updatedAtIso: new Date().toISOString(),
+                        });
+                      }}
+                      style={{
+                        fontSize: `${activeDesign.titleSizePx}px`,
+                        color: activeDesign.titleColor,
+                        fontFamily: headerFontCss,
+                        letterSpacing: titleLetterSpacing,
+                      }}
+                      className={`print:hidden w-full ${headerAlignCls} ${
+                        activeDesign.titleBold ? 'font-bold' : 'font-normal'
+                      } ${activeDesign.titleItalic ? 'italic' : ''} ${
+                        (activeDesign.titleTransform ?? 'uppercase') === 'uppercase'
+                          ? 'uppercase'
+                          : ''
+                      } ${
+                        activeDesign.titleUnderline
+                          ? 'underline underline-offset-4 decoration-[1.25px]'
+                          : ''
+                      } bg-transparent border border-transparent focus:outline-none ${
+                        isReadOnly
+                          ? 'cursor-pointer'
+                          : 'hover:border-slate-300/70 focus:border-slate-400'
+                      }`}
+                    />
+                    <h2
+                      className={`hidden print:block w-full ${headerAlignCls} ${
+                        activeDesign.titleBold ? 'font-bold' : 'font-normal'
+                      } ${activeDesign.titleItalic ? 'italic' : ''} ${
+                        (activeDesign.titleTransform ?? 'uppercase') === 'uppercase'
+                          ? 'uppercase'
+                          : ''
+                      } ${
+                        activeDesign.titleUnderline
+                          ? 'underline underline-offset-4 decoration-[1.25px]'
+                          : ''
+                      }`}
+                      style={{
+                        fontSize: `${activeDesign.titleSizePx}px`,
+                        color: activeDesign.titleColor,
+                        fontFamily: headerFontCss,
+                        letterSpacing: titleLetterSpacing,
+                      }}
+                    >
+                      {activeSchedule.title}
+                    </h2>
+                  </div>
 
                   {/* Ornamental Divider Flourish */}
                   {activeDesign.flourishStyle === 'classic-cross' && (
@@ -3372,52 +3311,77 @@ export function SpecialMassesView({
                     </div>
                   )}
 
-                  {effectiveDocTabId === 'general' ? (
-                    <>
-                      <input
-                        type="text"
-                        aria-label="Special Liturgy Subtitle"
-                        disabled={isReadOnly}
-                        value={activeSchedule.subtitle}
-                        onChange={(e) => {
-                          if (!guardWritable()) return;
-                          onSaveSchedule({
-                            ...activeSchedule,
-                            subtitle: e.target.value,
-                            updatedAtIso: new Date().toISOString(),
-                          });
-                        }}
-                        style={{
-                          fontSize: `${activeDesign.subtitleSizePx}px`,
-                          color: activeDesign.subtitleColor,
-                        }}
-                        className={`print:hidden w-full ${headerAlignCls} italic bg-transparent border border-transparent focus:outline-none ${
-                          isReadOnly
-                            ? 'cursor-default'
-                            : 'hover:border-slate-300/70 focus:border-slate-400'
-                        }`}
-                      />
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedElement('subtitle');
+                    }}
+                    title="Clic para editar formato del subtítulo en la barra superior"
+                    className={`cursor-pointer px-1 -mx-1 ${activeRingCls('subtitle')}`}
+                  >
+                    {effectiveDocTabId === 'general' ? (
+                      <>
+                        <input
+                          type="text"
+                          aria-label="Special Liturgy Subtitle"
+                          readOnly={isReadOnly}
+                          value={activeSchedule.subtitle}
+                          onFocus={() => setSelectedElement('subtitle')}
+                          onChange={(e) => {
+                            if (!guardWritable()) return;
+                            onSaveSchedule({
+                              ...activeSchedule,
+                              subtitle: e.target.value,
+                              updatedAtIso: new Date().toISOString(),
+                            });
+                          }}
+                          style={{
+                            fontSize: `${activeDesign.subtitleSizePx}px`,
+                            color: activeDesign.subtitleColor,
+                            fontFamily: subtitleFontCss,
+                          }}
+                          className={`print:hidden w-full ${subtitleAlignCls} ${
+                            activeDesign.subtitleBold ? 'font-bold' : 'font-normal'
+                          } ${activeDesign.subtitleItalic ?? true ? 'italic' : ''} ${
+                            activeDesign.subtitleUnderline ? 'underline underline-offset-2' : ''
+                          } bg-transparent border border-transparent focus:outline-none ${
+                            isReadOnly
+                              ? 'cursor-pointer'
+                              : 'hover:border-slate-300/70 focus:border-slate-400'
+                          }`}
+                        />
+                        <p
+                          className={`hidden print:block w-full ${subtitleAlignCls} ${
+                            activeDesign.subtitleBold ? 'font-bold' : 'font-normal'
+                          } ${activeDesign.subtitleItalic ?? true ? 'italic' : ''} ${
+                            activeDesign.subtitleUnderline ? 'underline underline-offset-2' : ''
+                          }`}
+                          style={{
+                            fontSize: `${activeDesign.subtitleSizePx}px`,
+                            color: activeDesign.subtitleColor,
+                            fontFamily: subtitleFontCss,
+                          }}
+                        >
+                          {activeSchedule.subtitle}
+                        </p>
+                      </>
+                    ) : (
                       <p
-                        className={`hidden print:block w-full ${headerAlignCls} italic`}
+                        className={`w-full ${subtitleAlignCls} ${
+                          activeDesign.subtitleBold ? 'font-bold' : 'font-normal'
+                        } ${activeDesign.subtitleItalic ?? true ? 'italic' : ''} ${
+                          activeDesign.subtitleUnderline ? 'underline underline-offset-2' : ''
+                        }`}
                         style={{
                           fontSize: `${activeDesign.subtitleSizePx}px`,
                           color: activeDesign.subtitleColor,
+                          fontFamily: subtitleFontCss,
                         }}
                       >
-                        {activeSchedule.subtitle}
+                        {displayedSubtitle}
                       </p>
-                    </>
-                  ) : (
-                    <p
-                      className={`w-full ${headerAlignCls} italic`}
-                      style={{
-                        fontSize: `${activeDesign.subtitleSizePx}px`,
-                        color: activeDesign.subtitleColor,
-                      }}
-                    >
-                      {displayedSubtitle}
-                    </p>
-                  )}
+                    )}
+                  </div>
                 </div>
               );
 
@@ -3431,13 +3395,18 @@ export function SpecialMassesView({
                         : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2 pb-1">
+                    <div className={`flex items-center justify-between gap-2 pb-1 ${headingsAlignCls}`}>
                       <span
-                        className="font-bold underline underline-offset-4 decoration-[1.25px]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedElement('headings');
+                        }}
+                        title="Clic para editar formato de encabezados de sección"
+                        className={`flex-1 cursor-pointer ${headingsAlignCls} ${headingsWeightCls} ${headingsItalicCls} ${headingsUnderlineCls} ${activeRingCls('headings')}`}
                         style={{
                           fontSize: `${activeDesign.headingSizePx}px`,
                           color: sectionColor,
-                          fontFamily: headerFontCss,
+                          fontFamily: headingsFontCss,
                           textDecorationColor: activeDesign.accentColor,
                         }}
                       >
@@ -3589,11 +3558,16 @@ export function SpecialMassesView({
                   <div key="group" className="space-y-3">
                     <div className="flex items-center justify-between gap-2">
                       <span
-                        className="font-bold underline underline-offset-4 decoration-[1.25px]"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedElement('headings');
+                        }}
+                        title="Clic para editar formato de encabezados de sección"
+                        className={`cursor-pointer ${headingsWeightCls} ${headingsItalicCls} ${headingsUnderlineCls} ${activeRingCls('headings')}`}
                         style={{
                           fontSize: `${activeDesign.headingSizePx}px`,
                           color: sectionColor,
-                          fontFamily: headerFontCss,
+                          fontFamily: headingsFontCss,
                           textDecorationColor: activeDesign.accentColor,
                         }}
                       >
@@ -3762,15 +3736,19 @@ export function SpecialMassesView({
                   <div key="gifts" className="space-y-0.5">
                     <div className="grid grid-cols-12 items-center">
                       <span
-                        className="col-span-5 font-bold"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedElement('headings');
+                        }}
+                        className={`col-span-5 cursor-pointer ${headingsWeightCls} ${headingsItalicCls} ${activeRingCls('headings')}`}
                         style={{
-                          fontSize: `${Math.max(15, activeDesign.headingSizePx - 1)}px`,
+                          fontSize: `${Math.max(14, activeDesign.headingSizePx - 1)}px`,
                           color: sectionColor,
-                          fontFamily: headerFontCss,
+                          fontFamily: headingsFontCss,
                         }}
                       >
                         <span
-                          className="underline underline-offset-4 decoration-[1.25px]"
+                          className={headingsUnderlineCls}
                           style={{ textDecorationColor: activeDesign.accentColor }}
                         >
                           Gifts
@@ -3903,13 +3881,23 @@ export function SpecialMassesView({
               );
 
               const rightColumnElement = (
-                <div key="special-readers-col" className={`${rightColSpan} space-y-2`}>
+                <div
+                  key="special-readers-col"
+                  onClick={() => setSelectedElement('table')}
+                  className={`${rightColSpan} space-y-2 ${tableAlignCls} ${tableWeightCls} ${tableItalicCls} ${tableUnderlineCls} ${activeRingCls('table')}`}
+                  style={{ fontFamily: bodyFontCss, color: tableTextColor }}
+                >
                   <div
-                    className="text-left font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedElement('headings');
+                    }}
+                    title="Clic para editar formato de encabezados de sección"
+                    className={`cursor-pointer pb-1 ${headingsAlignCls} ${headingsWeightCls} ${headingsItalicCls} ${headingsUnderlineCls} ${activeRingCls('headings')}`}
                     style={{
                       fontSize: `${activeDesign.headingSizePx}px`,
                       color: sectionColor,
-                      fontFamily: headerFontCss,
+                      fontFamily: headingsFontCss,
                       textDecorationColor: activeDesign.accentColor,
                     }}
                   >
@@ -3924,7 +3912,7 @@ export function SpecialMassesView({
                           ? 'space-y-2'
                           : 'space-y-1'
                     }
-                    style={{ fontSize: `${activeDesign.bodySizePx}px` }}
+                    style={{ fontSize: `${tableTextSize}px` }}
                   >
                     {visibleDays.map((day) => {
                       const isFocused = focusedDay?.isoDate === day.isoDate;
@@ -3949,7 +3937,11 @@ export function SpecialMassesView({
                       return (
                         <div
                           key={day.isoDate}
-                          onClick={() => setFocusedDayIso(day.isoDate)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setFocusedDayIso(day.isoDate);
+                            setSelectedElement('table');
+                          }}
                           style={
                             isFocused
                               ? { backgroundColor: activeDesign.tableTintColor }
@@ -4111,8 +4103,9 @@ export function SpecialMassesView({
 
               const twoColumnBlock = (
                 <div
-                  className="grid grid-cols-12 gap-8 pt-3 items-start"
-                  style={{ fontSize: `${activeDesign.bodySizePx}px` }}
+                  onClick={() => setSelectedElement('table')}
+                  className={`grid grid-cols-12 gap-8 pt-3 items-start ${tableWeightCls} ${tableItalicCls} ${tableUnderlineCls}`}
+                  style={{ fontSize: `${tableTextSize}px`, fontFamily: bodyFontCss, color: tableTextColor }}
                 >
                   {activeDesign.swapColumns
                     ? [rightColumnElement, leftColumnElement]
@@ -4123,29 +4116,36 @@ export function SpecialMassesView({
               const dailyMatrixBlock =
                 !isSingleDayView && showDailyMatrix ? (
                   <div
-                    className="pt-4 border-t space-y-2"
-                    style={{ borderColor: activeDesign.borderColor }}
+                    onClick={() => setSelectedElement('table')}
+                    className={`pt-4 border-t space-y-2 cursor-pointer ${activeRingCls('table')}`}
+                    style={{ borderColor: activeDesign.borderColor, fontFamily: bodyFontCss }}
                   >
                     <div
-                      className="font-bold text-center underline underline-offset-4 decoration-[1px]"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedElement('headings');
+                      }}
+                      className={`${headingsAlignCls} ${headingsWeightCls} ${headingsItalicCls} ${headingsUnderlineCls} ${activeRingCls('headings')}`}
                       style={{
-                        fontSize: `${Math.max(14, activeDesign.bodySizePx)}px`,
+                        fontSize: `${Math.max(14, activeDesign.headingSizePx - 1)}px`,
                         color: sectionColor,
-                        fontFamily: headerFontCss,
+                        fontFamily: headingsFontCss,
                         textDecorationColor: activeDesign.accentColor,
                       }}
                     >
                       Daily Assignments by Group (Acolytes, Readers &amp; Gifts)
                     </div>
                     <table
-                      className={`w-full border-collapse text-[12.5px] leading-snug ${
+                      className={`w-full border-collapse leading-snug ${tableAlignCls} ${tableWeightCls} ${tableItalicCls} ${tableUnderlineCls} ${
                         activeDesign.showMatrixBorder ? 'border' : ''
                       }`}
-                      style={
-                        activeDesign.showMatrixBorder
+                      style={{
+                        fontSize: `${Math.max(11, tableTextSize - 1)}px`,
+                        color: tableTextColor,
+                        ...(activeDesign.showMatrixBorder
                           ? { borderColor: activeDesign.borderColor }
-                          : undefined
-                      }
+                          : {}),
+                      }}
                     >
                       <thead>
                         <tr
@@ -4368,13 +4368,25 @@ export function SpecialMassesView({
                 ) : null;
 
               const notesBlock = (
-                <div className={`pt-4 space-y-2 ${notesAlignCls}`}>
+                <div
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedElement('notes');
+                  }}
+                  title="Clic para editar formato de las notas en la barra superior"
+                  className={`pt-4 space-y-2 cursor-pointer px-1 -mx-1 ${notesAlignCls} ${activeRingCls('notes')}`}
+                >
                   <div
-                    className="font-bold"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedElement('headings');
+                    }}
+                    className={`cursor-pointer ${headingsAlignCls} ${headingsWeightCls} ${headingsItalicCls} ${headingsUnderlineCls} ${activeRingCls('headings')}`}
                     style={{
                       fontSize: `${activeDesign.headingSizePx}px`,
                       color: sectionColor,
-                      fontFamily: headerFontCss,
+                      fontFamily: headingsFontCss,
+                      textDecorationColor: activeDesign.accentColor,
                     }}
                   >
                     Notes
@@ -4384,6 +4396,7 @@ export function SpecialMassesView({
                     readOnly={isReadOnly}
                     rows={Math.max(3, activeSchedule.notes.split('\n').length + 1)}
                     value={activeSchedule.notes}
+                    onFocus={() => setSelectedElement('notes')}
                     onChange={(e) => {
                       if (!guardWritable()) return;
                       onSaveSchedule({
@@ -4393,20 +4406,22 @@ export function SpecialMassesView({
                       });
                     }}
                     style={{
-                      fontSize: `${Math.max(13, activeDesign.bodySizePx)}px`,
-                      color: activeDesign.textColor,
+                      fontSize: `${Math.max(11, notesTextSize)}px`,
+                      color: notesTextColor,
+                      fontFamily: notesFontCss,
                     }}
-                    className={`print:hidden w-full ${notesAlignCls} leading-relaxed bg-transparent border border-transparent focus:outline-none resize-none ${
+                    className={`print:hidden w-full ${notesAlignCls} ${notesWeightCls} ${notesItalicCls} ${notesUnderlineCls} leading-relaxed bg-transparent border border-transparent focus:outline-none resize-none ${
                       isReadOnly
-                        ? 'cursor-default'
+                        ? 'cursor-pointer'
                         : 'hover:border-slate-300/70 focus:border-slate-400'
                     }`}
                   />
                   <div
-                    className={`hidden print:block w-full ${notesAlignCls} leading-relaxed whitespace-pre-wrap`}
+                    className={`hidden print:block w-full ${notesAlignCls} ${notesWeightCls} ${notesItalicCls} ${notesUnderlineCls} leading-relaxed whitespace-pre-wrap`}
                     style={{
-                      fontSize: `${Math.max(13, activeDesign.bodySizePx)}px`,
-                      color: activeDesign.textColor,
+                      fontSize: `${Math.max(11, notesTextSize)}px`,
+                      color: notesTextColor,
+                      fontFamily: notesFontCss,
                     }}
                   >
                     {activeSchedule.notes}
@@ -4415,7 +4430,7 @@ export function SpecialMassesView({
                     <p
                       className={`font-bold pt-1 ${headerAlignCls}`}
                       style={{
-                        fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
+                        fontSize: `${Math.max(12, notesTextSize - 1)}px`,
                         color: activeDesign.subtitleColor,
                         fontFamily: headerFontCss,
                       }}
@@ -4462,7 +4477,7 @@ export function SpecialMassesView({
                   }}
                 >
                   <div
-                    className={`min-w-[680px] max-w-[860px] mx-auto ${
+                    className={`min-w-[600px] max-w-[820px] mx-auto ${
                       activeDesign.density === 'compact'
                         ? 'space-y-3.5'
                         : activeDesign.density === 'airy'
@@ -4484,6 +4499,30 @@ export function SpecialMassesView({
           </>
         )}
       </div>
+
+      {/* 2. Panel lateral derecho de Temas y Estilo (estilo Slides / Canva) */}
+      {sidebarOpen && activeSchedule && (
+        <SpecialMassThemesSidebar
+          design={activeDesign}
+          activePresetId={activePresetId}
+          designHistory={designHistory}
+          scheduleTitle={activeSchedule.title}
+          daysCount={activeSchedule.days.length}
+          presets={designPresets}
+          readOnly={designReadOnly}
+          isGuestMode={isGuestMode}
+          guestOwnedPresetIds={guestOwnedPresetIds}
+          onUnlockReadOnly={handleUnlockEdit}
+          onChangeDesign={(nextDesign, presetId, reason) =>
+            updateScheduleDesign(nextDesign, presetId, reason)
+          }
+          onSavePreset={onSaveDesignPreset}
+          onDeletePreset={onDeleteDesignPreset}
+          onRestoreVersion={handleRestoreDesignVersion}
+          onSaveCheckpoint={handleSaveDesignCheckpoint}
+          onNotify={onNotify}
+        />
+      )}
       </div>
     </div>
   );

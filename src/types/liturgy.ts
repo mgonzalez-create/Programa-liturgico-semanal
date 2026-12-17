@@ -251,8 +251,9 @@ export type ScheduleLeftSectionKey =
   | 'crossBearer'
   | 'eucharisticHour';
 export type SpecialLeftSectionKey = 'homily' | 'group' | 'gifts';
-export type SheetTextAlign = 'left' | 'center' | 'right';
+export type SheetTextAlign = 'left' | 'center' | 'right' | 'justify';
 export type SheetColumnRatio = '50-50' | '42-58' | '58-42' | '35-65';
+export type DesignElementTarget = 'title' | 'subtitle' | 'headings' | 'table' | 'notes';
 
 export interface DesignVersionEntry {
   id: string;
@@ -294,6 +295,30 @@ export interface SpecialMassDesignConfig {
   letterSpacing?: 'tight' | 'normal' | 'wide' | 'wider';
   headerAlign?: SheetTextAlign;
   notesAlign?: SheetTextAlign;
+  // Per-element direct editing formatting (Docs / Slides style)
+  subtitleFontFamily?: SpecialMassFontFamily;
+  subtitleBold?: boolean;
+  subtitleItalic?: boolean;
+  subtitleUnderline?: boolean;
+  subtitleAlign?: SheetTextAlign;
+  headingsFontFamily?: SpecialMassFontFamily;
+  headingsBold?: boolean;
+  headingsItalic?: boolean;
+  headingsUnderline?: boolean;
+  headingsAlign?: SheetTextAlign;
+  tableFontFamily?: SpecialMassFontFamily;
+  tableSizePx?: number;
+  tableBold?: boolean;
+  tableItalic?: boolean;
+  tableUnderline?: boolean;
+  tableAlign?: SheetTextAlign;
+  tableTextColor?: string;
+  notesFontFamily?: SpecialMassFontFamily;
+  notesSizePx?: number;
+  notesBold?: boolean;
+  notesItalic?: boolean;
+  notesUnderline?: boolean;
+  notesColor?: string;
   borderRadiusPx?: number;
   paperPaddingScale?: 'compact' | 'normal' | 'wide';
   columnRatio?: SheetColumnRatio;

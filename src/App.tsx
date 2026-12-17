@@ -6,6 +6,7 @@ import { CongregationCalendarView } from './components/CongregationCalendarView'
 import { ExemptionGroupsPanel } from './components/ExemptionGroupsPanel';
 import { ImportSchedulesModal } from './components/ImportSchedulesModal';
 import { LoginScreen } from './components/LoginScreen';
+import { LiturgyGuideView } from './components/LiturgyGuideView';
 import { PriestsView } from './components/PriestsView';
 import { ReadersView } from './components/ReadersView';
 import { RosterView } from './components/RosterView';
@@ -105,6 +106,7 @@ type NavTab =
   | 'calendar'
   | 'special_masses'
   | 'lc_calendar'
+  | 'liturgy_guide'
   | 'readers'
   | 'rules'
   | 'roster'
@@ -126,6 +128,7 @@ const LS_KEYS = {
   specialFolders: 'ordo_special_folders_v1',
   specialMasses: 'ordo_special_masses_v1',
   specialDesigns: 'ordo_special_designs_v1',
+  specialGlobalDesign: 'ordo_special_global_design_v1',
   importedSources: 'ordo_imported_sources_v1',
   deletedIds: 'ordo_deleted_ids_v1',
   workspaceUpdatedAt: 'ordo_workspace_updated_at_v1',
@@ -644,6 +647,7 @@ interface GuestDesignStore {
   presets: SpecialMassDesignPreset[];
   weeklyDesigns: Record<string, GuestDesignEntry>;
   specialDesigns: Record<string, GuestDesignEntry>;
+  specialGlobalDesign?: GuestDesignEntry | null;
 }
 
 function loadGuestDesignStore(): GuestDesignStore {
@@ -654,6 +658,10 @@ function loadGuestDesignStore(): GuestDesignStore {
       raw.weeklyDesigns && typeof raw.weeklyDesigns === 'object' ? raw.weeklyDesigns : {},
     specialDesigns:
       raw.specialDesigns && typeof raw.specialDesigns === 'object' ? raw.specialDesigns : {},
+    specialGlobalDesign:
+      raw.specialGlobalDesign && typeof raw.specialGlobalDesign === 'object'
+        ? raw.specialGlobalDesign
+        : null,
   };
 }
 
@@ -690,6 +698,17 @@ export default function App() {
   useEffect(() => {
     safeSetLocal(GUEST_DESIGNS_LS_KEY, JSON.stringify(guestDesigns));
   }, [guestDesigns]);
+  const [specialGlobalDesignEntry, setSpecialGlobalDesignEntry] =
+    useState<GuestDesignEntry | null>(() =>
+      loadLocal<GuestDesignEntry | null>(LS_KEYS.specialGlobalDesign, null),
+    );
+  useEffect(() => {
+    if (specialGlobalDesignEntry === null) return;
+    safeSetLocal(
+      LS_KEYS.specialGlobalDesign,
+      JSON.stringify(specialGlobalDesignEntry),
+    );
+  }, [specialGlobalDesignEntry]);
   const [activeTab, setActiveTab] = useState<NavTab>('calendar');
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -2607,21 +2626,31 @@ export default function App() {
     [guestDesigns.presets],
   );
 
-  const displayedWeeklySchedule = useMemo(() => {
-    if (!isGuestMode) return activeSchedule;
-    if (!Object.prototype.hasOwnProperty.call(guestDesigns.weeklyDesigns, activeSchedule.id)) {
-      return activeSchedule;
-    }
-    const entry = guestDesigns.weeklyDesigns[activeSchedule.id];
-    return {
+  // Schedule strictly keeps its fixed original format across all views
+  const displayedWeeklySchedule = useMemo(
+    () => ({
       ...activeSchedule,
-      design: entry.design,
-      designPresetId: entry.designPresetId,
-      designHistory: entry.designHistory,
-    };
-  }, [isGuestMode, activeSchedule, guestDesigns.weeklyDesigns]);
+      design: undefined,
+      designPresetId: undefined,
+      designHistory: undefined,
+    }),
+    [activeSchedule],
+  );
+
+  const activeSpecialGlobalEntry = useMemo(
+    () => (isGuestMode ? (guestDesigns.specialGlobalDesign ?? null) : specialGlobalDesignEntry),
+    [isGuestMode, guestDesigns.specialGlobalDesign, specialGlobalDesignEntry],
+  );
 
   const displayedSpecialMasses = useMemo(() => {
+    if (activeSpecialGlobalEntry) {
+      return specialMasses.map((s) => ({
+        ...s,
+        design: activeSpecialGlobalEntry.design,
+        designPresetId: activeSpecialGlobalEntry.designPresetId,
+        designHistory: activeSpecialGlobalEntry.designHistory,
+      }));
+    }
     if (!isGuestMode) return specialMasses;
     return specialMasses.map((s) => {
       if (!Object.prototype.hasOwnProperty.call(guestDesigns.specialDesigns, s.id)) {
@@ -2635,7 +2664,7 @@ export default function App() {
         designHistory: entry.designHistory,
       };
     });
-  }, [isGuestMode, specialMasses, guestDesigns.specialDesigns]);
+  }, [activeSpecialGlobalEntry, isGuestMode, specialMasses, guestDesigns.specialDesigns]);
 
   const weeklyErrorCount = useMemo(
     () => violations.filter((v) => v.severity === 'error').length,
@@ -2672,6 +2701,7 @@ export default function App() {
                 { id: 'calendar', label: 'Schedule' },
                 { id: 'special_masses', label: 'Special Masses' },
                 { id: 'lc_calendar', label: 'LC Calendar' },
+                { id: 'liturgy_guide', label: 'Guía Litúrgica' },
                 { id: 'readers', label: 'Readers' },
                 { id: 'rules', label: 'Rules' },
                 { id: 'roster', label: 'Brothers' },
@@ -3664,256 +3694,9 @@ export default function App() {
                 }}
                 isSavedSchedule={isSavedOrHistorical}
                 readOnly={isReadOnlySchedule}
-                canEditDesign={isGuestMode ? true : !isReadOnlySchedule}
-                isGuestMode={isGuestMode}
-                guestOwnedPresetIds={isGuestMode ? guestOwnedPresetIds : []}
                 hasUnsavedChanges={hasUnsavedChanges}
                 onUnlockEdit={handleUnlockEdit}
                 onCancelEdit={handleCancelReadOnlyEdit}
-                designPresets={displayedSpecialDesignPresets}
-                onSaveDesignPreset={handleSaveSpecialDesignPreset}
-                onDeleteDesignPreset={handleDeleteSpecialDesignPreset}
-                onChangeDesign={(nextDesign, presetId, reason) => {
-                  const cleanReason = reason?.trim() || 'Cambio de diseño';
-                  const coalesceMs =
-                    cleanReason === 'Edición manual' || cleanReason === 'Edición en barra'
-                      ? 4000
-                      : 0;
-                  if (isGuestMode) {
-                    const schedId = activeSchedule.id;
-                    setGuestDesigns((prev) => {
-                      const existingEntry = prev.weeklyDesigns[schedId];
-                      const currentDesign = existingEntry
-                        ? existingEntry.design
-                        : activeSchedule.design;
-                      const currentPresetId = existingEntry
-                        ? existingEntry.designPresetId
-                        : activeSchedule.designPresetId;
-                      const currentHistory = existingEntry
-                        ? existingEntry.designHistory
-                        : activeSchedule.designHistory;
-                      if (
-                        areDesignsEqual(currentDesign, nextDesign) &&
-                        currentPresetId === presetId
-                      ) {
-                        return prev;
-                      }
-                      const snapshotLabel = currentDesign
-                        ? `Antes de: ${cleanReason}`
-                        : 'Original clásico';
-                      const nextHistory = pushDesignHistorySnapshot(
-                        currentHistory,
-                        currentDesign,
-                        currentPresetId,
-                        snapshotLabel,
-                        coalesceMs,
-                      );
-                      return {
-                        ...prev,
-                        weeklyDesigns: {
-                          ...prev.weeklyDesigns,
-                          [schedId]: {
-                            design: cloneDesignConfig(nextDesign),
-                            designPresetId: presetId,
-                            designHistory: nextHistory,
-                          },
-                        },
-                      };
-                    });
-                    return;
-                  }
-                  if (isReadOnlySchedule) {
-                    showToast('Documento en solo lectura. Pulsa "Editar" para cambiar el diseño.');
-                    return;
-                  }
-                  setActiveSchedule((prev) => {
-                    if (areDesignsEqual(prev.design, nextDesign) && prev.designPresetId === presetId) {
-                      return prev;
-                    }
-                    const snapshotLabel = prev.design
-                      ? `Antes de: ${cleanReason}`
-                      : 'Original clásico';
-                    const nextHistory = pushDesignHistorySnapshot(
-                      prev.designHistory,
-                      prev.design,
-                      prev.designPresetId,
-                      snapshotLabel,
-                      coalesceMs,
-                    );
-                    return {
-                      ...prev,
-                      design: cloneDesignConfig(nextDesign),
-                      designPresetId: presetId,
-                      designHistory: nextHistory,
-                    };
-                  });
-                }}
-                onUndoDesign={() => {
-                  if (isGuestMode) {
-                    const schedId = activeSchedule.id;
-                    setGuestDesigns((prev) => {
-                      const existingEntry = prev.weeklyDesigns[schedId];
-                      const history =
-                        (existingEntry
-                          ? existingEntry.designHistory
-                          : activeSchedule.designHistory) ?? [];
-                      if (history.length === 0) return prev;
-                      const [target, ...rest] = history;
-                      return {
-                        ...prev,
-                        weeklyDesigns: {
-                          ...prev.weeklyDesigns,
-                          [schedId]: {
-                            design: cloneDesignConfig(target.design),
-                            designPresetId: target.designPresetId,
-                            designHistory: rest,
-                          },
-                        },
-                      };
-                    });
-                    showToast('Tu diseño personal revertido a la versión anterior.');
-                    return;
-                  }
-                  if (isReadOnlySchedule) {
-                    showToast('Documento en solo lectura. Pulsa "Editar" para deshacer cambios.');
-                    return;
-                  }
-                  setActiveSchedule((prev) => {
-                    const history = prev.designHistory ?? [];
-                    if (history.length === 0) return prev;
-                    const [target, ...rest] = history;
-                    return {
-                      ...prev,
-                      design: cloneDesignConfig(target.design),
-                      designPresetId: target.designPresetId,
-                      designHistory: rest,
-                    };
-                  });
-                  showToast('Diseño revertido a la versión anterior.');
-                }}
-                onRestoreDesignVersion={(versionId) => {
-                  if (isGuestMode) {
-                    const schedId = activeSchedule.id;
-                    let restoredLabel = '';
-                    setGuestDesigns((prev) => {
-                      const existingEntry = prev.weeklyDesigns[schedId];
-                      const currentDesign = existingEntry
-                        ? existingEntry.design
-                        : activeSchedule.design;
-                      const currentPresetId = existingEntry
-                        ? existingEntry.designPresetId
-                        : activeSchedule.designPresetId;
-                      const currentHistory =
-                        (existingEntry
-                          ? existingEntry.designHistory
-                          : activeSchedule.designHistory) ?? [];
-                      const target = currentHistory.find((v) => v.id === versionId);
-                      if (!target) return prev;
-                      restoredLabel = target.label;
-                      const nextHistory = pushDesignHistorySnapshot(
-                        currentHistory,
-                        currentDesign,
-                        currentPresetId,
-                        currentDesign ? 'Antes de restaurar versión' : 'Original clásico',
-                        0,
-                      );
-                      return {
-                        ...prev,
-                        weeklyDesigns: {
-                          ...prev.weeklyDesigns,
-                          [schedId]: {
-                            design: cloneDesignConfig(target.design),
-                            designPresetId: target.designPresetId,
-                            designHistory: nextHistory,
-                          },
-                        },
-                      };
-                    });
-                    if (restoredLabel) {
-                      showToast(`Versión "${restoredLabel}" restaurada en Tus Diseños.`);
-                    }
-                    return;
-                  }
-                  if (isReadOnlySchedule) {
-                    showToast('Documento en solo lectura. Pulsa "Editar" para restaurar versiones.');
-                    return;
-                  }
-                  let restoredLabel = '';
-                  setActiveSchedule((prev) => {
-                    const target = (prev.designHistory ?? []).find((v) => v.id === versionId);
-                    if (!target) return prev;
-                    restoredLabel = target.label;
-                    const nextHistory = pushDesignHistorySnapshot(
-                      prev.designHistory,
-                      prev.design,
-                      prev.designPresetId,
-                      prev.design ? 'Antes de restaurar versión' : 'Original clásico',
-                      0,
-                    );
-                    return {
-                      ...prev,
-                      design: cloneDesignConfig(target.design),
-                      designPresetId: target.designPresetId,
-                      designHistory: nextHistory,
-                    };
-                  });
-                  if (restoredLabel) {
-                    showToast(`Versión "${restoredLabel}" restaurada.`);
-                  }
-                }}
-                onSaveDesignCheckpoint={(label) => {
-                  const clean = label?.trim() || 'Punto guardado manualmente';
-                  if (isGuestMode) {
-                    const schedId = activeSchedule.id;
-                    setGuestDesigns((prev) => {
-                      const existingEntry = prev.weeklyDesigns[schedId];
-                      const currentDesign = existingEntry
-                        ? existingEntry.design
-                        : activeSchedule.design;
-                      const currentPresetId = existingEntry
-                        ? existingEntry.designPresetId
-                        : activeSchedule.designPresetId;
-                      const currentHistory = existingEntry
-                        ? existingEntry.designHistory
-                        : activeSchedule.designHistory;
-                      return {
-                        ...prev,
-                        weeklyDesigns: {
-                          ...prev.weeklyDesigns,
-                          [schedId]: {
-                            design: cloneDesignConfig(currentDesign),
-                            designPresetId: currentPresetId,
-                            designHistory: pushDesignHistorySnapshot(
-                              currentHistory,
-                              currentDesign,
-                              currentPresetId,
-                              clean,
-                              0,
-                            ),
-                          },
-                        },
-                      };
-                    });
-                    showToast(`Versión "${clean}" guardada en Tus Diseños.`);
-                    return;
-                  }
-                  if (isReadOnlySchedule) {
-                    showToast('Documento en solo lectura. Pulsa "Editar" para guardar versiones.');
-                    return;
-                  }
-                  setActiveSchedule((prev) => ({
-                    ...prev,
-                    designHistory: pushDesignHistorySnapshot(
-                      prev.designHistory,
-                      prev.design,
-                      prev.designPresetId,
-                      clean,
-                      0,
-                    ),
-                  }));
-                  showToast(`Versión "${clean}" guardada en el historial.`);
-                }}
-                onNotify={showToast}
                 onChangeAcolyte={handleChangeMassAcolyte}
                 onChangeMassPriest={(slotId, priestName) => {
                   if (isReadOnlySchedule) return;
@@ -4136,6 +3919,8 @@ export default function App() {
           />
         )}
 
+        {activeTab === 'liturgy_guide' && <LiturgyGuideView />}
+
         {activeTab === 'rules' && (
           <RulesView
             rules={rules}
@@ -4332,6 +4117,258 @@ export default function App() {
             designPresets={displayedSpecialDesignPresets}
             isGuestMode={isGuestMode}
             guestOwnedPresetIds={isGuestMode ? guestOwnedPresetIds : []}
+            globalDesign={activeSpecialGlobalEntry?.design}
+            globalPresetId={activeSpecialGlobalEntry?.designPresetId}
+            globalDesignHistory={activeSpecialGlobalEntry?.designHistory}
+            onGlobalUpdateDesign={(nextDesign, presetId, reason) => {
+              const cleanReason = reason?.trim() || 'Cambio de estilo';
+              const coalesceMs =
+                cleanReason === 'Edición en barra' ||
+                cleanReason === 'Edición de detalles'
+                  ? 3500
+                  : 0;
+              if (isGuestMode) {
+                setGuestDesigns((prev) => {
+                  const seedSched = specialMasses[0];
+                  const baseEntry = prev.specialGlobalDesign ?? {
+                    design: seedSched?.design,
+                    designPresetId: seedSched?.designPresetId,
+                    designHistory: seedSched?.designHistory,
+                  };
+                  if (
+                    prev.specialGlobalDesign &&
+                    areDesignsEqual(baseEntry.design, nextDesign) &&
+                    baseEntry.designPresetId === presetId
+                  ) {
+                    return prev;
+                  }
+                  const snapshotLabel = baseEntry.design
+                    ? `Antes de: ${cleanReason}`
+                    : 'Plantilla base';
+                  const nextHistory = pushDesignHistorySnapshot(
+                    baseEntry.designHistory,
+                    baseEntry.design,
+                    baseEntry.designPresetId,
+                    snapshotLabel,
+                    coalesceMs,
+                  );
+                  return {
+                    ...prev,
+                    specialGlobalDesign: {
+                      design: nextDesign ? cloneDesignConfig(nextDesign) : undefined,
+                      designPresetId: presetId,
+                      designHistory: nextHistory,
+                    },
+                  };
+                });
+                return;
+              }
+              const seedSched = specialMasses[0];
+              const baseEntry: GuestDesignEntry = specialGlobalDesignEntry ?? {
+                design: seedSched?.design,
+                designPresetId: seedSched?.designPresetId,
+                designHistory: seedSched?.designHistory,
+              };
+              if (
+                specialGlobalDesignEntry &&
+                areDesignsEqual(baseEntry.design, nextDesign) &&
+                baseEntry.designPresetId === presetId
+              ) {
+                return;
+              }
+              const snapshotLabel = baseEntry.design
+                ? `Antes de: ${cleanReason}`
+                : 'Plantilla base';
+              const nextHistory = pushDesignHistorySnapshot(
+                baseEntry.designHistory,
+                baseEntry.design,
+                baseEntry.designPresetId,
+                snapshotLabel,
+                coalesceMs,
+              );
+              const clonedNext = nextDesign ? cloneDesignConfig(nextDesign) : undefined;
+              const nextEntry: GuestDesignEntry = {
+                design: clonedNext,
+                designPresetId: presetId,
+                designHistory: nextHistory,
+              };
+              setSpecialGlobalDesignEntry(nextEntry);
+              const nextMasses = specialMasses.map((s) => ({
+                ...s,
+                design: clonedNext ? cloneDesignConfig(clonedNext) : undefined,
+                designPresetId: presetId,
+                designHistory: nextHistory,
+              }));
+              setSpecialMasses(nextMasses);
+              void persistWorkspaceEverywhere({ specialMasses: nextMasses }, false);
+            }}
+            onGlobalUndoDesign={() => {
+              if (isGuestMode) {
+                setGuestDesigns((prev) => {
+                  const history =
+                    prev.specialGlobalDesign?.designHistory ??
+                    specialMasses[0]?.designHistory ??
+                    [];
+                  if (history.length === 0) return prev;
+                  const [target, ...rest] = history;
+                  return {
+                    ...prev,
+                    specialGlobalDesign: {
+                      design: target.design ? cloneDesignConfig(target.design) : undefined,
+                      designPresetId: target.designPresetId,
+                      designHistory: rest,
+                    },
+                  };
+                });
+                showToast('Tema global revertido a la versión anterior.');
+                return;
+              }
+              const history =
+                specialGlobalDesignEntry?.designHistory ??
+                specialMasses[0]?.designHistory ??
+                [];
+              if (history.length === 0) return;
+              const [target, ...rest] = history;
+              const clonedTarget = target.design ? cloneDesignConfig(target.design) : undefined;
+              const nextEntry: GuestDesignEntry = {
+                design: clonedTarget,
+                designPresetId: target.designPresetId,
+                designHistory: rest,
+              };
+              setSpecialGlobalDesignEntry(nextEntry);
+              const nextMasses = specialMasses.map((s) => ({
+                ...s,
+                design: clonedTarget ? cloneDesignConfig(clonedTarget) : undefined,
+                designPresetId: target.designPresetId,
+                designHistory: rest,
+              }));
+              setSpecialMasses(nextMasses);
+              void persistWorkspaceEverywhere({ specialMasses: nextMasses }, false);
+              showToast('Tema global revertido a la versión anterior.');
+            }}
+            onGlobalRestoreDesignVersion={(versionId) => {
+              if (isGuestMode) {
+                let restoredLabel = '';
+                setGuestDesigns((prev) => {
+                  const seedSched = specialMasses[0];
+                  const baseEntry = prev.specialGlobalDesign ?? {
+                    design: seedSched?.design,
+                    designPresetId: seedSched?.designPresetId,
+                    designHistory: seedSched?.designHistory,
+                  };
+                  const history = baseEntry.designHistory ?? [];
+                  const target = history.find((v) => v.id === versionId);
+                  if (!target) return prev;
+                  restoredLabel = target.label;
+                  const nextHistory = pushDesignHistorySnapshot(
+                    history,
+                    baseEntry.design,
+                    baseEntry.designPresetId,
+                    baseEntry.design ? 'Antes de restaurar versión' : 'Plantilla base',
+                    0,
+                  );
+                  return {
+                    ...prev,
+                    specialGlobalDesign: {
+                      design: target.design ? cloneDesignConfig(target.design) : undefined,
+                      designPresetId: target.designPresetId,
+                      designHistory: nextHistory,
+                    },
+                  };
+                });
+                if (restoredLabel) {
+                  showToast(`Versión "${restoredLabel}" restaurada en Misas Especiales.`);
+                }
+                return;
+              }
+              const seedSched = specialMasses[0];
+              const baseEntry: GuestDesignEntry = specialGlobalDesignEntry ?? {
+                design: seedSched?.design,
+                designPresetId: seedSched?.designPresetId,
+                designHistory: seedSched?.designHistory,
+              };
+              const history = baseEntry.designHistory ?? [];
+              const target = history.find((v) => v.id === versionId);
+              if (!target) return;
+              const nextHistory = pushDesignHistorySnapshot(
+                history,
+                baseEntry.design,
+                baseEntry.designPresetId,
+                baseEntry.design ? 'Antes de restaurar versión' : 'Plantilla base',
+                0,
+              );
+              const clonedTarget = target.design ? cloneDesignConfig(target.design) : undefined;
+              const nextEntry: GuestDesignEntry = {
+                design: clonedTarget,
+                designPresetId: target.designPresetId,
+                designHistory: nextHistory,
+              };
+              setSpecialGlobalDesignEntry(nextEntry);
+              const nextMasses = specialMasses.map((s) => ({
+                ...s,
+                design: clonedTarget ? cloneDesignConfig(clonedTarget) : undefined,
+                designPresetId: target.designPresetId,
+                designHistory: nextHistory,
+              }));
+              setSpecialMasses(nextMasses);
+              void persistWorkspaceEverywhere({ specialMasses: nextMasses }, false);
+              showToast(`Versión "${target.label}" restaurada en Misas Especiales.`);
+            }}
+            onGlobalSaveDesignCheckpoint={(label) => {
+              const clean = label?.trim() || 'Versión guardada';
+              if (isGuestMode) {
+                setGuestDesigns((prev) => {
+                  const seedSched = specialMasses[0];
+                  const baseEntry = prev.specialGlobalDesign ?? {
+                    design: seedSched?.design,
+                    designPresetId: seedSched?.designPresetId,
+                    designHistory: seedSched?.designHistory,
+                  };
+                  return {
+                    ...prev,
+                    specialGlobalDesign: {
+                      design: baseEntry.design ? cloneDesignConfig(baseEntry.design) : undefined,
+                      designPresetId: baseEntry.designPresetId,
+                      designHistory: pushDesignHistorySnapshot(
+                        baseEntry.designHistory,
+                        baseEntry.design,
+                        baseEntry.designPresetId,
+                        clean,
+                        0,
+                      ),
+                    },
+                  };
+                });
+                showToast(`Versión "${clean}" guardada en Tus Diseños.`);
+                return;
+              }
+              const seedSched = specialMasses[0];
+              const baseEntry: GuestDesignEntry = specialGlobalDesignEntry ?? {
+                design: seedSched?.design,
+                designPresetId: seedSched?.designPresetId,
+                designHistory: seedSched?.designHistory,
+              };
+              const nextHistory = pushDesignHistorySnapshot(
+                baseEntry.designHistory,
+                baseEntry.design,
+                baseEntry.designPresetId,
+                clean,
+                0,
+              );
+              const nextEntry: GuestDesignEntry = {
+                design: baseEntry.design ? cloneDesignConfig(baseEntry.design) : undefined,
+                designPresetId: baseEntry.designPresetId,
+                designHistory: nextHistory,
+              };
+              setSpecialGlobalDesignEntry(nextEntry);
+              const nextMasses = specialMasses.map((s) => ({
+                ...s,
+                designHistory: nextHistory,
+              }));
+              setSpecialMasses(nextMasses);
+              void persistWorkspaceEverywhere({ specialMasses: nextMasses }, false);
+              showToast(`Versión "${clean}" guardada en el historial global.`);
+            }}
             onSaveDesignPreset={handleSaveSpecialDesignPreset}
             onDeleteDesignPreset={handleDeleteSpecialDesignPreset}
             onGuestUpdateDesign={(scheduleId, nextDesign, presetId, reason) => {

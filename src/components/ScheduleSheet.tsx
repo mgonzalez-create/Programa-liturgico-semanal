@@ -4,30 +4,17 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
-  History,
-  LayoutGrid,
   Lock,
-  Palette,
   Pencil,
   Printer,
-  RotateCcw,
-  SlidersHorizontal,
-  Sparkles,
-  Undo2,
   Unlock,
-  Wand2,
 } from 'lucide-react';
-import { ReactNode, useState } from 'react';
+import { useState } from 'react';
 import {
   Brother,
   ChapelSlot,
   LiturgicalRule,
   Priest,
-  ScheduleLeftSectionKey,
-  SheetColumnRatio,
-  SheetTextAlign,
-  SpecialMassDesignConfig,
-  SpecialMassDesignPreset,
   WeeklySchedule,
 } from '../types/liturgy';
 import { formatHomilyDateLabel, getLiturgicalWeekInfo } from '../utils/liturgicalCalendar';
@@ -40,21 +27,11 @@ import {
   sortHumanistsForEucharisticHour,
 } from '../utils/schedulerEngine';
 import {
-  createDefaultDesignConfig,
-  DEFAULT_SCHEDULE_LEFT_ORDER,
-  generateOfflineLiturgicalDesign,
-  getFontCssStack,
-} from '../utils/specialMassDesign';
-import {
   buildTemplateMatrix,
   downloadScheduleCsv,
   downloadScheduleXlsx,
   matrixToTsv,
 } from '../utils/spreadsheetExport';
-import {
-  SpecialMassDesignEditor,
-  SpecialMassFormatToolbar,
-} from './SpecialMassDesignEditor';
 
 interface ScheduleSheetProps {
   schedule: WeeklySchedule;
@@ -83,29 +60,10 @@ interface ScheduleSheetProps {
   onToggleManualOverride: () => void;
   isSavedSchedule?: boolean;
   readOnly?: boolean;
-  canEditDesign?: boolean;
   isGuestMode?: boolean;
-  guestOwnedPresetIds?: string[];
   hasUnsavedChanges?: boolean;
   onUnlockEdit?: () => void;
   onCancelEdit?: () => void;
-  designPresets?: SpecialMassDesignPreset[];
-  onSaveDesignPreset?: (
-    name: string,
-    description: string | undefined,
-    design: SpecialMassDesignConfig,
-    source?: SpecialMassDesignPreset['source'],
-  ) => string;
-  onDeleteDesignPreset?: (presetId: string) => void;
-  onChangeDesign?: (
-    nextDesign: SpecialMassDesignConfig | undefined,
-    presetId?: string,
-    reason?: string,
-  ) => void;
-  onUndoDesign?: () => void;
-  onRestoreDesignVersion?: (versionId: string) => void;
-  onSaveDesignCheckpoint?: (label?: string) => void;
-  onNotify?: (message: string) => void;
 }
 
 const SHEET_URL =
@@ -176,115 +134,18 @@ export function ScheduleSheet({
   onToggleManualOverride,
   isSavedSchedule = false,
   readOnly = false,
-  canEditDesign,
   isGuestMode = false,
-  guestOwnedPresetIds = [],
   hasUnsavedChanges = false,
   onUnlockEdit,
   onCancelEdit,
-  designPresets = [],
-  onSaveDesignPreset,
-  onDeleteDesignPreset,
-  onChangeDesign,
-  onUndoDesign,
-  onRestoreDesignVersion,
-  onSaveDesignCheckpoint,
-  onNotify,
 }: ScheduleSheetProps) {
   const [copied, setCopied] = useState(false);
-  const [designStudioOpen, setDesignStudioOpen] = useState(false);
-  const [designStudioTab, setDesignStudioTab] = useState<
-    'formats' | 'editor' | 'layout' | 'generator' | 'history'
-  >('generator');
-  const [formatToolbarOpen, setFormatToolbarOpen] = useState(false);
-  const [offlineSeed, setOfflineSeed] = useState(0);
-
-  const effectiveDesignReadOnly = canEditDesign !== undefined ? !canEditDesign : readOnly;
-  const hasCustomDesign = Boolean(schedule.design);
-  const activeDesign: SpecialMassDesignConfig =
-    schedule.design ?? createDefaultDesignConfig('indigo');
-  const designHistory = schedule.designHistory ?? [];
-
-  const handleInstantOfflineDesign = () => {
-    setDesignStudioTab('generator');
-    setDesignStudioOpen(true);
-    if (effectiveDesignReadOnly) {
-      onNotify?.('Documento en solo lectura. Pulsa "Editar" para aplicar un diseño.');
-      return;
-    }
-    if (!onChangeDesign) return;
-    const nextSeed = offlineSeed + 1;
-    setOfflineSeed(nextSeed);
-    const res = generateOfflineLiturgicalDesign({
-      prompt: schedule.liturgicalWeekEn,
-      seasonMood: 'auto',
-      variantIndex: nextSeed,
-    });
-    onChangeDesign(res.design, undefined, `Diseño Local: ${res.presetName}`);
-    onNotify?.(`Diseño offline "${res.presetName}" aplicado a esta semana.`);
-  };
-
-  const handleResetToOriginal = () => {
-    if (effectiveDesignReadOnly) {
-      onNotify?.('Documento en solo lectura. Pulsa "Editar" para restaurar el diseño.');
-      return;
-    }
-    onChangeDesign?.(undefined, undefined, 'Restaurar original');
-    onNotify?.('Diseño original clásico Ordo restaurado.');
-  };
 
   const selectInteractiveCls = readOnly
     ? 'border-transparent cursor-default disabled:opacity-100'
     : 'border-transparent hover:border-slate-300 focus:border-slate-500 cursor-pointer';
-  const sheetTextColorCls = hasCustomDesign ? 'text-inherit' : 'text-black';
-  const bodyFontCss =
-    hasCustomDesign && activeDesign.bodyFontFamily
-      ? getFontCssStack(activeDesign.bodyFontFamily)
-      : undefined;
-  const headerFontCss = hasCustomDesign
-    ? getFontCssStack(activeDesign.fontFamily)
-    : undefined;
-  const alignCls = (align?: SheetTextAlign) =>
-    align === 'left' ? 'text-left' : align === 'right' ? 'text-right' : 'text-center';
-  const headerAlignCls = hasCustomDesign
-    ? alignCls(activeDesign.headerAlign)
-    : 'text-center';
-  const notesAlignCls = hasCustomDesign
-    ? alignCls(activeDesign.notesAlign)
-    : 'text-center';
-  const titleLetterSpacing = hasCustomDesign
-    ? activeDesign.letterSpacing === 'tight'
-      ? '-0.02em'
-      : activeDesign.letterSpacing === 'wide'
-        ? '0.09em'
-        : '0.02em'
-    : undefined;
-  const sectionHeadingStyle = hasCustomDesign
-    ? {
-        fontSize: `${activeDesign.headingSizePx}px`,
-        color: activeDesign.sectionHeadingColor ?? activeDesign.accentColor,
-        fontFamily: headerFontCss,
-      }
-    : undefined;
-  const getColumnSpans = (ratio?: SheetColumnRatio): [string, string] => {
-    if (!hasCustomDesign) return ['col-span-6', 'col-span-6'];
-    if (ratio === '42-58') return ['col-span-5', 'col-span-7'];
-    if (ratio === '58-42') return ['col-span-7', 'col-span-5'];
-    if (ratio === '35-65') return ['col-span-4', 'col-span-8'];
-    return ['col-span-6', 'col-span-6'];
-  };
-  const [leftColSpan, rightColSpan] = getColumnSpans(activeDesign.columnRatio);
-  const paperPaddingCls = hasCustomDesign
-    ? activeDesign.paperPaddingScale === 'compact'
-      ? 'px-4 py-5 md:px-6 md:py-6'
-      : activeDesign.paperPaddingScale === 'wide'
-        ? 'px-8 py-10 md:px-14 md:py-12'
-        : activeDesign.density === 'compact'
-          ? 'px-5 py-6 md:px-8 md:py-7'
-          : activeDesign.density === 'airy'
-            ? 'px-7 py-10 md:px-12 md:py-12'
-            : 'px-6 py-8 md:px-10 md:py-10'
-    : 'px-6 py-8 md:px-10 md:py-10';
+  const sheetTextColorCls = 'text-black';
+  const paperPaddingCls = 'px-6 py-8 md:px-10 md:py-10';
   const lit = getLiturgicalWeekInfo(schedule.startDate);
   const cleanMassSchedule = schedule.massSchedule.filter((row) => {
     if (isStrayNonMassPlace(row.place)) return false;
@@ -412,9 +273,9 @@ export function ScheduleSheet({
         <div className="flex items-center gap-2 text-xs text-slate-600">
           <span className="font-medium text-slate-900">Weekly Schedule</span>
           {isGuestMode ? (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800">
-              <Palette className="w-3 h-3" />
-              Invitado · Tus diseños activos
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-slate-200 bg-slate-100 text-slate-700">
+              <Lock className="w-3 h-3" />
+              Invitado · Solo lectura
             </span>
           ) : readOnly ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-slate-200 bg-slate-100 text-slate-700">
@@ -429,11 +290,7 @@ export function ScheduleSheet({
           ) : (
             <>
               <span aria-hidden="true">·</span>
-              <span>
-                {hasCustomDesign
-                  ? `Diseño personalizado (${activeDesign.fontFamily})`
-                  : 'Original sheet format (Sorts Mill Goudy)'}
-              </span>
+              <span>Formato original fijo (Sorts Mill Goudy)</span>
             </>
           )}
         </div>
@@ -473,134 +330,6 @@ export function ScheduleSheet({
             >
               {allowManualOverride ? 'Override Active' : 'Override Rules'}
             </button>
-          )}
-          {onChangeDesign && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  if (designStudioOpen && designStudioTab === 'generator') {
-                    setDesignStudioOpen(false);
-                  } else {
-                    setDesignStudioTab('generator');
-                    setDesignStudioOpen(true);
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  designStudioOpen && designStudioTab === 'generator'
-                    ? 'bg-indigo-900 text-white ring-2 ring-indigo-300'
-                    : 'bg-indigo-700 text-white hover:bg-indigo-800'
-                }`}
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                Chat IA & Diseño
-              </button>
-
-              <button
-                type="button"
-                onClick={handleInstantOfflineDesign}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-50 text-indigo-900 hover:bg-indigo-100 transition-colors whitespace-nowrap shrink-0"
-              >
-                <Wand2 className="w-3.5 h-3.5 text-indigo-700" />
-                Diseño Offline
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (designStudioOpen && designStudioTab !== 'generator') {
-                    setDesignStudioOpen(false);
-                  } else {
-                    setDesignStudioTab('formats');
-                    setDesignStudioOpen(true);
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                  designStudioOpen && designStudioTab !== 'generator'
-                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <Palette className="w-3.5 h-3.5 text-indigo-700" />
-                Formatos
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (designStudioOpen && designStudioTab === 'layout') {
-                    setDesignStudioOpen(false);
-                  } else {
-                    setDesignStudioTab('layout');
-                    setDesignStudioOpen(true);
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                  designStudioOpen && designStudioTab === 'layout'
-                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <LayoutGrid className="w-3.5 h-3.5 text-indigo-700" />
-                Posición
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (designStudioOpen && designStudioTab === 'history') {
-                    setDesignStudioOpen(false);
-                  } else {
-                    setDesignStudioTab('history');
-                    setDesignStudioOpen(true);
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                  designStudioOpen && designStudioTab === 'history'
-                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <History className="w-3.5 h-3.5 text-indigo-700" />
-                Versiones ({designHistory.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setFormatToolbarOpen((v) => !v)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                  formatToolbarOpen
-                    ? 'border-indigo-600 bg-indigo-50 text-indigo-800'
-                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                }`}
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-700" />
-                Barra formato
-              </button>
-
-              {onUndoDesign && designHistory.length > 0 && !effectiveDesignReadOnly && (
-                <button
-                  type="button"
-                  onClick={onUndoDesign}
-                  title="Volver a la versión inmediatamente anterior"
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Undo2 className="w-3.5 h-3.5 text-indigo-700" />
-                  Deshacer
-                </button>
-              )}
-
-              {hasCustomDesign && !effectiveDesignReadOnly && (
-                <button
-                  type="button"
-                  onClick={handleResetToOriginal}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  Diseño original
-                </button>
-              )}
-            </>
           )}
 
           <a
@@ -647,72 +376,11 @@ export function ScheduleSheet({
         </div>
       </div>
 
-      {formatToolbarOpen && onChangeDesign && (
-        <SpecialMassFormatToolbar
-          design={activeDesign}
-          sheetKind="weekly"
-          designHistory={designHistory}
-          readOnly={effectiveDesignReadOnly}
-          isGuestMode={isGuestMode}
-          onUnlockReadOnly={() => onUnlockEdit?.()}
-          onChangeDesign={(nextDesign, presetId, reason) =>
-            onChangeDesign(nextDesign, presetId, reason)
-          }
-          onOpenFullStudio={() => {
-            setDesignStudioTab('editor');
-            setDesignStudioOpen(true);
-          }}
-          onOpenGeneratorTab={() => {
-            setDesignStudioTab('generator');
-            setDesignStudioOpen(true);
-          }}
-          onOpenLayoutTab={() => {
-            setDesignStudioTab('layout');
-            setDesignStudioOpen(true);
-          }}
-          onOpenHistoryTab={() => {
-            setDesignStudioTab('history');
-            setDesignStudioOpen(true);
-          }}
-          onUndoVersion={onUndoDesign}
-          onResetToOriginal={handleResetToOriginal}
-          hasCustomDesign={hasCustomDesign}
-          onNotify={onNotify}
-        />
-      )}
-
-      {designStudioOpen && onChangeDesign && onSaveDesignPreset && onDeleteDesignPreset && (
-        <SpecialMassDesignEditor
-          design={activeDesign}
-          sheetKind="weekly"
-          activePresetId={schedule.designPresetId}
-          designHistory={designHistory}
-          scheduleTitle={schedule.liturgicalWeekEn}
-          daysCount={7}
-          presets={designPresets}
-          readOnly={effectiveDesignReadOnly}
-          isGuestMode={isGuestMode}
-          guestOwnedPresetIds={guestOwnedPresetIds}
-          initialTab={designStudioTab}
-          onUnlockReadOnly={() => onUnlockEdit?.()}
-          onChangeDesign={(nextDesign, presetId, reason) =>
-            onChangeDesign(nextDesign, presetId, reason)
-          }
-          onSavePreset={onSaveDesignPreset}
-          onDeletePreset={onDeleteDesignPreset}
-          onResetToOriginal={handleResetToOriginal}
-          onRestoreVersion={onRestoreDesignVersion}
-          onSaveCheckpoint={onSaveDesignCheckpoint}
-          hasCustomDesign={hasCustomDesign}
-          onNotify={onNotify}
-        />
-      )}
-
       {isGuestMode ? (
-        <div className="no-print px-3.5 py-2 rounded-md border border-indigo-200 bg-indigo-50/70 text-xs text-indigo-900 flex items-center justify-between gap-2">
+        <div className="no-print px-3.5 py-2 rounded-md border border-slate-200 bg-slate-100/80 text-xs text-slate-700 flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">
-            <Palette className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
-            Modo Invitado: los horarios, acólitos y reglas son de solo lectura, pero puedes crear y editar libremente tus propios diseños personales.
+            <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+            Modo Invitado: Schedule mantiene su diseño clásico fijo y solo los editores pueden modificar los horarios.
           </span>
         </div>
       ) : (
@@ -749,278 +417,51 @@ export function ScheduleSheet({
         </div>
       )}
 
-      {/* Exact 2026 Sheet Replica by default; dynamically styled when user customizes/uses AI or Offline designer */}
+      {/* Fixed Classic 2026 Sheet Format */}
       <div
-        className={
-          hasCustomDesign
-            ? `print-sheet print-design-frame overflow-x-auto transition-colors ${paperPaddingCls}`
-            : `print-sheet bg-white text-black border border-slate-200 rounded-sm overflow-x-auto ${paperPaddingCls}`
-        }
-        style={
-          hasCustomDesign
-            ? {
-                fontFamily: bodyFontCss ?? headerFontCss,
-                backgroundColor: activeDesign.paperBgColor,
-                color: activeDesign.textColor,
-                fontSize: `${activeDesign.bodySizePx}px`,
-                borderRadius:
-                  activeDesign.borderRadiusPx !== undefined
-                    ? `${activeDesign.borderRadiusPx}px`
-                    : '2px',
-                borderStyle:
-                  activeDesign.borderStyle === 'none'
-                    ? 'none'
-                    : activeDesign.borderStyle === 'double'
-                      ? 'double'
-                      : 'solid',
-                borderWidth:
-                  activeDesign.borderStyle === 'none'
-                    ? '0px'
-                    : activeDesign.borderStyle === 'double'
-                      ? '4px'
-                      : activeDesign.borderStyle === 'ornate'
-                        ? '2px'
-                        : '1px',
-                borderColor: activeDesign.borderColor,
-                boxShadow:
-                  activeDesign.borderStyle === 'ornate'
-                    ? `inset 0 0 0 4px ${activeDesign.paperBgColor}, inset 0 0 0 6px ${activeDesign.accentColor}40`
-                    : undefined,
-              }
-            : { fontFamily: '"Sorts Mill Goudy", Georgia, serif' }
-        }
+        className={`print-sheet bg-white text-black border border-slate-200 rounded-sm overflow-x-auto ${paperPaddingCls}`}
+        style={{ fontFamily: '"Sorts Mill Goudy", Georgia, serif' }}
       >
-        <div
-          className={`min-w-[700px] max-w-[860px] mx-auto ${
-            hasCustomDesign
-              ? activeDesign.density === 'compact'
-                ? 'space-y-3.5'
-                : activeDesign.density === 'airy'
-                  ? 'space-y-7'
-                  : 'space-y-5'
-              : 'space-y-5'
-          }`}
-        >
+        <div className="min-w-[700px] max-w-[860px] mx-auto space-y-5">
           {/* Header Block */}
-          <div
-            className={`${headerAlignCls} space-y-0.5 leading-tight rounded-sm ${
-              hasCustomDesign && activeDesign.headerStyle === 'framed-banner'
-                ? 'px-5 py-4 border'
-                : hasCustomDesign && activeDesign.headerStyle === 'top-band'
-                  ? 'px-5 py-4 border-t-4 border-b'
-                  : ''
-            }`}
-            style={
-              hasCustomDesign
-                ? {
-                    fontFamily: headerFontCss,
-                    ...(activeDesign.headerStyle !== 'minimal'
-                      ? {
-                          backgroundColor: activeDesign.headerBgColor,
-                          borderColor: activeDesign.borderColor,
-                          borderTopColor:
-                            activeDesign.headerStyle === 'top-band'
-                              ? activeDesign.accentColor
-                              : activeDesign.borderColor,
-                        }
-                      : {}),
-                  }
-                : undefined
-            }
-          >
-            <p
-              className="text-[13px] font-bold tracking-normal"
-              style={
-                hasCustomDesign
-                  ? {
-                      fontSize: `${Math.max(11, activeDesign.bodySizePx - 2)}px`,
-                      color: activeDesign.subtitleColor,
-                    }
-                  : undefined
-              }
-            >
-              {hasCustomDesign ? activeDesign.mottoTop : 'Thy Kingdom Come!'}
+          <div className="text-center space-y-0.5 leading-tight rounded-sm">
+            <p className="text-[13px] font-bold tracking-normal">
+              Thy Kingdom Come!
             </p>
-            {hasCustomDesign && activeDesign.badgeLabel?.trim() && (
-              <div className="pt-0.5">
-                <span
-                  className="inline-block px-2.5 py-0.5 text-[10px] font-sans font-bold uppercase tracking-[0.16em] border rounded-sm"
-                  style={{
-                    color: activeDesign.accentColor,
-                    borderColor: `${activeDesign.accentColor}66`,
-                    backgroundColor: activeDesign.paperBgColor,
-                  }}
-                >
-                  {activeDesign.badgeLabel}
-                </span>
-              </div>
-            )}
-            <h2
-              className={
-                hasCustomDesign
-                  ? `pt-0.5 ${activeDesign.titleBold ? 'font-bold' : 'font-normal'} ${
-                      activeDesign.titleItalic ? 'italic' : ''
-                    } ${
-                      (activeDesign.titleTransform ?? 'uppercase') === 'uppercase'
-                        ? 'uppercase'
-                        : ''
-                    } ${
-                      (activeDesign.titleUnderline ?? true)
-                        ? 'underline underline-offset-4 decoration-[1.25px]'
-                        : ''
-                    }`
-                  : 'text-[22px] md:text-[24px] font-normal tracking-wide uppercase pt-0.5 underline underline-offset-4 decoration-[1.25px]'
-              }
-              style={
-                hasCustomDesign
-                  ? {
-                      fontSize: `${activeDesign.titleSizePx}px`,
-                      color: activeDesign.titleColor,
-                      fontFamily: headerFontCss,
-                      letterSpacing: titleLetterSpacing,
-                    }
-                  : undefined
-              }
-            >
+            <h2 className="text-[22px] md:text-[24px] font-normal tracking-wide uppercase pt-0.5 underline underline-offset-4 decoration-[1.25px]">
               {schedule.liturgicalWeekEn}
             </h2>
-            {hasCustomDesign && activeDesign.flourishStyle === 'classic-cross' && (
-              <div
-                className={`flex pt-0.5 pb-0.5 ${
-                  activeDesign.headerAlign === 'left'
-                    ? 'justify-start'
-                    : activeDesign.headerAlign === 'right'
-                      ? 'justify-end'
-                      : 'justify-center'
-                }`}
-                aria-hidden="true"
-              >
-                <svg width="320" height="16" viewBox="0 0 360 18" fill="none" className="max-w-full">
-                  <path
-                    d="M12 9H155M205 9H348"
-                    stroke={activeDesign.accentColor}
-                    strokeWidth="0.9"
-                    strokeOpacity="0.7"
-                  />
-                  <path
-                    d="M162 9C168 4 174 4 180 9C186 14 192 14 198 9M180 3V15"
-                    stroke={activeDesign.textColor}
-                    strokeWidth="1.2"
-                    strokeLinecap="round"
-                  />
-                  <circle cx="180" cy="9" r="2.2" fill={activeDesign.accentColor} />
-                </svg>
-              </div>
-            )}
-            {hasCustomDesign && activeDesign.flourishStyle === 'double-rule' && (
-              <div
-                className={`w-64 max-w-full pt-1 pb-1 space-y-1 ${
-                  activeDesign.headerAlign === 'left'
-                    ? 'mr-auto'
-                    : activeDesign.headerAlign === 'right'
-                      ? 'ml-auto'
-                      : 'mx-auto'
-                }`}
-                aria-hidden="true"
-              >
-                <div className="h-[1.5px]" style={{ backgroundColor: activeDesign.accentColor }} />
-                <div className="h-[0.5px] opacity-70" style={{ backgroundColor: activeDesign.accentColor }} />
-              </div>
-            )}
-            {hasCustomDesign && activeDesign.flourishStyle === 'minimal-line' && (
-              <div
-                className={`w-56 max-w-full h-[1px] mt-1.5 mb-1 opacity-70 ${
-                  activeDesign.headerAlign === 'left'
-                    ? 'mr-auto'
-                    : activeDesign.headerAlign === 'right'
-                      ? 'ml-auto'
-                      : 'mx-auto'
-                }`}
-                style={{ backgroundColor: activeDesign.accentColor }}
-                aria-hidden="true"
-              />
-            )}
-            <p
-              className={
-                hasCustomDesign
-                  ? 'italic font-normal pt-0.5'
-                  : 'text-[18px] italic font-normal pt-0.5'
-              }
-              style={
-                hasCustomDesign
-                  ? {
-                      fontSize: `${activeDesign.subtitleSizePx + 2}px`,
-                      color: activeDesign.subtitleColor,
-                    }
-                  : undefined
-              }
-            >
+            <p className="text-[18px] italic font-normal pt-0.5">
               {schedule.dateRangeLabel}
             </p>
           </div>
 
-          {/* Modular Sheet Sections supporting free positioning & classic default layout */}
-          {(() => {
-            const massScheduleBlock = (
-              <div className="pt-2">
-                <div className="grid grid-cols-12 pb-2">
-                  <div className="col-span-2" />
-                  <div
-                    className="col-span-8 text-center text-[17px] font-bold underline underline-offset-4 decoration-[1.25px]"
-                    style={sectionHeadingStyle}
-                  >
-                    Mass Schedule
-                  </div>
-                  <div className="col-span-2" />
-                </div>
+          <div className="pt-2">
+            <div className="grid grid-cols-12 pb-2">
+              <div className="col-span-2" />
+              <div className="col-span-8 text-center text-[17px] font-bold underline underline-offset-4 decoration-[1.25px]">
+                Mass Schedule
+              </div>
+              <div className="col-span-2" />
+            </div>
 
-                <table
-                  className="w-full border-collapse text-[16px] leading-snug"
-                  style={
-                    hasCustomDesign
-                      ? {
-                          fontSize: `${activeDesign.bodySizePx}px`,
-                          border: activeDesign.showMatrixBorder
-                            ? `1px solid ${activeDesign.borderColor}`
-                            : undefined,
-                        }
-                      : undefined
-                  }
-                >
-                  <thead>
-                    <tr
-                      style={
-                        hasCustomDesign && activeDesign.showMatrixBorder
-                          ? { backgroundColor: activeDesign.tableTintColor }
-                          : undefined
-                      }
-                    >
-                      <th
-                        className="py-2 pr-2 text-center font-bold w-[21%] underline underline-offset-4 decoration-[1.25px]"
-                        style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
-                      >
-                        Place
-                      </th>
-                      <th
-                        className="py-2 px-2 text-center font-bold w-[11%] underline underline-offset-4 decoration-[1.25px]"
-                        style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
-                      >
-                        Time
-                      </th>
-                      <th
-                        className="py-2 px-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]"
-                        style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
-                      >
-                        Priest
-                      </th>
-                      <th
-                        className="py-2 pl-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]"
-                        style={hasCustomDesign ? { color: activeDesign.accentColor } : undefined}
-                      >
-                        Acolyte
-                      </th>
-                    </tr>
-                  </thead>
+            <table className="w-full border-collapse text-[16px] leading-snug">
+              <thead>
+                <tr>
+                  <th className="py-2 pr-2 text-center font-bold w-[21%] underline underline-offset-4 decoration-[1.25px]">
+                    Place
+                  </th>
+                  <th className="py-2 px-2 text-center font-bold w-[11%] underline underline-offset-4 decoration-[1.25px]">
+                    Time
+                  </th>
+                  <th className="py-2 px-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]">
+                    Priest
+                  </th>
+                  <th className="py-2 pl-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]">
+                    Acolyte
+                  </th>
+                </tr>
+              </thead>
                   <tbody>
                     {cleanMassSchedule.map((row) => {
                       const slot = chapelMap.get(row.slotId);
@@ -1146,30 +587,28 @@ export function ScheduleSheet({
                   </tbody>
                 </table>
               </div>
-            );
 
-            const leftSectionsMap: Record<ScheduleLeftSectionKey, ReactNode> = {
-              homily: (
-                <div key="homily" className="space-y-1 text-[16px]">
-                  <div className="flex items-center gap-3 pb-1">
-                    <span
-                      className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]"
-                      style={sectionHeadingStyle}
+          {/* 2-Column Body: Services (left) + Readers (right) */}
+          <div className="pt-3 grid grid-cols-12 gap-x-6 items-start">
+            <div className="col-span-6 space-y-5">
+              {/* Homily */}
+              <div className="space-y-1 text-[16px]">
+                <div className="flex items-center gap-3 pb-1">
+                  <span className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]">
+                    Homily
+                  </span>
+                  {!readOnly && onAddHomily && eligibleHomilyPriests.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onAddHomily(schedule.startDate, eligibleHomilyPriests[0].name)
+                      }
+                      className="no-print text-[11px] font-sans font-medium text-indigo-700 hover:text-indigo-900 hover:underline px-1.5 py-0.5 rounded"
                     >
-                      Homily
-                    </span>
-                    {!readOnly && onAddHomily && eligibleHomilyPriests.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onAddHomily(schedule.startDate, eligibleHomilyPriests[0].name)
-                        }
-                        className="no-print text-[11px] font-sans font-medium text-indigo-700 hover:text-indigo-900 hover:underline px-1.5 py-0.5 rounded"
-                      >
-                        + Add
-                      </button>
-                    )}
-                  </div>
+                      + Add
+                    </button>
+                  )}
+                </div>
                   {sortedHomilies.length === 0 ? (
                     <div className="grid grid-cols-12 items-center py-[1px]">
                       <span className="col-span-5">&nbsp;</span>
@@ -1247,21 +686,15 @@ export function ScheduleSheet({
                     })
                   )}
                 </div>
-              ),
-              altarServers: (
-                <div key="altarServers" className="space-y-3 text-[16px]">
-                  <div
-                    className="text-left text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]"
-                    style={sectionHeadingStyle}
-                  >
+
+                {/* Altar Servers */}
+                <div className="space-y-3 text-[16px]">
+                  <div className="text-left text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]">
                     Altar Servers
                   </div>
 
                   <div className="space-y-0.5">
-                    <div
-                      className="text-[18px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
-                      style={hasCustomDesign ? { color: activeDesign.subtitleColor } : undefined}
-                    >
+                    <div className="text-[18px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]">
                       Community
                     </div>
                     {(
@@ -1301,14 +734,11 @@ export function ScheduleSheet({
                     ))}
                   </div>
                 </div>
-              ),
-              gifts: (
-                <div key="gifts" className="space-y-0.5 text-[16px]">
+
+                {/* Gifts */}
+                <div className="space-y-0.5 text-[16px]">
                   <div className="grid grid-cols-12 items-center">
-                    <span
-                      className="col-span-5 text-left font-bold text-[18px]"
-                      style={sectionHeadingStyle}
-                    >
+                    <span className="col-span-5 text-left font-bold text-[18px]">
                       <span className="underline underline-offset-4 decoration-[1.25px]">Gifts</span>
                     </span>
                     <div className="col-span-7">
@@ -1364,14 +794,11 @@ export function ScheduleSheet({
                     </div>
                   </div>
                 </div>
-              ),
-              crossBearer: (
-                <div key="crossBearer" className="space-y-1 text-[16px]">
+
+                {/* Cross-Bearer */}
+                <div className="space-y-1 text-[16px]">
                   <div className="flex items-center gap-3 pb-1">
-                    <span
-                      className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]"
-                      style={sectionHeadingStyle}
-                    >
+                    <span className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]">
                       Cross-Bearer
                     </span>
                     {!readOnly && onAddExtraCrossBearer && (
@@ -1501,13 +928,10 @@ export function ScheduleSheet({
                     );
                   })}
                 </div>
-              ),
-              eucharisticHour: (
-                <div key="eucharisticHour" className="space-y-1 text-[16px]">
-                  <div
-                    className="text-[19px] font-bold text-left pb-1 underline underline-offset-4 decoration-[1.25px]"
-                    style={sectionHeadingStyle}
-                  >
+
+                {/* Eucharistic Hour */}
+                <div className="space-y-1 text-[16px]">
+                  <div className="text-[19px] font-bold text-left pb-1 underline underline-offset-4 decoration-[1.25px]">
                     Eucharistic Hour
                   </div>
                   {lit.upcomingThursdays.map((thuLabel, idx) => {
@@ -1571,26 +995,14 @@ export function ScheduleSheet({
                     );
                   })}
                 </div>
-              ),
-            };
+            </div>
 
-            const effectiveLeftOrder = hasCustomDesign && activeDesign.leftSectionOrder?.length
-              ? [
-                  ...activeDesign.leftSectionOrder,
-                  ...DEFAULT_SCHEDULE_LEFT_ORDER.filter(
-                    (k) => !activeDesign.leftSectionOrder?.includes(k),
-                  ),
-                ]
-              : DEFAULT_SCHEDULE_LEFT_ORDER;
-
-            const leftColumnElement = (
-              <div key="services-col" className={`${leftColSpan} space-y-5`}>
-                {effectiveLeftOrder.map((secKey) => leftSectionsMap[secKey])}
+            <div className="col-span-6 space-y-5">
+              <div className="text-left text-[19px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]">
+                Readers
               </div>
-            );
 
-            const week1Block = (
-              <div key="week1" className="space-y-4">
+              <div className="space-y-4">
                 <div className="space-y-0.5 text-[16px] pt-4">
                   {lit.currentWeekDays.map((day, idx) => {
                     const val = schedule.readers?.[idx] ?? '';
@@ -1699,10 +1111,8 @@ export function ScheduleSheet({
                   </span>
                 </div>
               </div>
-            );
 
-            const week2Block = (
-              <div key="week2" className="space-y-4">
+              <div className="space-y-4">
                 <div className="space-y-0.5 text-[16px] pt-1">
                   {lit.nextWeekDays.map((day, idx) => {
                     const val = schedule.prayersOfTheFaithful?.[idx] ?? '';
@@ -1810,107 +1220,33 @@ export function ScheduleSheet({
                   </span>
                 </div>
               </div>
-            );
+            </div>
+          </div>
 
-            const effectiveRightOrder: Array<'week1' | 'week2'> =
-              hasCustomDesign && activeDesign.rightSectionOrder?.length === 2
-                ? activeDesign.rightSectionOrder
-                : ['week1', 'week2'];
-
-            const rightColumnElement = (
-              <div key="readers-col" className={`${rightColSpan} space-y-5`}>
-                <div
-                  className="text-left text-[19px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]"
-                  style={sectionHeadingStyle}
-                >
-                  Readers
-                </div>
-                {effectiveRightOrder.map((wk) => (wk === 'week1' ? week1Block : week2Block))}
-              </div>
-            );
-
-            const twoColumnBlock = (
-              <div className="pt-3 grid grid-cols-12 gap-x-6 items-start">
-                {hasCustomDesign && activeDesign.swapColumns
-                  ? [rightColumnElement, leftColumnElement]
-                  : [leftColumnElement, rightColumnElement]}
-              </div>
-            );
-
-            const notesBlock = (
-              <div className={`pt-4 space-y-2 ${notesAlignCls}`}>
-                <div
-                  className="text-[19px] font-bold"
-                  style={
-                    hasCustomDesign
-                      ? {
-                          fontSize: `${activeDesign.headingSizePx}px`,
-                          color: activeDesign.sectionHeadingColor ?? activeDesign.titleColor,
-                          fontFamily: headerFontCss,
-                        }
-                      : undefined
-                  }
-                >
-                  Notes
-                </div>
-                <textarea
-                  aria-label="Notes"
-                  rows={Math.max(3, schedule.notes.split('\n').length + 1)}
-                  value={schedule.notes}
-                  readOnly={readOnly}
-                  onChange={(e) => onChangeNotes(e.target.value)}
-                  className={`print:hidden w-full ${notesAlignCls} text-[17px] leading-relaxed ${sheetTextColorCls} bg-transparent border border-transparent focus:outline-none resize-none ${
-                    readOnly ? 'cursor-default' : 'hover:border-slate-200 focus:border-slate-400'
-                  }`}
-                  style={
-                    hasCustomDesign
-                      ? { fontSize: `${activeDesign.bodySizePx + 1}px`, color: activeDesign.textColor }
-                      : undefined
-                  }
-                />
-                <div
-                  className={`hidden print:block w-full ${notesAlignCls} text-[17px] leading-relaxed ${sheetTextColorCls} whitespace-pre-wrap`}
-                  style={
-                    hasCustomDesign
-                      ? { fontSize: `${activeDesign.bodySizePx + 1}px`, color: activeDesign.textColor }
-                      : undefined
-                  }
-                >
-                  {schedule.notes}
-                </div>
-                <p
-                  className={`text-[14px] font-bold pt-2 ${headerAlignCls}`}
-                  style={
-                    hasCustomDesign
-                      ? {
-                          fontSize: `${Math.max(12, activeDesign.bodySizePx - 1)}px`,
-                          color: activeDesign.subtitleColor,
-                          fontFamily: headerFontCss,
-                        }
-                      : undefined
-                  }
-                >
-                  {hasCustomDesign
-                    ? activeDesign.mottoBottom
-                    : 'Through the Kingdom of Christ to the Glory of God!'}
-                </p>
-              </div>
-            );
-
-            const notesAtTop = hasCustomDesign && activeDesign.notesPosition === 'top';
-            const massTableAtBottom =
-              hasCustomDesign && activeDesign.massTablePosition === 'bottom';
-
-            return (
-              <>
-                {notesAtTop && notesBlock}
-                {!massTableAtBottom && massScheduleBlock}
-                {twoColumnBlock}
-                {massTableAtBottom && massScheduleBlock}
-                {!notesAtTop && notesBlock}
-              </>
-            );
-          })()}
+          {/* Notes + Bottom Motto */}
+          <div className="pt-4 space-y-2 text-center">
+            <div className="text-[19px] font-bold">
+              Notes
+            </div>
+            <textarea
+              aria-label="Notes"
+              rows={Math.max(3, schedule.notes.split('\n').length + 1)}
+              value={schedule.notes}
+              readOnly={readOnly}
+              onChange={(e) => onChangeNotes(e.target.value)}
+              className={`print:hidden w-full text-center text-[17px] leading-relaxed ${sheetTextColorCls} bg-transparent border border-transparent focus:outline-none resize-none ${
+                readOnly ? 'cursor-default' : 'hover:border-slate-200 focus:border-slate-400'
+              }`}
+            />
+            <div
+              className={`hidden print:block w-full text-center text-[17px] leading-relaxed ${sheetTextColorCls} whitespace-pre-wrap`}
+            >
+              {schedule.notes}
+            </div>
+            <p className="text-[14px] font-bold pt-2 text-center">
+              Through the Kingdom of Christ to the Glory of God!
+            </p>
+          </div>
         </div>
       </div>
     </div>

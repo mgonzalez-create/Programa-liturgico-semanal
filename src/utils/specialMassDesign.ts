@@ -201,6 +201,113 @@ export function createDefaultDesignConfig(
   };
 }
 
+export interface HarmonizedPalettePreset {
+  id: string;
+  name: string;
+  titleColor: string;
+  subtitleColor: string;
+  sectionHeadingColor: string;
+  textColor: string;
+  accentColor: string;
+  headerBgColor: string;
+  tableTintColor: string;
+  borderColor: string;
+}
+
+export const HARMONIZED_COLOR_PALETTES: HarmonizedPalettePreset[] = [
+  {
+    id: 'crimson-liturgical',
+    name: 'Carmesí Litúrgico',
+    titleColor: '#991b1b',
+    subtitleColor: '#334155',
+    sectionHeadingColor: '#991b1b',
+    textColor: '#111827',
+    accentColor: '#b91c1c',
+    headerBgColor: '#fef2f2',
+    tableTintColor: '#fff1f2',
+    borderColor: '#fca5a5',
+  },
+  {
+    id: 'gold-imperial',
+    name: 'Oro y Ámbar',
+    titleColor: '#7c2d12',
+    subtitleColor: '#57534e',
+    sectionHeadingColor: '#92400e',
+    textColor: '#1c1917',
+    accentColor: '#b45309',
+    headerBgColor: '#fef3c7',
+    tableTintColor: '#fefce8',
+    borderColor: '#d97706',
+  },
+  {
+    id: 'marian-azure',
+    name: 'Azul Mariano',
+    titleColor: '#1e3a8a',
+    subtitleColor: '#334155',
+    sectionHeadingColor: '#1d4ed8',
+    textColor: '#0f172a',
+    accentColor: '#1d4ed8',
+    headerBgColor: '#eff6ff',
+    tableTintColor: '#f8fafc',
+    borderColor: '#93c5fd',
+  },
+  {
+    id: 'lent-violet',
+    name: 'Púrpura Solemne',
+    titleColor: '#4c1d95',
+    subtitleColor: '#475569',
+    sectionHeadingColor: '#6d28d9',
+    textColor: '#0f172a',
+    accentColor: '#6d28d9',
+    headerBgColor: '#f5f3ff',
+    tableTintColor: '#faf5ff',
+    borderColor: '#c4b5fd',
+  },
+  {
+    id: 'forest-ordinary',
+    name: 'Verde Ordinario',
+    titleColor: '#065f46',
+    subtitleColor: '#475569',
+    sectionHeadingColor: '#047857',
+    textColor: '#111827',
+    accentColor: '#047857',
+    headerBgColor: '#ecfdf5',
+    tableTintColor: '#f0fdf4',
+    borderColor: '#86efac',
+  },
+  {
+    id: 'monochrome-ink',
+    name: 'Tinta Clásica',
+    titleColor: '#0f172a',
+    subtitleColor: '#475569',
+    sectionHeadingColor: '#1e293b',
+    textColor: '#0f172a',
+    accentColor: '#334155',
+    headerBgColor: '#f1f5f9',
+    tableTintColor: '#f8fafc',
+    borderColor: '#cbd5e1',
+  },
+];
+
+export const TEXT_COLOR_SWATCHES: Array<{ label: string; value: string }> = [
+  { label: 'Negro tinta', value: '#111827' },
+  { label: 'Gris pizarra', value: '#334155' },
+  { label: 'Carmesí', value: '#991b1b' },
+  { label: 'Rojo rubí', value: '#b91c1c' },
+  { label: 'Dorado', value: '#b45309' },
+  { label: 'Sepia', value: '#7c2d12' },
+  { label: 'Azul cobalto', value: '#1e3a8a' },
+  { label: 'Índigo', value: '#3730a3' },
+  { label: 'Púrpura', value: '#581c87' },
+  { label: 'Verde bosque', value: '#065f46' },
+];
+
+export const PAPER_TINT_SWATCHES: Array<{ label: string; value: string; headerBg: string; tint: string }> = [
+  { label: 'Blanco puro', value: '#ffffff', headerBg: '#ffffff', tint: '#f8fafc' },
+  { label: 'Marfil cálido', value: '#fffdf7', headerBg: '#fef3c7', tint: '#fefce8' },
+  { label: 'Lino suave', value: '#f8fafc', headerBg: '#f1f5f9', tint: '#f1f5f9' },
+];
+
 export function resolveScheduleDesign(
   schedule?: Pick<SpecialMassSchedule, 'accentColor' | 'design'> | null,
 ): SpecialMassDesignConfig {
@@ -733,15 +840,68 @@ export function parseImportedDesignPresetJson(
       )
         ? { letterSpacing: sourceObj.letterSpacing as 'tight' | 'normal' | 'wide' | 'wider' }
         : {}),
-      ...((['left', 'center', 'right'] as const).includes(
-        sourceObj.headerAlign as 'left' | 'center' | 'right',
+      ...((['left', 'center', 'right', 'justify'] as const).includes(
+        sourceObj.headerAlign as 'left' | 'center' | 'right' | 'justify',
       )
-        ? { headerAlign: sourceObj.headerAlign as 'left' | 'center' | 'right' }
+        ? { headerAlign: sourceObj.headerAlign as 'left' | 'center' | 'right' | 'justify' }
         : {}),
-      ...((['left', 'center', 'right'] as const).includes(
-        sourceObj.notesAlign as 'left' | 'center' | 'right',
+      ...((['left', 'center', 'right', 'justify'] as const).includes(
+        sourceObj.notesAlign as 'left' | 'center' | 'right' | 'justify',
       )
-        ? { notesAlign: sourceObj.notesAlign as 'left' | 'center' | 'right' }
+        ? { notesAlign: sourceObj.notesAlign as 'left' | 'center' | 'right' | 'justify' }
+        : {}),
+      ...(SPECIAL_MASS_FONT_OPTIONS.some((f) => f.value === sourceObj.subtitleFontFamily)
+        ? { subtitleFontFamily: sourceObj.subtitleFontFamily as SpecialMassFontFamily }
+        : {}),
+      ...(typeof sourceObj.subtitleBold === 'boolean' ? { subtitleBold: sourceObj.subtitleBold } : {}),
+      ...(typeof sourceObj.subtitleItalic === 'boolean' ? { subtitleItalic: sourceObj.subtitleItalic } : {}),
+      ...(typeof sourceObj.subtitleUnderline === 'boolean' ? { subtitleUnderline: sourceObj.subtitleUnderline } : {}),
+      ...((['left', 'center', 'right', 'justify'] as const).includes(
+        sourceObj.subtitleAlign as 'left' | 'center' | 'right' | 'justify',
+      )
+        ? { subtitleAlign: sourceObj.subtitleAlign as 'left' | 'center' | 'right' | 'justify' }
+        : {}),
+      ...(SPECIAL_MASS_FONT_OPTIONS.some((f) => f.value === sourceObj.headingsFontFamily)
+        ? { headingsFontFamily: sourceObj.headingsFontFamily as SpecialMassFontFamily }
+        : {}),
+      ...(typeof sourceObj.headingsBold === 'boolean' ? { headingsBold: sourceObj.headingsBold } : {}),
+      ...(typeof sourceObj.headingsItalic === 'boolean' ? { headingsItalic: sourceObj.headingsItalic } : {}),
+      ...(typeof sourceObj.headingsUnderline === 'boolean' ? { headingsUnderline: sourceObj.headingsUnderline } : {}),
+      ...((['left', 'center', 'right', 'justify'] as const).includes(
+        sourceObj.headingsAlign as 'left' | 'center' | 'right' | 'justify',
+      )
+        ? { headingsAlign: sourceObj.headingsAlign as 'left' | 'center' | 'right' | 'justify' }
+        : {}),
+      ...(SPECIAL_MASS_FONT_OPTIONS.some((f) => f.value === sourceObj.tableFontFamily)
+        ? { tableFontFamily: sourceObj.tableFontFamily as SpecialMassFontFamily }
+        : {}),
+      ...(Number.isFinite(Number(sourceObj.tableSizePx))
+        ? { tableSizePx: numOr(sourceObj.tableSizePx, 10, 22, 13) }
+        : {}),
+      ...(typeof sourceObj.tableBold === 'boolean' ? { tableBold: sourceObj.tableBold } : {}),
+      ...(typeof sourceObj.tableItalic === 'boolean' ? { tableItalic: sourceObj.tableItalic } : {}),
+      ...(typeof sourceObj.tableUnderline === 'boolean' ? { tableUnderline: sourceObj.tableUnderline } : {}),
+      ...((['left', 'center', 'right', 'justify'] as const).includes(
+        sourceObj.tableAlign as 'left' | 'center' | 'right' | 'justify',
+      )
+        ? { tableAlign: sourceObj.tableAlign as 'left' | 'center' | 'right' | 'justify' }
+        : {}),
+      ...(typeof sourceObj.tableTextColor === 'string' &&
+      /^#[0-9a-fA-F]{3,6}$/.test(sourceObj.tableTextColor.trim())
+        ? { tableTextColor: sourceObj.tableTextColor.trim() }
+        : {}),
+      ...(SPECIAL_MASS_FONT_OPTIONS.some((f) => f.value === sourceObj.notesFontFamily)
+        ? { notesFontFamily: sourceObj.notesFontFamily as SpecialMassFontFamily }
+        : {}),
+      ...(Number.isFinite(Number(sourceObj.notesSizePx))
+        ? { notesSizePx: numOr(sourceObj.notesSizePx, 10, 22, 13) }
+        : {}),
+      ...(typeof sourceObj.notesBold === 'boolean' ? { notesBold: sourceObj.notesBold } : {}),
+      ...(typeof sourceObj.notesItalic === 'boolean' ? { notesItalic: sourceObj.notesItalic } : {}),
+      ...(typeof sourceObj.notesUnderline === 'boolean' ? { notesUnderline: sourceObj.notesUnderline } : {}),
+      ...(typeof sourceObj.notesColor === 'string' &&
+      /^#[0-9a-fA-F]{3,6}$/.test(sourceObj.notesColor.trim())
+        ? { notesColor: sourceObj.notesColor.trim() }
         : {}),
       ...(Number.isFinite(Number(sourceObj.borderRadiusPx))
         ? { borderRadiusPx: numOr(sourceObj.borderRadiusPx, 0, 20, 2) }

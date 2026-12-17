@@ -1,4 +1,6 @@
 import {
+  AlertTriangle,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   FolderOpen,
@@ -11,17 +13,28 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
+  Brother,
+  ExemptionGroup,
+  LiturgicalRule,
   SpecialMassDay,
   SpecialMassFolder,
   SpecialMassSchedule,
   SpecialMassSubTab,
 } from '../types/liturgy';
+import {
+  resolveEffectiveBrothers,
+  resolveEffectiveRules,
+} from '../utils/exemptionAndRuleUtils';
+import { validateSpecialMassSchedule } from '../utils/specialMassEngine';
 
 interface SpecialMassHistoryPanelProps {
   folders: SpecialMassFolder[];
   allSchedules: SpecialMassSchedule[];
   activeFolderId: string;
   activeScheduleId: string | null;
+  brothers?: Brother[];
+  rules?: LiturgicalRule[];
+  exemptionGroups?: ExemptionGroup[];
   defaultScopeMode?: 'folder' | 'general';
   headingLabel?: string;
   onSelectProgram: (
@@ -49,6 +62,9 @@ export function SpecialMassHistoryPanel({
   allSchedules,
   activeFolderId,
   activeScheduleId,
+  brothers,
+  rules,
+  exemptionGroups,
   defaultScopeMode = 'folder',
   headingLabel = 'History',
   onSelectProgram,
@@ -219,6 +235,25 @@ export function SpecialMassHistoryPanel({
               allSchedules.filter((x) => x.folderId === sched.folderId).length > 1 ||
               scopeMode === 'general';
 
+            const folderObj = folders.find((f) => f.id === sched.folderId);
+            const docViolations =
+              brothers && rules
+                ? validateSpecialMassSchedule(
+                    sched,
+                    resolveEffectiveBrothers(
+                      brothers,
+                      exemptionGroups ?? [],
+                      [...(folderObj ? [folderObj] : []), sched],
+                    ),
+                    resolveEffectiveRules(rules, [
+                      ...(folderObj ? [folderObj] : []),
+                      sched,
+                    ]),
+                  )
+                : null;
+            const docErrors =
+              docViolations?.filter((v) => v.severity === 'error').length ?? 0;
+
             return (
               <div
                 key={sched.id}
@@ -275,6 +310,37 @@ export function SpecialMassHistoryPanel({
                         ? ` · ${subGroups.length} ${subGroups.length === 1 ? 'grupo' : 'grupos'}`
                         : ''}
                     </div>
+                    {docViolations && (
+                      <div
+                        className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                          docViolations.length === 0
+                            ? 'text-emerald-700'
+                            : docErrors > 0
+                              ? 'text-rose-700'
+                              : 'text-amber-700'
+                        }`}
+                        title={
+                          docViolations[0]?.message ?? 'Todas las reglas litúrgicas en orden'
+                        }
+                      >
+                        {docViolations.length === 0 ? (
+                          <>
+                            <CheckCircle2 className="w-3 h-3 shrink-0" />
+                            <span>Reglas OK</span>
+                          </>
+                        ) : (
+                          <>
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            <span>
+                              {docViolations.length}{' '}
+                              {docViolations.length === 1
+                                ? 'fallo de regla'
+                                : 'fallos de regla'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </button>
 
                   <div className="flex items-center gap-1 shrink-0">
