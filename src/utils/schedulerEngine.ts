@@ -1557,17 +1557,64 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
   };
 
   const activePriestList = priests.filter((p) => p.active);
-  const defaultMainPriest =
-    activePriestList.find((p) => normalizeText(p.name).includes('villaf'))?.name ??
-    activePriestList[0]?.name ??
-    'Fr. Santiago Villafaña';
+  const mainSlotIds = new Set(chapels.filter((c) => c.isMainChapel).map((c) => c.id));
+  const mainCelebrantCounts = new Map<string, number>();
+  for (const p of activePriestList) {
+    mainCelebrantCounts.set(normalizeText(p.name), 0);
+  }
+  const priorHistorySorted = [...history]
+    .filter((h) => h.startDate !== monIso)
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+  const earlierHistory = priorHistorySorted.filter((h) => h.startDate < monIso);
+  const relevantHistory = earlierHistory.length > 0 ? earlierHistory : priorHistorySorted;
+
+  let lastMainCelebrantNorm = '';
+  for (const h of relevantHistory) {
+    const mainRow = h.massSchedule.find(
+      (r) =>
+        mainSlotIds.has(r.slotId) ||
+        r.slotId === 'main-chapel-730' ||
+        normalizeText(r.place).includes('main chapel'),
+    );
+    const pName = mainRow?.priest?.trim();
+    if (!pName || pName.toLowerCase() === 'open') continue;
+    const pNorm = normalizeText(pName);
+    if (mainCelebrantCounts.has(pNorm)) {
+      mainCelebrantCounts.set(pNorm, (mainCelebrantCounts.get(pNorm) ?? 0) + 1);
+    }
+    lastMainCelebrantNorm = pNorm;
+  }
+
+  const pickTentativeMainPriest = (): string => {
+    if (activePriestList.length === 0) return 'Fr. Santiago Villafaña';
+    const sorted = [...activePriestList].sort((a, b) => {
+      const aNorm = normalizeText(a.name);
+      const bNorm = normalizeText(b.name);
+      const aIsLast = activePriestList.length > 1 && aNorm === lastMainCelebrantNorm ? 1 : 0;
+      const bIsLast = activePriestList.length > 1 && bNorm === lastMainCelebrantNorm ? 1 : 0;
+      if (aIsLast !== bIsLast) return aIsLast - bIsLast;
+      const aCount = mainCelebrantCounts.get(aNorm) ?? 0;
+      const bCount = mainCelebrantCounts.get(bNorm) ?? 0;
+      if (aCount !== bCount) return aCount - bCount;
+      return hashStr(`main-cel-${aNorm}-${monIso}`) - hashStr(`main-cel-${bNorm}-${monIso}`);
+    });
+    const eligiblePool =
+      activePriestList.length > 1
+        ? sorted.filter((p) => normalizeText(p.name) !== lastMainCelebrantNorm)
+        : sorted;
+    const pickIdx = seedOffset > 0 ? seedOffset % eligiblePool.length : 0;
+    return eligiblePool[pickIdx]?.name ?? activePriestList[0].name;
+  };
+
+  const tentativeMainPriest = pickTentativeMainPriest();
 
   // Pre-compute chapel policies for all slots
   const slotPolicies = chapels.map((slot) => {
     const isPriestInactive = inactivePriests.has(normalizeText(slot.priest));
     const isOpenOrEmpty = !slot.priest.trim() || slot.priest.trim().toLowerCase() === 'open';
     if (slot.isMainChapel) {
-      const effectivePriest = isPriestInactive || isOpenOrEmpty ? defaultMainPriest : slot.priest;
+      // Always rotate tentative Main Celebrant across all active priests
+      const effectivePriest = tentativeMainPriest;
       if (noAcolytePriests.has(normalizeText(effectivePriest))) {
         return {
           kind: 'no_acolyte' as const,
@@ -3629,4 +3676,253 @@ export function repairWeeklySchedule(
     ...repaired,
     updatedAtIso: new Date().toISOString(),
   };
+}
+
+export interface WeeklyUsageSlot {
+  target: AssignmentTarget;
+  label: string;
+  currentName: string;
+}
+
+const WEEKLY_READER_LABELS = [
+  'Mon',
+  'Tue',
+  'Wed',
+  'Thu',
+  'Fri',
+  'Sat',
+  'Sun 1st',
+  'Sun 2nd',
+];
+
+export function formatWeeklyTargetLabel(
+  target: AssignmentTarget,
+  schedule: WeeklySchedule,
+  chapels: ChapelSlot[] = [],
+): string {
+  switch (target.section) {
+    case 'acolyte': {
+      const row = schedule.massSchedule.find((r) => r.slotId === target.slotId);
+      const slot = chapels.find((c) => c.id === target.slotId);
+      const place = row?.place?.trim() || slot?.place?.trim() || 'Oratory';
+      const time = row?.time?.trim() || slot?.time?.trim() || '';
+      const priest = row?.priest?.trim() || '';
+      return `Acólito · ${place}${time ? ` (${time})` : ''}${priest ? ` · ${priest}` : ''}`;
+    }
+    case 'altarServer': {
+      const map: Record<'server1' | 'server2' | 'thurifer', string> = {
+        server1: 'Altar Server 1',
+        server2: 'Altar Server 2',
+        thurifer: 'Thurifer',
+      };
+      return map[target.field];
+    }
+    case 'gifts':
+      return `Gifts ${target.index + 1}`;
+    case 'crossBearer':
+      return target.index === 0 ? 'Cross-Bearer (Sun)' : 'Cross-Bearer (2)';
+    case 'reader':
+      return `Reading · ${WEEKLY_READER_LABELS[target.dayIndex] ?? `Day ${target.dayIndex + 1}`}`;
+    case 'prayersOfTheFaithful':
+      return `Prayers · ${WEEKLY_READER_LABELS[target.dayIndex] ?? `Day ${target.dayIndex + 1}`}`;
+    case 'eucharisticHour':
+      return `Eucharistic Hour ${target.index + 1}`;
+  }
+}
+
+export function isSameWeeklyTarget(a: AssignmentTarget, b: AssignmentTarget): boolean {
+  if (a.section !== b.section) return false;
+  if (a.section === 'acolyte' && b.section === 'acolyte') return a.slotId === b.slotId;
+  if (a.section === 'altarServer' && b.section === 'altarServer') return a.field === b.field;
+  if (a.section === 'gifts' && b.section === 'gifts') return a.index === b.index;
+  if (a.section === 'crossBearer' && b.section === 'crossBearer') return a.index === b.index;
+  if (a.section === 'eucharisticHour' && b.section === 'eucharisticHour') return a.index === b.index;
+  if (a.section === 'reader' && b.section === 'reader') return a.dayIndex === b.dayIndex;
+  if (a.section === 'prayersOfTheFaithful' && b.section === 'prayersOfTheFaithful') {
+    return a.dayIndex === b.dayIndex;
+  }
+  return false;
+}
+
+export function findWeeklyBrotherUsages(
+  schedule: WeeklySchedule,
+  brotherName: string,
+  excludeTarget: AssignmentTarget | null,
+  brothers: Brother[],
+  chapels: ChapelSlot[] = [],
+): WeeklyUsageSlot[] {
+  const clean = brotherName.trim();
+  if (!clean) return [];
+  const byNorm = new Map(brothers.map((b) => [normalizeText(b.name), b]));
+  const canonNorm = (raw: string): string => {
+    const t = raw.trim();
+    if (!t) return '';
+    const r = resolveBrotherRecord(t, brothers, byNorm);
+    return normalizeText(r?.name ?? t);
+  };
+  const targetNorm = canonNorm(clean);
+  if (!targetNorm) return [];
+
+  const found: WeeklyUsageSlot[] = [];
+  const pushIfMatch = (target: AssignmentTarget, rawName: string) => {
+    if (!rawName.trim()) return;
+    if (excludeTarget && isSameWeeklyTarget(target, excludeTarget)) return;
+    if (canonNorm(rawName) === targetNorm) {
+      found.push({
+        target,
+        label: formatWeeklyTargetLabel(target, schedule, chapels),
+        currentName: rawName,
+      });
+    }
+  };
+
+  for (const r of schedule.massSchedule) {
+    pushIfMatch({ section: 'acolyte', slotId: r.slotId }, r.acolyte);
+  }
+  pushIfMatch({ section: 'altarServer', field: 'server1' }, schedule.altarServers.server1);
+  pushIfMatch({ section: 'altarServer', field: 'server2' }, schedule.altarServers.server2);
+  pushIfMatch({ section: 'altarServer', field: 'thurifer' }, schedule.altarServers.thurifer);
+  pushIfMatch({ section: 'gifts', index: 0 }, schedule.gifts[0] ?? '');
+  pushIfMatch({ section: 'gifts', index: 1 }, schedule.gifts[1] ?? '');
+  if (schedule.crossBearer) {
+    pushIfMatch({ section: 'crossBearer', index: 0 }, schedule.crossBearer[0] ?? '');
+    pushIfMatch({ section: 'crossBearer', index: 1 }, schedule.crossBearer[1] ?? '');
+  }
+  if (schedule.eucharisticHour) {
+    pushIfMatch({ section: 'eucharisticHour', index: 0 }, schedule.eucharisticHour[0] ?? '');
+    pushIfMatch({ section: 'eucharisticHour', index: 1 }, schedule.eucharisticHour[1] ?? '');
+  }
+  (schedule.readers ?? []).forEach((r, idx) => {
+    pushIfMatch({ section: 'reader', dayIndex: idx }, r);
+  });
+  (schedule.prayersOfTheFaithful ?? []).forEach((p, idx) => {
+    pushIfMatch({ section: 'prayersOfTheFaithful', dayIndex: idx }, p);
+  });
+
+  return found;
+}
+
+export function applyWeeklyTargetValue(
+  schedule: WeeklySchedule,
+  target: AssignmentTarget,
+  value: string,
+): WeeklySchedule {
+  switch (target.section) {
+    case 'acolyte':
+      return {
+        ...schedule,
+        massSchedule: schedule.massSchedule.map((r) =>
+          r.slotId === target.slotId ? { ...r, acolyte: value } : r,
+        ),
+      };
+    case 'altarServer':
+      return {
+        ...schedule,
+        altarServers: { ...schedule.altarServers, [target.field]: value },
+      };
+    case 'gifts': {
+      const next: [string, string] = [schedule.gifts[0] ?? '', schedule.gifts[1] ?? ''];
+      next[target.index] = value;
+      return { ...schedule, gifts: next };
+    }
+    case 'crossBearer': {
+      const next: [string, string] = [
+        schedule.crossBearer?.[0] ?? '',
+        schedule.crossBearer?.[1] ?? '',
+      ];
+      next[target.index] = value;
+      return { ...schedule, crossBearer: next };
+    }
+    case 'eucharisticHour': {
+      const next: [string, string] = [
+        schedule.eucharisticHour?.[0] ?? '',
+        schedule.eucharisticHour?.[1] ?? '',
+      ];
+      next[target.index] = value;
+      return { ...schedule, eucharisticHour: next };
+    }
+    case 'reader': {
+      const next = Array.from({ length: 8 }, (_, i) => schedule.readers?.[i] ?? '');
+      next[target.dayIndex] = value;
+      return { ...schedule, readers: next };
+    }
+    case 'prayersOfTheFaithful': {
+      const next = Array.from(
+        { length: 8 },
+        (_, i) => schedule.prayersOfTheFaithful?.[i] ?? '',
+      );
+      next[target.dayIndex] = value;
+      return { ...schedule, prayersOfTheFaithful: next };
+    }
+  }
+}
+
+export function getWeeklySlotReplacementOptions(
+  schedule: WeeklySchedule,
+  target: AssignmentTarget,
+  brothers: Brother[],
+  chapels: ChapelSlot[],
+  rules: LiturgicalRule[],
+  priests: Priest[] = [],
+  blockedNorms: Set<string> = new Set(),
+): Brother[] {
+  const active = brothers.filter((b) => b.active);
+  const byNorm = new Map(brothers.map((b) => [normalizeText(b.name), b]));
+  return active.filter((b) => {
+    const rec = resolveBrotherRecord(b.name, brothers, byNorm);
+    if (blockedNorms.has(normalizeText(rec?.name ?? b.name))) return false;
+    const conflict = findAssignmentConflict(
+      schedule,
+      target,
+      b.name,
+      rules,
+      brothers,
+      chapels,
+      false,
+      priests,
+    );
+    return conflict === null;
+  });
+}
+
+export function resolveWeeklyConflictAuto(
+  schedule: WeeklySchedule,
+  keepTarget: AssignmentTarget,
+  brotherName: string,
+  conflictTargets: AssignmentTarget[],
+  brothers: Brother[],
+  chapels: ChapelSlot[],
+  rules: LiturgicalRule[],
+  priests: Priest[] = [],
+): {
+  schedule: WeeklySchedule;
+  replacements: Array<{ label: string; replacement: string }>;
+} {
+  const byNorm = new Map(brothers.map((b) => [normalizeText(b.name), b]));
+  const keepNorm = normalizeText(
+    resolveBrotherRecord(brotherName, brothers, byNorm)?.name ?? brotherName,
+  );
+  let working = applyWeeklyTargetValue(schedule, keepTarget, brotherName);
+  for (const t of conflictTargets) {
+    working = applyWeeklyTargetValue(working, t, '');
+  }
+  const replacements: Array<{ label: string; replacement: string }> = [];
+  for (const t of conflictTargets) {
+    const options = getWeeklySlotReplacementOptions(
+      working,
+      t,
+      brothers,
+      chapels,
+      rules,
+      priests,
+      new Set([keepNorm]),
+    );
+    const chosen = options[0]?.name ?? '';
+    working = applyWeeklyTargetValue(working, t, chosen);
+    replacements.push({
+      label: formatWeeklyTargetLabel(t, working, chapels),
+      replacement: chosen,
+    });
+  }
+  return { schedule: working, replacements };
 }

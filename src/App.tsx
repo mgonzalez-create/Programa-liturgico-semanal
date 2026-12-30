@@ -2,6 +2,7 @@ import { User } from 'firebase/auth';
 import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Layers, Lock, LogOut, Monitor, Palette, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, Wrench, X } from 'lucide-react';
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
+import { ConflictResolutionModal } from './components/ConflictResolutionModal';
 import { CongregationCalendarView } from './components/CongregationCalendarView';
 import { ExemptionGroupsPanel } from './components/ExemptionGroupsPanel';
 import { ImportSchedulesModal } from './components/ImportSchedulesModal';
@@ -58,6 +59,7 @@ import {
   testConnection,
 } from './firebase';
 import {
+  AssignmentTarget,
   Brother,
   ChapelSlot,
   CrossBearerEntry,
@@ -93,17 +95,23 @@ import {
   translateWeekdayLabel,
 } from './utils/liturgicalCalendar';
 import {
+  applyWeeklyTargetValue,
   canBrotherRead,
   findAssignmentConflict,
+  findWeeklyBrotherUsages,
+  formatWeeklyTargetLabel,
   generateWeeklySchedule,
   getEffectivePriestCohortMode,
   getExcludedNames,
+  getWeeklySlotReplacementOptions,
   isBrotherOrdinaryForPriest,
   reconcileScheduleWithRoster,
   repairWeeklySchedule,
   resolveSlotPolicy,
+  resolveWeeklyConflictAuto,
   sortHumanistsForEucharisticHour,
   validateSchedule,
+  WeeklyUsageSlot,
 } from './utils/schedulerEngine';
 import {
   generateSpecialMassSchedule,
@@ -1298,6 +1306,11 @@ export default function App() {
 
   const [seedOffset, setSeedOffset] = useState(0);
   const [allowManualOverride, setAllowManualOverride] = useState(false);
+  const [pendingWeeklyConflict, setPendingWeeklyConflict] = useState<{
+    brotherName: string;
+    desiredTarget: AssignmentTarget;
+    usages: WeeklyUsageSlot[];
+  } | null>(null);
   const [isEditUnlocked, setIsEditUnlocked] = useState(false);
   const [isSavingSchedule, setIsSavingSchedule] = useState(false);
   const [eucharisticBoxOpen, setEucharisticBoxOpen] = useState(false);
@@ -1790,14 +1803,38 @@ export default function App() {
     [effectiveActiveBrothers],
   );
 
+  const openWeeklyConflictIfAny = (
+    target: AssignmentTarget,
+    brotherName: string,
+  ): boolean => {
+    if (!brotherName.trim()) return false;
+    const usages = findWeeklyBrotherUsages(
+      activeSchedule,
+      brotherName,
+      target,
+      effectiveActiveBrothers,
+      chapels,
+    );
+    if (usages.length === 0) return false;
+    setSyncError(null);
+    setPendingWeeklyConflict({
+      brotherName,
+      desiredTarget: target,
+      usages,
+    });
+    return true;
+  };
+
   const handleChangeEucharisticHour = (index: 0 | 1, brotherName: string) => {
     if (isReadOnlySchedule) {
       showToast('Documento en solo lectura. Pulsa "Editar" para modificar.');
       return;
     }
+    const target: AssignmentTarget = { section: 'eucharisticHour', index };
+    if (openWeeklyConflictIfAny(target, brotherName)) return;
     const conflict = findAssignmentConflict(
       activeSchedule,
-      { section: 'eucharisticHour', index },
+      target,
       brotherName,
       effectiveActiveRules,
       effectiveActiveBrothers,
@@ -1809,21 +1846,16 @@ export default function App() {
       return;
     }
     setSyncError(null);
-    setActiveSchedule((prev) => {
-      const next: [string, string] = [
-        prev.eucharisticHour?.[0] ?? '',
-        prev.eucharisticHour?.[1] ?? '',
-      ];
-      next[index] = brotherName;
-      return { ...prev, eucharisticHour: next };
-    });
+    setActiveSchedule((prev) => applyWeeklyTargetValue(prev, target, brotherName));
   };
 
   const handleChangeReader = (dayIndex: number, brotherName: string) => {
     if (isReadOnlySchedule) return;
+    const target: AssignmentTarget = { section: 'reader', dayIndex };
+    if (openWeeklyConflictIfAny(target, brotherName)) return;
     const conflict = findAssignmentConflict(
       activeSchedule,
-      { section: 'reader', dayIndex },
+      target,
       brotherName,
       effectiveActiveRules,
       effectiveActiveBrothers,
@@ -1834,51 +1866,29 @@ export default function App() {
       setSyncError(conflict);
       return;
     }
-    if (allowManualOverride && brotherName.trim()) {
-      const strictConflict = findAssignmentConflict(
-        activeSchedule,
-        { section: 'reader', dayIndex },
-        brotherName,
-        effectiveActiveRules,
-        effectiveActiveBrothers,
-        chapels,
-        false,
-      );
-      if (strictConflict) {
-        showToast('Assignment allowed via manual override.');
-      }
-    }
     setSyncError(null);
-    setActiveSchedule((prev) => {
-      const base = Array.from({ length: 8 }, (_, i) => prev.readers?.[i] ?? '');
-      base[dayIndex] = brotherName;
-      return { ...prev, readers: base };
-    });
+    setActiveSchedule((prev) => applyWeeklyTargetValue(prev, target, brotherName));
   };
 
   const handleChangeCrossBearer = (index: 0 | 1, brotherName: string) => {
     if (isReadOnlySchedule) return;
+    const target: AssignmentTarget = { section: 'crossBearer', index };
+    if (openWeeklyConflictIfAny(target, brotherName)) return;
     const conflict = findAssignmentConflict(
       activeSchedule,
-      { section: 'crossBearer', index },
+      target,
       brotherName,
       effectiveActiveRules,
       effectiveActiveBrothers,
       chapels,
+      allowManualOverride,
     );
     if (conflict) {
       setSyncError(conflict);
       return;
     }
     setSyncError(null);
-    setActiveSchedule((prev) => {
-      const next: [string, string] = [
-        prev.crossBearer?.[0] ?? '',
-        prev.crossBearer?.[1] ?? '',
-      ];
-      next[index] = brotherName;
-      return { ...prev, crossBearer: next };
-    });
+    setActiveSchedule((prev) => applyWeeklyTargetValue(prev, target, brotherName));
   };
 
   const handleAddExtraCrossBearer = (date: string, brotherName: string) => {
@@ -1928,9 +1938,11 @@ export default function App() {
 
   const handleChangePrayersOfTheFaithful = (dayIndex: number, brotherName: string) => {
     if (isReadOnlySchedule) return;
+    const target: AssignmentTarget = { section: 'prayersOfTheFaithful', dayIndex };
+    if (openWeeklyConflictIfAny(target, brotherName)) return;
     const conflict = findAssignmentConflict(
       activeSchedule,
-      { section: 'prayersOfTheFaithful', dayIndex },
+      target,
       brotherName,
       effectiveActiveRules,
       effectiveActiveBrothers,
@@ -1941,29 +1953,8 @@ export default function App() {
       setSyncError(conflict);
       return;
     }
-    if (allowManualOverride && brotherName.trim()) {
-      const strictConflict = findAssignmentConflict(
-        activeSchedule,
-        { section: 'prayersOfTheFaithful', dayIndex },
-        brotherName,
-        effectiveActiveRules,
-        effectiveActiveBrothers,
-        chapels,
-        false,
-      );
-      if (strictConflict) {
-        showToast('Assignment allowed via manual override.');
-      }
-    }
     setSyncError(null);
-    setActiveSchedule((prev) => {
-      const base = Array.from(
-        { length: 8 },
-        (_, i) => prev.prayersOfTheFaithful?.[i] ?? '',
-      );
-      base[dayIndex] = brotherName;
-      return { ...prev, prayersOfTheFaithful: base };
-    });
+    setActiveSchedule((prev) => applyWeeklyTargetValue(prev, target, brotherName));
   };
 
   const eligibleHomilyPriests = useMemo(
@@ -2560,9 +2551,11 @@ export default function App() {
       showToast('Documento en solo lectura. Pulsa "Editar" para modificar.');
       return;
     }
+    const target: AssignmentTarget = { section: 'acolyte', slotId };
+    if (openWeeklyConflictIfAny(target, acolyteName)) return;
     const conflict = findAssignmentConflict(
       activeSchedule,
-      { section: 'acolyte', slotId },
+      target,
       acolyteName,
       effectiveActiveRules,
       effectiveActiveBrothers,
@@ -2574,28 +2567,8 @@ export default function App() {
       setSyncError(conflict);
       return;
     }
-    if (allowManualOverride && acolyteName.trim()) {
-      const strictConflict = findAssignmentConflict(
-        activeSchedule,
-        { section: 'acolyte', slotId },
-        acolyteName,
-        effectiveActiveRules,
-        effectiveActiveBrothers,
-        chapels,
-        false,
-        priests,
-      );
-      if (strictConflict) {
-        showToast('Assignment allowed via manual override.');
-      }
-    }
     setSyncError(null);
-    setActiveSchedule((prev) => ({
-      ...prev,
-      massSchedule: prev.massSchedule.map((r) =>
-        r.slotId === slotId ? { ...r, acolyte: acolyteName } : r,
-      ),
-    }));
+    setActiveSchedule((prev) => applyWeeklyTargetValue(prev, target, acolyteName));
   };
 
   const handleSelectOtherAcolyteForPriest = (
@@ -3766,18 +3739,51 @@ export default function App() {
                   </p>
                 ) : (
                   <ul className="space-y-2 divide-y divide-slate-100">
-                    {violations.map((v) => (
-                      <li key={v.id} className="pt-2 first:pt-0 text-xs space-y-0.5">
-                        <span
-                          className={`font-semibold ${
-                            v.severity === 'error' ? 'text-rose-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {v.section}
-                        </span>
-                        <p className="text-slate-600">{v.message}</p>
-                      </li>
-                    ))}
+                    {violations.map((v) => {
+                      const dupBrother =
+                        v.id.startsWith('v-dup-')
+                          ? v.id.slice('v-dup-'.length)
+                          : '';
+                      const dupUsages =
+                        dupBrother && !isReadOnlySchedule
+                          ? findWeeklyBrotherUsages(
+                              activeSchedule,
+                              dupBrother,
+                              null,
+                              effectiveActiveBrothers,
+                              chapels,
+                            )
+                          : [];
+                      return (
+                        <li key={v.id} className="pt-2 first:pt-0 text-xs space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`font-semibold ${
+                                v.severity === 'error' ? 'text-rose-700' : 'text-amber-700'
+                              }`}
+                            >
+                              {v.section}
+                            </span>
+                            {dupUsages.length > 1 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingWeeklyConflict({
+                                    brotherName: dupBrother,
+                                    desiredTarget: dupUsages[0].target,
+                                    usages: dupUsages.slice(1),
+                                  })
+                                }
+                                className="px-2 py-0.5 text-[11px] font-semibold rounded border border-indigo-200 bg-indigo-50 text-indigo-800 hover:bg-indigo-100 transition-colors shrink-0"
+                              >
+                                {EXTRA_UI_STRINGS[language].conflictModal.resolveButton}
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-slate-600">{v.message}</p>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -4382,9 +4388,11 @@ export default function App() {
                 }}
                 onChangeAltarServer={(field, brotherName) => {
                   if (isReadOnlySchedule) return;
+                  const target: AssignmentTarget = { section: 'altarServer', field };
+                  if (openWeeklyConflictIfAny(target, brotherName)) return;
                   const conflict = findAssignmentConflict(
                     activeSchedule,
-                    { section: 'altarServer', field },
+                    target,
                     brotherName,
                     effectiveActiveRules,
                     effectiveActiveBrothers,
@@ -4395,31 +4403,16 @@ export default function App() {
                     setSyncError(conflict);
                     return;
                   }
-                  if (allowManualOverride && brotherName.trim()) {
-                    const strictConflict = findAssignmentConflict(
-                      activeSchedule,
-                      { section: 'altarServer', field },
-                      brotherName,
-                      effectiveActiveRules,
-                      effectiveActiveBrothers,
-                      chapels,
-                      false,
-                    );
-                    if (strictConflict) {
-                      showToast('Assignment allowed via manual override.');
-                    }
-                  }
                   setSyncError(null);
-                  setActiveSchedule((prev) => ({
-                    ...prev,
-                    altarServers: { ...prev.altarServers, [field]: brotherName },
-                  }));
+                  setActiveSchedule((prev) => applyWeeklyTargetValue(prev, target, brotherName));
                 }}
                 onChangeGift={(index, brotherName) => {
                   if (isReadOnlySchedule) return;
+                  const target: AssignmentTarget = { section: 'gifts', index };
+                  if (openWeeklyConflictIfAny(target, brotherName)) return;
                   const conflict = findAssignmentConflict(
                     activeSchedule,
-                    { section: 'gifts', index },
+                    target,
                     brotherName,
                     effectiveActiveRules,
                     effectiveActiveBrothers,
@@ -4430,26 +4423,8 @@ export default function App() {
                     setSyncError(conflict);
                     return;
                   }
-                  if (allowManualOverride && brotherName.trim()) {
-                    const strictConflict = findAssignmentConflict(
-                      activeSchedule,
-                      { section: 'gifts', index },
-                      brotherName,
-                      effectiveActiveRules,
-                      effectiveActiveBrothers,
-                      chapels,
-                      false,
-                    );
-                    if (strictConflict) {
-                      showToast('Assignment allowed via manual override.');
-                    }
-                  }
                   setSyncError(null);
-                  setActiveSchedule((prev) => {
-                    const nextGifts: [string, string] = [...prev.gifts] as [string, string];
-                    nextGifts[index] = brotherName;
-                    return { ...prev, gifts: nextGifts };
-                  });
+                  setActiveSchedule((prev) => applyWeeklyTargetValue(prev, target, brotherName));
                 }}
                 onChangeHomilyPriest={handleChangeHomilyPriest}
                 onChangeHomilyDate={handleChangeHomilyDate}
@@ -5222,6 +5197,109 @@ export default function App() {
         existingScheduleIds={savedScheduleIds}
         onImportWeeks={handleImportWeeks}
       />
+
+      {pendingWeeklyConflict && (() => {
+        const cm = EXTRA_UI_STRINGS[language].conflictModal;
+        const { brotherName, desiredTarget, usages } = pendingWeeklyConflict;
+        const desiredLabel = formatWeeklyTargetLabel(desiredTarget, activeSchedule, chapels);
+        const normKeep = new Set([brotherName.trim().toLowerCase()]);
+        const slotViews = usages.map((u, idx) => ({
+          key: String(idx),
+          label: u.label,
+          replacementOptions: getWeeklySlotReplacementOptions(
+            applyWeeklyTargetValue(
+              applyWeeklyTargetValue(activeSchedule, desiredTarget, brotherName),
+              u.target,
+              '',
+            ),
+            u.target,
+            effectiveActiveBrothers,
+            chapels,
+            effectiveActiveRules,
+            priests,
+            normKeep,
+          ),
+        }));
+        const desiredReplacementOptions = getWeeklySlotReplacementOptions(
+          applyWeeklyTargetValue(activeSchedule, desiredTarget, ''),
+          desiredTarget,
+          effectiveActiveBrothers,
+          chapels,
+          effectiveActiveRules,
+          priests,
+          normKeep,
+        );
+
+        return (
+          <ConflictResolutionModal
+            brotherName={brotherName}
+            desiredLabel={desiredLabel}
+            conflictingSlots={slotViews}
+            desiredReplacementOptions={desiredReplacementOptions}
+            allowKeepBoth={true}
+            onAutoResolve={(keepChoice) => {
+              if (keepChoice === 'new') {
+                const res = resolveWeeklyConflictAuto(
+                  activeSchedule,
+                  desiredTarget,
+                  brotherName,
+                  usages.map((u) => u.target),
+                  effectiveActiveBrothers,
+                  chapels,
+                  effectiveActiveRules,
+                  priests,
+                );
+                setActiveSchedule(res.schedule);
+                const summary = res.replacements
+                  .map((r) => `${r.label} → ${r.replacement || cm.noReplacementNotice}`)
+                  .join(' · ');
+                showToast(`${cm.autoResolvedPrefix} ${summary}`);
+              } else {
+                const res = resolveWeeklyConflictAuto(
+                  activeSchedule,
+                  usages[0].target,
+                  brotherName,
+                  [desiredTarget],
+                  effectiveActiveBrothers,
+                  chapels,
+                  effectiveActiveRules,
+                  priests,
+                );
+                setActiveSchedule(res.schedule);
+                const summary = res.replacements
+                  .map((r) => `${r.label} → ${r.replacement || cm.noReplacementNotice}`)
+                  .join(' · ');
+                showToast(`${cm.autoResolvedPrefix} ${summary}`);
+              }
+              setPendingWeeklyConflict(null);
+            }}
+            onManualResolve={(keepChoice, manualReplacements) => {
+              if (keepChoice === 'new') {
+                let next = applyWeeklyTargetValue(activeSchedule, desiredTarget, brotherName);
+                usages.forEach((u, idx) => {
+                  next = applyWeeklyTargetValue(next, u.target, manualReplacements[String(idx)] ?? '');
+                });
+                setActiveSchedule(next);
+              } else {
+                const rep = manualReplacements['__desired__'] ?? '';
+                const next = applyWeeklyTargetValue(activeSchedule, desiredTarget, rep);
+                setActiveSchedule(next);
+              }
+              showToast(cm.manualResolvedPrefix);
+              setPendingWeeklyConflict(null);
+            }}
+            onKeepBoth={() => {
+              setAllowManualOverride(true);
+              setActiveSchedule((prev) =>
+                applyWeeklyTargetValue(prev, desiredTarget, brotherName),
+              );
+              showToast(cm.keptBothNotice);
+              setPendingWeeklyConflict(null);
+            }}
+            onCancel={() => setPendingWeeklyConflict(null)}
+          />
+        );
+      })()}
       </div>
     </div>
   );

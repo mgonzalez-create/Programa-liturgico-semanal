@@ -325,6 +325,31 @@ export interface ExtraUiStrings {
     reference: string;
     setup: string;
   };
+  tentativePriest: string;
+  conflictModal: {
+    title: string;
+    subtitle: string;
+    desiredRole: string;
+    conflictingRoles: string;
+    keepChoiceLabel: string;
+    keepNewRole: string;
+    keepExistingRole: string;
+    autoFixTitle: string;
+    autoFixDesc: string;
+    manualFixTitle: string;
+    manualFixDesc: string;
+    leaveBlank: string;
+    applyManual: string;
+    insistKeepBoth: string;
+    cancel: string;
+    sharedGroupNote: string;
+    resolveButton: string;
+    noReplacementNotice: string;
+    autoResolvedPrefix: string;
+    manualResolvedPrefix: string;
+    keptBothNotice: string;
+    replacementFor: string;
+  };
 }
 
 export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
@@ -421,6 +446,31 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       reference: 'Consulta',
       setup: 'Ajustes',
     },
+    tentativePriest: 'tentativa',
+    conflictModal: {
+      title: 'Conflicto de servicio',
+      subtitle: 'no puede estar en dos servicios al mismo tiempo. Elige cómo resolverlo:',
+      desiredRole: 'Rol que deseas asignar',
+      conflictingRoles: 'Rol actual en conflicto',
+      keepChoiceLabel: '¿En qué servicio quieres dejarlo?',
+      keepNewRole: 'Dejarlo en el nuevo rol',
+      keepExistingRole: 'Dejarlo en su rol actual',
+      autoFixTitle: 'Corrección automática',
+      autoFixDesc: 'El sistema busca un reemplazo válido para el otro servicio.',
+      manualFixTitle: 'Elegir manualmente dónde cambiar',
+      manualFixDesc: 'Selecciona tú el reemplazo del otro rol o déjalo vacío.',
+      leaveBlank: '— Dejar vacío —',
+      applyManual: 'Aplicar cambio manual',
+      insistKeepBoth: 'Insistir y mantener ambos (con aviso)',
+      cancel: 'Cancelar',
+      sharedGroupNote: 'Este acólito pertenece a un grupo compartido; cambiarlo afectará a los días de ese grupo.',
+      resolveButton: 'Resolver',
+      noReplacementNotice: 'Sin sustituto libre (quedó vacío)',
+      autoResolvedPrefix: 'Resuelto automáticamente:',
+      manualResolvedPrefix: 'Cambio manual aplicado:',
+      keptBothNotice: 'Se mantuvieron ambos servicios con aviso.',
+      replacementFor: 'Reemplazo para',
+    },
   },
   en: {
     sheetToolbar: {
@@ -514,6 +564,31 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       schedules: 'Schedules',
       reference: 'Reference',
       setup: 'Setup',
+    },
+    tentativePriest: 'tentative',
+    conflictModal: {
+      title: 'Service conflict',
+      subtitle: 'cannot serve in two roles at the same time. Choose how to resolve it:',
+      desiredRole: 'Role you want to assign',
+      conflictingRoles: 'Current conflicting role',
+      keepChoiceLabel: 'Where should this brother stay?',
+      keepNewRole: 'Keep in the new role',
+      keepExistingRole: 'Keep in the current role',
+      autoFixTitle: 'Automatic fix',
+      autoFixDesc: 'The system picks a valid replacement for the other role.',
+      manualFixTitle: 'Choose manually where to change',
+      manualFixDesc: 'Pick the replacement yourself or leave the slot blank.',
+      leaveBlank: '— Leave blank —',
+      applyManual: 'Apply manual change',
+      insistKeepBoth: 'Insist & keep both (with warning)',
+      cancel: 'Cancel',
+      sharedGroupNote: 'This acolyte belongs to a shared group; changing it updates all days in that group.',
+      resolveButton: 'Resolve',
+      noReplacementNotice: 'No eligible replacement found (left blank)',
+      autoResolvedPrefix: 'Resolved automatically:',
+      manualResolvedPrefix: 'Manual change applied:',
+      keptBothNotice: 'Kept both assignments with a rule warning.',
+      replacementFor: 'Replacement for',
     },
   },
   pl: {
@@ -609,6 +684,31 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       reference: 'Pomoc',
       setup: 'Ustawienia',
     },
+    tentativePriest: 'tymczasowy',
+    conflictModal: {
+      title: 'Konflikt służb',
+      subtitle: 'nie może pełnić dwóch ról jednocześnie. Wybierz sposób rozwiązania:',
+      desiredRole: 'Nowa rola',
+      conflictingRoles: 'Obecna kolidująca rola',
+      keepChoiceLabel: 'Gdzie zostawić tego brata?',
+      keepNewRole: 'Zostaw w nowej roli',
+      keepExistingRole: 'Zostaw w obecnej roli',
+      autoFixTitle: 'Automatyczna poprawa',
+      autoFixDesc: 'System dobierze właściwe zastępstwo dla drugiej roli.',
+      manualFixTitle: 'Wybierz ręcznie zmianę',
+      manualFixDesc: 'Wskaż zastępstwo samodzielnie lub zostaw puste pole.',
+      leaveBlank: '— Zostaw puste —',
+      applyManual: 'Zastosuj ręczną zmianę',
+      insistKeepBoth: 'Zachowaj obie role (z ostrzeżeniem)',
+      cancel: 'Anuluj',
+      sharedGroupNote: 'Ten akolita należy do wspólnej grupy; zmiana dotyczy wszystkich jej dni.',
+      resolveButton: 'Rozwiąż',
+      noReplacementNotice: 'Brak wolnego zastępstwa (zostawiono puste)',
+      autoResolvedPrefix: 'Rozwiązano automatycznie:',
+      manualResolvedPrefix: 'Zastosowano zmianę ręczną:',
+      keptBothNotice: 'Zachowano obie role z ostrzeżeniem.',
+      replacementFor: 'Zastępstwo dla',
+    },
   },
   pt: {
     sheetToolbar: {
@@ -703,6 +803,31 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       reference: 'Consulta',
       setup: 'Ajustes',
     },
+    tentativePriest: 'tentativa',
+    conflictModal: {
+      title: 'Conflito de serviço',
+      subtitle: 'não pode exercer dois serviços ao mesmo tempo. Escolha como resolver:',
+      desiredRole: 'Função desejada',
+      conflictingRoles: 'Função atual em conflito',
+      keepChoiceLabel: 'Onde deseja manter este irmão?',
+      keepNewRole: 'Manter na nova função',
+      keepExistingRole: 'Manter na função atual',
+      autoFixTitle: 'Correção automática',
+      autoFixDesc: 'O sistema escolhe um substituto válido para a outra função.',
+      manualFixTitle: 'Escolher manualmente onde mudar',
+      manualFixDesc: 'Selecione o substituto ou deixe o campo em branco.',
+      leaveBlank: '— Deixar em branco —',
+      applyManual: 'Aplicar mudança manual',
+      insistKeepBoth: 'Insistir e manter ambos (com aviso)',
+      cancel: 'Cancelar',
+      sharedGroupNote: 'Este acólito pertence a um grupo compartilhado; alterá-lo afeta os dias desse grupo.',
+      resolveButton: 'Resolver',
+      noReplacementNotice: 'Sem substituto livre (ficou em branco)',
+      autoResolvedPrefix: 'Resolvido automaticamente:',
+      manualResolvedPrefix: 'Alteração manual aplicada:',
+      keptBothNotice: 'Ambas as funções mantidas com aviso.',
+      replacementFor: 'Substituto para',
+    },
   },
   fr: {
     sheetToolbar: {
@@ -796,6 +921,31 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       schedules: 'Horaires',
       reference: 'Référence',
       setup: 'Réglages',
+    },
+    tentativePriest: 'provisoire',
+    conflictModal: {
+      title: 'Conflit de service',
+      subtitle: 'ne peut pas assurer deux rôles en même temps. Choisissez comment résoudre :',
+      desiredRole: 'Nouveau rôle souhaité',
+      conflictingRoles: 'Rôle actuel en conflit',
+      keepChoiceLabel: 'Où garder ce frère ?',
+      keepNewRole: 'Garder dans le nouveau rôle',
+      keepExistingRole: 'Garder dans le rôle actuel',
+      autoFixTitle: 'Correction automatique',
+      autoFixDesc: 'Le système choisit un remplaçant valide pour l’autre rôle.',
+      manualFixTitle: 'Choisir manuellement où modifier',
+      manualFixDesc: 'Sélectionnez le remplaçant ou laissez la case vide.',
+      leaveBlank: '— Laisser vide —',
+      applyManual: 'Appliquer le changement manuel',
+      insistKeepBoth: 'Maintenir les deux (avec avis)',
+      cancel: 'Annuler',
+      sharedGroupNote: 'Cet acolyte fait partie d’un groupe partagé ; la modification touche tous les jours du groupe.',
+      resolveButton: 'Résoudre',
+      noReplacementNotice: 'Aucun remplaçant libre (laissé vide)',
+      autoResolvedPrefix: 'Résolu automatiquement :',
+      manualResolvedPrefix: 'Modification manuelle appliquée :',
+      keptBothNotice: 'Les deux rôles ont été maintenus avec un avis.',
+      replacementFor: 'Remplaçant pour',
     },
   },
 };

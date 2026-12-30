@@ -70,19 +70,26 @@ import {
   resolveScheduleDesign,
 } from '../utils/specialMassDesign';
 import {
+  applySpecialFieldValue,
   buildSpecialMassDaysRange,
   createDefaultSpecialMassGroups,
+  findSpecialBrotherUsages,
   findSpecialGroupAcolyteConflict,
   findSpecialMassDayConflict,
+  formatSpecialFieldLabel,
   generateSpecialMassSchedule,
   getHumanistGroupSize,
   getSpecialExcludedNormSet,
+  getSpecialFieldReplacementOptions,
   inferSpecialGroupCohort,
   reconcileSpecialMassDayOnGroupChange,
   reconcileSpecialMassOnGroupAcolyteChange,
   reconcileSpecialMassWithPolicy,
   repairSpecialMassSchedule,
+  resolveSpecialConflictAuto,
+  SpecialConflictField,
   SpecialDayRoleTarget,
+  SpecialUsageSlot,
   validateSpecialMassSchedule,
 } from '../utils/specialMassEngine';
 import {
@@ -92,6 +99,7 @@ import {
   matrixToTsv,
   SpecialMassExportOptions,
 } from '../utils/spreadsheetExport';
+import { ConflictResolutionModal } from './ConflictResolutionModal';
 import { ExemptionGroupsPanel } from './ExemptionGroupsPanel';
 import { formatReaderDisplayLabel } from './ScheduleSheet';
 import { ScopedRulesPanel } from './ScopedRulesPanel';
@@ -299,6 +307,12 @@ export function SpecialMassesView({
 
   // Rule checker override ("Insistir y mantener errores") & Group Add form
   const [allowSpecialOverride, setAllowSpecialOverride] = useState(false);
+  const [pendingSpecialConflict, setPendingSpecialConflict] = useState<{
+    dayIso: string;
+    brotherName: string;
+    desiredField: SpecialConflictField;
+    usages: SpecialUsageSlot[];
+  } | null>(null);
   const [addingGroup, setAddingGroup] = useState(false);
   const [newGroupLabel, setNewGroupLabel] = useState('');
   const [newGroupCohort, setNewGroupCohort] = useState<'humanist' | 'novice'>('humanist');
@@ -1059,6 +1073,22 @@ export function SpecialMassesView({
   ) => {
     if (!activeSchedule || !guardWritable()) return;
     if (value.trim()) {
+      const usages = findSpecialBrotherUsages(
+        activeSchedule,
+        day.isoDate,
+        value,
+        target,
+        effectiveBrothers,
+      );
+      if (usages.length > 0) {
+        setPendingSpecialConflict({
+          dayIso: day.isoDate,
+          brotherName: value,
+          desiredField: target,
+          usages,
+        });
+        return;
+      }
       const conflict = findSpecialMassDayConflict(
         activeSchedule,
         day,
@@ -1075,14 +1105,7 @@ export function SpecialMassesView({
         onNotify?.(`Asignado manteniendo aviso de regla: ${conflict}`);
       }
     }
-    updateDayField(day.isoDate, (d) => {
-      if (target === 'reader1') return { ...d, reader1: value };
-      if (target === 'reader2') return { ...d, reader2: value };
-      if (target === 'gift0') return { ...d, gifts: [value, d.gifts[1]] };
-      if (target === 'gift1') return { ...d, gifts: [d.gifts[0], value] };
-      if (target === 'crossBearer') return { ...d, crossBearer: value };
-      return { ...d, thurifer: value };
-    });
+    onSaveSchedule(applySpecialFieldValue(activeSchedule, day.isoDate, target, value));
   };
 
   const handleGroupAcolyteChange = (
@@ -2508,28 +2531,81 @@ export function SpecialMassesView({
                 </p>
               ) : (
                 <ul className="space-y-1.5 max-h-52 overflow-y-auto text-xs">
-                  {violations.map((v) => (
-                    <li
-                      key={v.id}
-                      className={`px-2.5 py-1.5 rounded border ${
-                        v.severity === 'error'
-                          ? 'bg-rose-50 border-rose-200 text-rose-800'
-                          : 'bg-amber-50 border-amber-200 text-amber-800'
-                      }`}
-                    >
-                      {v.dayIso ? (
-                        <button
-                          type="button"
-                          onClick={() => setFocusedDayIso(v.dayIso!)}
-                          className="text-left hover:underline"
-                        >
-                          {v.message}
-                        </button>
-                      ) : (
-                        v.message
-                      )}
-                    </li>
-                  ))}
+                  {violations.map((v) => {
+                    const dayObj = v.dayIso
+                      ? activeSchedule.days.find((d) => d.isoDate === v.dayIso)
+                      : undefined;
+                    const dupMatch =
+                      dayObj && !isReadOnly
+                        ? (() => {
+                            const grp = activeSchedule.groups.find(
+                              (g) => g.id === dayObj.groupId,
+                            );
+                            const allNames = [
+                              ...(grp ? grp.acolytes : []),
+                              dayObj.thurifer,
+                              dayObj.crossBearer,
+                              dayObj.reader1,
+                              dayObj.reader2 ?? '',
+                              dayObj.gifts[0],
+                              dayObj.gifts[1],
+                            ].filter((n) => n.trim());
+                            for (const nm of allNames) {
+                              const u = findSpecialBrotherUsages(
+                                activeSchedule,
+                                dayObj.isoDate,
+                                nm,
+                                null,
+                                effectiveBrothers,
+                              );
+                              if (u.length > 1 && v.message.includes(nm.split(' ').pop() || nm)) {
+                                return { name: nm, usages: u };
+                              }
+                            }
+                            return null;
+                          })()
+                        : null;
+                    return (
+                      <li
+                        key={v.id}
+                        className={`px-2.5 py-1.5 rounded border flex items-start justify-between gap-2 ${
+                          v.severity === 'error'
+                            ? 'bg-rose-50 border-rose-200 text-rose-800'
+                            : 'bg-amber-50 border-amber-200 text-amber-800'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          {v.dayIso ? (
+                            <button
+                              type="button"
+                              onClick={() => setFocusedDayIso(v.dayIso!)}
+                              className="text-left hover:underline"
+                            >
+                              {v.message}
+                            </button>
+                          ) : (
+                            v.message
+                          )}
+                        </div>
+                        {dupMatch && dayObj && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPendingSpecialConflict({
+                                dayIso: dayObj.isoDate,
+                                brotherName: dupMatch.name,
+                                desiredField: dupMatch.usages[0].field,
+                                usages: dupMatch.usages.slice(1),
+                              })
+                            }
+                            className="px-2 py-0.5 text-[11px] font-semibold rounded border border-indigo-200 bg-white text-indigo-800 hover:bg-indigo-50 shrink-0"
+                          >
+                            {EXTRA_UI_STRINGS[language].conflictModal.resolveButton}
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </div>
@@ -4638,6 +4714,123 @@ export function SpecialMassesView({
         />
       )}
       </div>
+
+      {pendingSpecialConflict && activeSchedule && (() => {
+        const cm = EXTRA_UI_STRINGS[language].conflictModal;
+        const { dayIso, brotherName, desiredField, usages } = pendingSpecialConflict;
+        const dayObj = activeSchedule.days.find((d) => d.isoDate === dayIso);
+        const grp = dayObj
+          ? activeSchedule.groups.find((g) => g.id === dayObj.groupId)
+          : undefined;
+        const desiredLabel = formatSpecialFieldLabel(desiredField, grp?.label);
+        const keepNormSet = new Set([normalizeLiturgyName(brotherName)]);
+
+        const slotViews = usages.map((u, idx) => ({
+          key: String(idx),
+          label: u.label,
+          isSharedGroup: u.isSharedGroup,
+          replacementOptions: getSpecialFieldReplacementOptions(
+            applySpecialFieldValue(
+              applySpecialFieldValue(activeSchedule, dayIso, desiredField, brotherName),
+              dayIso,
+              u.field,
+              '',
+            ),
+            dayIso,
+            u.field,
+            effectiveBrothers,
+            effectiveRules,
+            keepNormSet,
+          ),
+        }));
+        const desiredReplacementOptions = getSpecialFieldReplacementOptions(
+          applySpecialFieldValue(activeSchedule, dayIso, desiredField, ''),
+          dayIso,
+          desiredField,
+          effectiveBrothers,
+          effectiveRules,
+          keepNormSet,
+        );
+
+        return (
+          <ConflictResolutionModal
+            brotherName={brotherName}
+            desiredLabel={desiredLabel}
+            conflictingSlots={slotViews}
+            desiredReplacementOptions={desiredReplacementOptions}
+            allowKeepBoth={true}
+            onAutoResolve={(keepChoice) => {
+              if (keepChoice === 'new') {
+                const res = resolveSpecialConflictAuto(
+                  activeSchedule,
+                  dayIso,
+                  desiredField,
+                  brotherName,
+                  usages.map((u) => u.field),
+                  effectiveBrothers,
+                  effectiveRules,
+                );
+                onSaveSchedule(res.schedule);
+                const summary = res.replacements
+                  .map((r) => `${r.label} → ${r.replacement || cm.noReplacementNotice}`)
+                  .join(' · ');
+                onNotify?.(`${cm.autoResolvedPrefix} ${summary}`);
+              } else {
+                const res = resolveSpecialConflictAuto(
+                  activeSchedule,
+                  dayIso,
+                  usages[0].field,
+                  brotherName,
+                  [desiredField],
+                  effectiveBrothers,
+                  effectiveRules,
+                );
+                onSaveSchedule(res.schedule);
+                const summary = res.replacements
+                  .map((r) => `${r.label} → ${r.replacement || cm.noReplacementNotice}`)
+                  .join(' · ');
+                onNotify?.(`${cm.autoResolvedPrefix} ${summary}`);
+              }
+              setPendingSpecialConflict(null);
+            }}
+            onManualResolve={(keepChoice, manualReplacements) => {
+              if (keepChoice === 'new') {
+                let next = applySpecialFieldValue(
+                  activeSchedule,
+                  dayIso,
+                  desiredField,
+                  brotherName,
+                );
+                usages.forEach((u, idx) => {
+                  next = applySpecialFieldValue(
+                    next,
+                    dayIso,
+                    u.field,
+                    manualReplacements[String(idx)] ?? '',
+                  );
+                });
+                onSaveSchedule(next);
+              } else {
+                const rep = manualReplacements['__desired__'] ?? '';
+                onSaveSchedule(
+                  applySpecialFieldValue(activeSchedule, dayIso, desiredField, rep),
+                );
+              }
+              onNotify?.(cm.manualResolvedPrefix);
+              setPendingSpecialConflict(null);
+            }}
+            onKeepBoth={() => {
+              setAllowSpecialOverride(true);
+              onSaveSchedule(
+                applySpecialFieldValue(activeSchedule, dayIso, desiredField, brotherName),
+              );
+              onNotify?.(cm.keptBothNotice);
+              setPendingSpecialConflict(null);
+            }}
+            onCancel={() => setPendingSpecialConflict(null)}
+          />
+        );
+      })()}
     </div>
   );
 }

@@ -1681,3 +1681,190 @@ export function buildSpecialMassTsv(
   lines.push(schedule.notes);
   return lines.join('\n');
 }
+
+export type SpecialConflictField =
+  | SpecialDayRoleTarget
+  | 'groupAcolyte0'
+  | 'groupAcolyte1';
+
+export interface SpecialUsageSlot {
+  field: SpecialConflictField;
+  label: string;
+  currentName: string;
+  isSharedGroup?: boolean;
+}
+
+export function formatSpecialFieldLabel(
+  field: SpecialConflictField,
+  groupLabel?: string,
+): string {
+  switch (field) {
+    case 'groupAcolyte0':
+      return `${groupLabel || 'Grupo'} · Acólito 1`;
+    case 'groupAcolyte1':
+      return `${groupLabel || 'Grupo'} · Acólito 2`;
+    case 'thurifer':
+      return 'Turiferario';
+    case 'crossBearer':
+      return 'Crucífero (Domingo)';
+    case 'reader1':
+      return 'Lectura 1';
+    case 'reader2':
+      return 'Lectura 2 (Domingo)';
+    case 'gift0':
+      return 'Ofrendas 1';
+    case 'gift1':
+      return 'Ofrendas 2';
+  }
+}
+
+export function findSpecialBrotherUsages(
+  schedule: SpecialMassSchedule,
+  dayIso: string,
+  brotherName: string,
+  excludeField: SpecialConflictField | null,
+  brothers: Brother[],
+): SpecialUsageSlot[] {
+  const day = schedule.days.find((d) => d.isoDate === dayIso);
+  if (!day || !brotherName.trim()) return [];
+  const grp = schedule.groups.find((g) => g.id === day.groupId);
+  const targetNorm = toCanonicalNorm(brotherName, brothers);
+  if (!targetNorm) return [];
+
+  const found: SpecialUsageSlot[] = [];
+  const push = (
+    field: SpecialConflictField,
+    currentName: string,
+    isSharedGroup = false,
+  ) => {
+    if (!currentName.trim()) return;
+    if (excludeField && field === excludeField) return;
+    if (toCanonicalNorm(currentName, brothers) === targetNorm) {
+      found.push({
+        field,
+        label: formatSpecialFieldLabel(field, grp?.label),
+        currentName,
+        isSharedGroup,
+      });
+    }
+  };
+
+  if (grp) {
+    push('groupAcolyte0', grp.acolytes[0] ?? '', true);
+    push('groupAcolyte1', grp.acolytes[1] ?? '', true);
+  }
+  push('thurifer', day.thurifer ?? '');
+  push('crossBearer', day.crossBearer ?? '');
+  push('reader1', day.reader1 ?? '');
+  push('reader2', day.reader2 ?? '');
+  push('gift0', day.gifts[0] ?? '');
+  push('gift1', day.gifts[1] ?? '');
+  return found;
+}
+
+export function applySpecialFieldValue(
+  schedule: SpecialMassSchedule,
+  dayIso: string,
+  field: SpecialConflictField,
+  value: string,
+): SpecialMassSchedule {
+  const day = schedule.days.find((d) => d.isoDate === dayIso);
+  if (!day) return schedule;
+  if (field === 'groupAcolyte0' || field === 'groupAcolyte1') {
+    const slotIdx = field === 'groupAcolyte0' ? 0 : 1;
+    return {
+      ...schedule,
+      groups: schedule.groups.map((g) => {
+        if (g.id !== day.groupId) return g;
+        const nextAc: [string, string] = [g.acolytes[0] ?? '', g.acolytes[1] ?? ''];
+        nextAc[slotIdx] = value;
+        return { ...g, acolytes: nextAc };
+      }),
+      updatedAtIso: new Date().toISOString(),
+    };
+  }
+  return {
+    ...schedule,
+    days: schedule.days.map((d) => {
+      if (d.isoDate !== dayIso) return d;
+      if (field === 'reader1') return { ...d, reader1: value };
+      if (field === 'reader2') return { ...d, reader2: value };
+      if (field === 'gift0') return { ...d, gifts: [value, d.gifts[1] ?? ''] };
+      if (field === 'gift1') return { ...d, gifts: [d.gifts[0] ?? '', value] };
+      if (field === 'crossBearer') return { ...d, crossBearer: value };
+      return { ...d, thurifer: value };
+    }),
+    updatedAtIso: new Date().toISOString(),
+  };
+}
+
+export function getSpecialFieldReplacementOptions(
+  schedule: SpecialMassSchedule,
+  dayIso: string,
+  field: SpecialConflictField,
+  brothers: Brother[],
+  rules: LiturgicalRule[],
+  blockedNorms: Set<string> = new Set(),
+): Brother[] {
+  const day = schedule.days.find((d) => d.isoDate === dayIso);
+  if (!day) return [];
+  const grp = schedule.groups.find((g) => g.id === day.groupId);
+  const active = brothers.filter((b) => b.active);
+
+  return active.filter((b) => {
+    if (blockedNorms.has(toCanonicalNorm(b.name, brothers))) return false;
+    if (field === 'groupAcolyte0' || field === 'groupAcolyte1') {
+      if (!grp) return false;
+      const slotIdx = field === 'groupAcolyte0' ? 0 : 1;
+      const normalizedGrp = { ...grp, cohort: inferSpecialGroupCohort(grp) };
+      if (
+        findSpecialGroupAcolyteConflict(normalizedGrp, slotIdx, b.name, brothers, rules) !== null
+      ) {
+        return false;
+      }
+      // Also ensure the replacement isn't already serving on this day
+      return findSpecialBrotherUsages(schedule, dayIso, b.name, field, brothers).length === 0;
+    }
+    return findSpecialMassDayConflict(schedule, day, field, b.name, brothers, rules) === null;
+  });
+}
+
+export function resolveSpecialConflictAuto(
+  schedule: SpecialMassSchedule,
+  dayIso: string,
+  keepField: SpecialConflictField,
+  brotherName: string,
+  conflictFields: SpecialConflictField[],
+  brothers: Brother[],
+  rules: LiturgicalRule[],
+): {
+  schedule: SpecialMassSchedule;
+  replacements: Array<{ label: string; replacement: string }>;
+} {
+  const day = schedule.days.find((d) => d.isoDate === dayIso);
+  const grp = day ? schedule.groups.find((g) => g.id === day.groupId) : undefined;
+  const keepNorm = toCanonicalNorm(brotherName, brothers);
+
+  let working = applySpecialFieldValue(schedule, dayIso, keepField, brotherName);
+  for (const f of conflictFields) {
+    working = applySpecialFieldValue(working, dayIso, f, '');
+  }
+  const replacements: Array<{ label: string; replacement: string }> = [];
+  for (const f of conflictFields) {
+    const opts = getSpecialFieldReplacementOptions(
+      working,
+      dayIso,
+      f,
+      brothers,
+      rules,
+      new Set([keepNorm]),
+    );
+    const chosen = opts[0]?.name ?? '';
+    working = applySpecialFieldValue(working, dayIso, f, chosen);
+    replacements.push({
+      label: formatSpecialFieldLabel(f, grp?.label),
+      replacement: chosen,
+    });
+  }
+  return { schedule: working, replacements };
+}

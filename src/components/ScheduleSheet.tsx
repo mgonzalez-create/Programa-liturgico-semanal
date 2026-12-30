@@ -626,6 +626,14 @@ export function ScheduleSheet({
                                 </option>
                               ))}
                             </select>
+                            {isMain && !readOnly && (
+                              <span
+                                className="print:hidden block text-[10px] italic text-slate-500 text-center leading-none pb-0.5"
+                                style={{ fontFamily: 'ui-sans-serif, system-ui, sans-serif' }}
+                              >
+                                ({EXTRA_UI_STRINGS[language].tentativePriest})
+                              </span>
+                            )}
                             <span
                               className={`hidden print:inline-block w-full px-1 py-0.5 text-[16px] ${sheetTextColorCls} text-center`}
                             >
