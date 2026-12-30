@@ -17,6 +17,8 @@ import {
   ServiceCategoryKey,
   WeeklySchedule,
 } from '../types/liturgy';
+import { useI18n } from '../i18n/I18nContext';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import {
   BrotherServiceEntry,
   BrotherServiceStat,
@@ -56,6 +58,8 @@ export function StatisticsView({
   onAddSwapAdjustment,
   onRemoveAdjustment,
 }: StatisticsViewProps) {
+  const { language } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const [filter, setFilter] = useState<StatsFilter>('all');
   const [search, setSearch] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('total');
@@ -212,10 +216,10 @@ export function StatisticsView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <h1 className="font-serif text-3xl font-bold text-slate-900">
-            Service Statistics
+            {vTxt.statsTitle}
           </h1>
           <p className="text-sm text-slate-600 tabular-nums">
-            {countsSummary.weeksCount} semanas analizadas · {countsSummary.totalServices} servicios contabilizados · {countsSummary.neverServed} hermanos activos sin servicios aún. Haz clic en cualquier hermano para registrar cambios, sustituciones o ajustes sin alterar los documentos bloqueados.
+            {vTxt.statsSubtitle} ({countsSummary.weeksCount} · {countsSummary.totalServices})
           </p>
         </div>
       </div>

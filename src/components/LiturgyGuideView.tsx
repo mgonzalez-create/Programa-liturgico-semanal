@@ -24,6 +24,8 @@ import {
   TWENTY_FIVE_SOLEMN_MASSES_N151,
 } from '../data/lcLiturgyGuide2024';
 import { LiturgyGuideParagraph } from '../data/lcLiturgyGuideEntries2024';
+import { useI18n } from '../i18n/I18nContext';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import {
   normalizeLiturgicalText,
   runLiturgicalGuideSearch,
@@ -169,6 +171,8 @@ function HighlightedText({
 }
 
 export const LiturgyGuideView: React.FC = () => {
+  const { language } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<SacristyQuickCategoryId | 'all'>('all');
   const [chapterFilter, setChapterFilter] = useState<string>('all');
@@ -252,10 +256,10 @@ export const LiturgyGuideView: React.FC = () => {
               Congregación de los Legionarios de Cristo · Segunda Edición 2024 · Vigente 24 nov 2024
             </p>
             <h2 className="text-2xl sm:text-3xl font-serif font-semibold text-stone-900 mt-1">
-              Guía de Liturgia y Oración en Común
+              {vTxt.guideTitle}
             </h2>
             <p className="text-sm text-stone-600 mt-1 max-w-3xl">
-              Buscador íntegro de los 248 numerales, Apéndice de estipendios, Siglas y Decreto oficial. Busca por palabras clave, preguntas naturales, numerales (<span className="font-mono text-xs">n. 234</span>), páginas (<span className="font-mono text-xs">p. 79</span>), citas eclesiales (<span className="font-mono text-xs">OGMR 117</span>, <span className="font-mono text-xs">CE 85</span>) o frases exactas.
+              {vTxt.guideSubtitle}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">

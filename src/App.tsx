@@ -22,6 +22,7 @@ import {
   DEFAULT_SPECIAL_FOLDERS,
 } from './data/christmasSpecialData';
 import { LC_CALENDAR_MONTHS, LC_CALENDAR_PDF_PATH } from './data/lcCalendar2027';
+import { EXTRA_UI_STRINGS, SHEET_EXPORT_STRINGS } from './i18n/extraStrings';
 import { useI18n } from './i18n/I18nContext';
 import {
   buildMergedCalendarMonths,
@@ -80,7 +81,17 @@ import {
   resolveEffectiveBrothers,
   resolveEffectiveRules,
 } from './utils/exemptionAndRuleUtils';
-import { addDays, formatHomilyDateLabel, formatIsoDate, getLiturgicalWeekInfo, getMondayOfWeek, parseIsoDate } from './utils/liturgicalCalendar';
+import {
+  addDays,
+  formatHomilyDateLabel,
+  formatIsoDate,
+  formatLiturgicalWeekHeadingLocalized,
+  formatShortDateLocalized,
+  getLiturgicalWeekInfo,
+  getMondayOfWeek,
+  parseIsoDate,
+  translateWeekdayLabel,
+} from './utils/liturgicalCalendar';
 import {
   canBrotherRead,
   findAssignmentConflict,
@@ -681,7 +692,10 @@ function loadGuestDesignStore(): GuestDesignStore {
 }
 
 export default function App() {
-  const { t, deviceMode, setDeviceMode } = useI18n();
+  const { language, t, deviceMode, setDeviceMode } = useI18n();
+  const pTxt = EXTRA_UI_STRINGS[language].panel;
+  const sExpApp = SHEET_EXPORT_STRINGS[language];
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const isCompactPreview = deviceMode === 'phone' || deviceMode === 'tablet';
   const [schedulePanelOpen, setSchedulePanelOpen] = useState<boolean>(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
@@ -3190,12 +3204,12 @@ export default function App() {
                 {/* Week Picker */}
                 <div className="space-y-2">
                   <label className="block text-xs font-medium text-slate-700">
-                    Week (starting Monday)
+                    {t.schedule.weekLabel}
                   </label>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
-                      aria-label="Previous week"
+                      aria-label={t.schedule.prevWeek}
                       onClick={() => handleStepWeek(-1)}
                       className="p-2 border border-slate-200 rounded-md hover:bg-slate-50 text-slate-600"
                     >
@@ -3212,7 +3226,7 @@ export default function App() {
                     </div>
                     <button
                       type="button"
-                      aria-label="Next week"
+                      aria-label={t.schedule.nextWeek}
                       onClick={() => handleStepWeek(1)}
                       className="p-2 border border-slate-200 rounded-md hover:bg-slate-50 text-slate-600"
                     >
@@ -3226,7 +3240,7 @@ export default function App() {
                     <div className="flex items-center gap-2 text-xs text-indigo-900 min-w-0">
                       <Palette className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
                       <span className="font-medium">
-                        Modo Invitado · Horario de solo lectura (puedes editar tus diseños)
+                        {t.schedule.guestReadOnlyNote}
                       </span>
                     </div>
                   </div>
@@ -3235,7 +3249,7 @@ export default function App() {
                     <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
                         <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-                        <span className="font-medium truncate">Solo lectura (historial)</span>
+                        <span className="font-medium truncate">{t.schedule.historyReadOnly}</span>
                       </div>
                       <button
                         type="button"
@@ -3243,7 +3257,7 @@ export default function App() {
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors shrink-0"
                       >
                         <Pencil className="w-3 h-3" />
-                        Editar
+                        {t.common.edit}
                       </button>
                     </div>
                   )
@@ -3252,7 +3266,7 @@ export default function App() {
                 {/* Week Type Segmented Control */}
                 <div className="space-y-2">
                   <label className="block text-xs font-medium text-slate-700">
-                    Week Mode (Altar Servers, Gifts & Readers)
+                    {t.schedule.weekModeLabel}
                   </label>
                   <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 rounded-lg">
                     <button
@@ -3265,7 +3279,7 @@ export default function App() {
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Novices Week
+                      {t.schedule.novicesWeek}
                     </button>
                     <button
                       type="button"
@@ -3277,20 +3291,22 @@ export default function App() {
                           : 'text-slate-600 hover:text-slate-900'
                       }`}
                     >
-                      Humanists Week
+                      {t.schedule.humanistsWeek}
                     </button>
                   </div>
                 </div>
 
                 {/* Liturgical Season Info + Title Override */}
                 <div className="space-y-2 pt-1 border-t border-slate-100">
-                  <div className="flex items-center justify-between text-xs text-slate-600">
-                    <span>Liturgical Season</span>
-                    <span className="font-medium text-slate-900">{litInfo.liturgicalWeekEn}</span>
+                  <div className="flex items-center justify-between text-xs text-slate-600 gap-2">
+                    <span className="shrink-0">{t.schedule.liturgicalSeason}</span>
+                    <span className="font-medium text-slate-900 text-right truncate">
+                      {formatLiturgicalWeekHeadingLocalized(litInfo.liturgicalWeekEn, language)}
+                    </span>
                   </div>
                   <div className="space-y-1">
                     <label className="block text-xs font-medium text-slate-700">
-                      Sheet Liturgical Heading
+                      {t.schedule.sheetHeading}
                     </label>
                     <input
                       type="text"
@@ -3322,7 +3338,7 @@ export default function App() {
                       className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors whitespace-nowrap disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-indigo-700"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      Generate New Rotation
+                      {t.schedule.generateRotation}
                     </button>
                     <button
                       type="button"
@@ -3336,12 +3352,12 @@ export default function App() {
                     >
                       <Save className="w-3.5 h-3.5" />
                       {isSavingSchedule
-                        ? 'Saving...'
+                        ? t.schedule.saving
                         : !savedCopyForActive
-                          ? 'Save Week'
+                          ? t.schedule.saveWeek
                           : hasUnsavedChanges
-                            ? 'Save Changes'
-                            : 'Saved in History'}
+                            ? t.schedule.saveChanges
+                            : t.schedule.savedInHistory}
                     </button>
                   </div>
                   <button
@@ -3350,16 +3366,16 @@ export default function App() {
                     className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-md hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap"
                   >
                     <Upload className="w-3.5 h-3.5 text-indigo-700" />
-                    Import Past Weeks (Drive / Excel / Device)
+                    {t.schedule.importPastWeeks}
                   </button>
                   <p className="text-[11px] text-slate-500">
                     {isReadOnlySchedule
-                      ? 'Esta semana está protegida en solo lectura para que el analizador conserve los datos históricos. Pulsa "Editar" si necesitas cambiarla.'
+                      ? pTxt.historyReadOnlyNote
                       : !savedCopyForActive
-                        ? 'Save this week to include it in the varied rotation history.'
+                        ? pTxt.saveToHistoryNote
                         : hasUnsavedChanges
-                          ? 'You have unsaved changes compared to the history copy.'
-                          : `In history (${savedSchedules.length} ${savedSchedules.length === 1 ? 'week' : 'weeks'}) · Rotation builds from these saved weeks.`}
+                          ? pTxt.unsavedChangesNote
+                          : `${pTxt.inHistoryPrefix} (${savedSchedules.length} ${savedSchedules.length === 1 ? pTxt.weeksSingular : pTxt.weeksPlural}) · ${pTxt.rotationFromHistory}`}
                   </p>
                 </div>
               </div>
@@ -3372,12 +3388,12 @@ export default function App() {
                   <div className="space-y-0.5 min-w-0">
                     <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
                       <BookOpen className="w-4 h-4 text-indigo-700 shrink-0" />
-                      <span>LC Calendar Guide (2026–2027)</span>
+                      <span>{t.schedule.lcCalendarGuide}</span>
                     </div>
                     <p className="text-[11px] text-slate-500">
                       {litInfo.lcWeek.coveredInCalendar
-                        ? litInfo.lcWeek.monthData?.liturgicalCycleNote || 'Active congregation calendar'
-                        : 'This week falls outside the Dec 2026 – Nov 2027 PDF range.'}
+                        ? litInfo.lcWeek.monthData?.liturgicalCycleNote || pTxt.activeCalendar
+                        : pTxt.notCoveredCalendar}
                     </p>
                   </div>
                   <button
@@ -3385,7 +3401,7 @@ export default function App() {
                     onClick={() => setActiveTab('lc_calendar')}
                     className="text-xs font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap shrink-0"
                   >
-                    View month
+                    {t.schedule.viewMonth}
                   </button>
                 </div>
 
@@ -3393,7 +3409,7 @@ export default function App() {
                   <>
                     {litInfo.lcWeek.notableDays.length === 0 ? (
                       <p className="text-xs text-slate-600">
-                        Ordinary ferial week with no solemnities, feastdays, or special LC rubrics recorded.
+                        {pTxt.ordinaryFerialWeek}
                       </p>
                     ) : (
                       <ul className="space-y-2 divide-y divide-slate-100">
@@ -3403,7 +3419,7 @@ export default function App() {
                             <li key={d.dateIso} className="pt-2 first:pt-0 text-xs space-y-1">
                               <div className="flex items-start justify-between gap-2">
                                 <span className="font-semibold text-slate-900 leading-snug">
-                                  {d.dayOfWeekEn} {dayNum}: {d.title}
+                                  {translateWeekdayLabel(d.dayOfWeekEn, language)} {dayNum}: {d.title}
                                 </span>
                               </div>
                               <div className="flex flex-wrap gap-1">
@@ -3486,7 +3502,7 @@ export default function App() {
                           onClick={() => setLcDirectivesOpen((v) => !v)}
                           className="w-full flex items-center justify-between text-xs font-medium text-slate-700 hover:text-slate-900"
                         >
-                          <span>Liturgical Season Directives</span>
+                          <span>{t.schedule.seasonDirectives}</span>
                           <ChevronDown
                             className={`w-3.5 h-3.5 transition-transform ${
                               lcDirectivesOpen ? 'rotate-180' : ''
@@ -3520,7 +3536,7 @@ export default function App() {
                         className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-slate-900"
                       >
                         <ExternalLink className="w-3 h-3" />
-                        Open PDF
+                        {t.schedule.openPdf}
                       </a>
                       {litInfo.lcWeek.suggestedSheetNotes.length > 0 && (
                         <button
@@ -3537,11 +3553,11 @@ export default function App() {
                                 notes: current ? `${current}\n${summaryLine}` : summaryLine,
                               };
                             });
-                            showToast('LC Calendar reminder added to Notes');
+                            showToast(pTxt.openNoteAdded);
                           }}
                           className="px-2.5 py-1 text-[11px] font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded hover:bg-indigo-100 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          Add note to Notes
+                          {t.schedule.addNoteToNotes}
                         </button>
                       )}
                     </div>
@@ -3563,7 +3579,7 @@ export default function App() {
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-900">
                             <Layers className="w-3.5 h-3.5 shrink-0" />
-                            <span>Calendario combinado (basic.txt)</span>
+                            <span>{pTxt.combinedCalendarTitle}</span>
                           </div>
                           <button
                             type="button"
@@ -3590,7 +3606,7 @@ export default function App() {
                             .map((md) => (
                               <li key={`merged-${md.dateIso}`} className="pt-2 first:pt-0 text-[11px] space-y-1">
                                 <div className="font-semibold text-slate-900">
-                                  {md.dayOfWeekEn} {md.dateIso.slice(8, 10)}: {md.title}
+                                  {translateWeekdayLabel(md.dayOfWeekEn, language)} {md.dateIso.slice(8, 10)}: {md.title}
                                 </div>
                                 {md.secondaryTitles && md.secondaryTitles.length > 0 && (
                                   <div className="text-indigo-800">
@@ -3600,27 +3616,27 @@ export default function App() {
                                 <div className="flex flex-wrap gap-1 text-[10px]">
                                   {md.candles && (
                                     <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900">
-                                      Velas: {md.candles}
+                                      {pTxt.candles}: {md.candles}
                                     </span>
                                   )}
                                   {md.hasIncense && (
                                     <span className="px-1.5 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-900">
-                                      Incienso
+                                      {pTxt.incense}
                                     </span>
                                   )}
                                   {md.eucharisticPrayer && (
                                     <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                                      PE: {md.eucharisticPrayer}
+                                      {pTxt.ep}: {md.eucharisticPrayer}
                                     </span>
                                   )}
                                   {md.mealAntiphon && (
                                     <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                                      Comida: {md.mealAntiphon}
+                                      {pTxt.meal}: {md.mealAntiphon}
                                     </span>
                                   )}
                                   {md.preface && (
                                     <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                                      Prefacio: {md.preface}
+                                      {pTxt.preface}: {md.preface}
                                     </span>
                                   )}
                                 </div>
@@ -3636,19 +3652,17 @@ export default function App() {
               <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Comprobador de reglas
+                    {t.schedule.ruleChecker}
                   </h2>
                   {violations.length === 0 ? (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Todo en regla
+                      {t.schedule.allGood}
                     </span>
                   ) : (
                     <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-700">
                       <AlertTriangle className="w-3.5 h-3.5" />
-                      {weeklyErrorCount > 0
-                        ? `${weeklyErrorCount} error${weeklyErrorCount === 1 ? '' : 'es'}`
-                        : `${violations.length} aviso${violations.length === 1 ? '' : 's'}`}
+                      {weeklyErrorCount > 0 ? `${weeklyErrorCount}` : `${violations.length}`}
                     </span>
                   )}
                 </div>
@@ -3661,7 +3675,7 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 transition-colors"
                     >
                       <Wrench className="w-3.5 h-3.5" />
-                      Reparar según las reglas
+                      {t.schedule.repairRules}
                     </button>
                     <button
                       type="button"
@@ -3674,21 +3688,21 @@ export default function App() {
                       }`}
                     >
                       {allowManualOverride
-                        ? 'Manteniendo errores (insistir activo)'
-                        : 'Insistir y mantener errores'}
+                        ? t.schedule.insistingActive
+                        : t.schedule.insistKeepErrors}
                     </button>
                   </div>
                 )}
 
                 {allowManualOverride && !isReadOnlySchedule && (
                   <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5">
-                    Modo insistir activo: se mantienen manualmente las asignaciones con avisos o excepciones.
+                    {pTxt.insistBanner}
                   </p>
                 )}
 
                 {violations.length === 0 ? (
                   <p className="text-xs text-slate-600 leading-relaxed">
-                    Todas las asignaciones cumplen las reglas activas: grupos por padre, capillas de novicios y humanistas, tamaño del crucífero dominical, y sin conflictos entre lector y acólito.
+                    {pTxt.allRulesOkDesc}
                   </p>
                 ) : (
                   <ul className="space-y-2 divide-y divide-slate-100">
@@ -3710,8 +3724,8 @@ export default function App() {
 
               {/* Scoped Rule Overrides & Local Rules for This Week Only */}
               <ScopedRulesPanel
-                scopeTitle="Reglas solo para esta semana"
-                scopeDescription="Desliga o crea reglas aquí sin cambiar la pestaña Rules"
+                scopeTitle={vTxt.scopedRulesTitle}
+                scopeDescription={vTxt.scopedRulesDesc}
                 scopeKind="weekly"
                 globalRules={rules}
                 inheritedScopeLabel="Generales"
@@ -3773,13 +3787,13 @@ export default function App() {
                   className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors"
                 >
                   <div className="space-y-0.5 min-w-0">
-                    <div className="text-sm font-semibold text-slate-900">Eucharistic Hour</div>
+                    <div className="text-sm font-semibold text-slate-900">{t.schedule.eucharisticHour}</div>
                     <p className="text-xs text-slate-500">
-                      Humanists only (H2 → H1 alphabetically).
+                      {t.schedule.eucharisticDesc}
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-md shrink-0 whitespace-nowrap">
-                    Select
+                    {t.schedule.selectBtn}
                     <ChevronDown
                       className={`w-3.5 h-3.5 transition-transform ${
                         eucharisticBoxOpen ? 'rotate-180' : ''
@@ -3792,19 +3806,21 @@ export default function App() {
                   <div className="px-5 pb-4 pt-2 border-t border-slate-100 space-y-3">
                     {isReadOnlySchedule && (
                       <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 flex items-center justify-between gap-2">
-                        <span>Solo lectura · Pulsa "Editar" para cambiar.</span>
+                        <span>{pTxt.readOnlyEditHint}</span>
                         <button
                           type="button"
                           onClick={handleUnlockEdit}
                           className="font-semibold underline shrink-0"
                         >
-                          Editar
+                          {t.common.edit}
                         </button>
                       </div>
                     )}
                     <div className="grid grid-cols-2 gap-1.5">
                       {litInfo.upcomingThursdays.map((thuLabel, idx) => {
                         const slotIdx = idx as 0 | 1;
+                        const thuIso = idx === 0 ? litInfo.currentWeekDays[3]?.isoDate : litInfo.nextWeekDays[3]?.isoDate;
+                        const thuDisplay = thuIso ? formatShortDateLocalized(parseIsoDate(thuIso), language) : thuLabel;
                         const assigned = activeSchedule.eucharisticHour?.[slotIdx] ?? '';
                         const selected = eucharisticSlotIdx === slotIdx;
                         return (
@@ -3819,10 +3835,10 @@ export default function App() {
                             }`}
                           >
                             <div className="text-[11px] font-semibold text-slate-500">
-                              {thuLabel}
+                              {thuDisplay}
                             </div>
                             <div className="text-xs font-medium text-slate-900 truncate">
-                              {assigned || 'Unassigned'}
+                              {assigned || pTxt.unassigned}
                             </div>
                           </button>
                         );
@@ -3836,7 +3852,7 @@ export default function App() {
                         onClick={() => handleChangeEucharisticHour(eucharisticSlotIdx, '')}
                         className="w-full px-3 py-1.5 text-left text-xs text-slate-500 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        — Leave blank —
+                        {pTxt.leaveBlank}
                       </button>
                       {(['H2', 'H1'] as const).map((yr) => {
                         const groupList = eucharisticCandidates.filter((b) => b.year === yr);
@@ -3844,7 +3860,7 @@ export default function App() {
                         return (
                           <div key={yr}>
                             <div className="px-3 py-1 bg-slate-50 text-[11px] font-semibold text-slate-600">
-                              {yr === 'H2' ? 'Second Year (H2)' : 'First Year (H1)'}
+                              {yr === 'H2' ? pTxt.secondYear : pTxt.firstYear}
                             </div>
                             {groupList.map((b) => {
                               const currentAssigned =
@@ -3872,7 +3888,7 @@ export default function App() {
                       })}
                       {eucharisticCandidates.length === 0 && (
                         <div className="px-3 py-3 text-xs text-slate-500 text-center">
-                          No pending humanists left on the list.
+                          {pTxt.noPendingHumanists}
                         </div>
                       )}
                     </div>
@@ -3889,13 +3905,13 @@ export default function App() {
                   className="w-full px-5 py-4 flex items-center justify-between gap-3 text-left hover:bg-slate-50/70 transition-colors"
                 >
                   <div className="space-y-0.5 min-w-0">
-                    <div className="text-sm font-semibold text-slate-900">Homilies</div>
+                    <div className="text-sm font-semibold text-slate-900">{t.schedule.homilies}</div>
                     <p className="text-xs text-slate-500">
-                      Priests only (repeatable as needed, with date).
+                      {t.schedule.homiliesDesc}
                     </p>
                   </div>
                   <span className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-md shrink-0 whitespace-nowrap">
-                    Select
+                    {t.schedule.selectBtn}
                     <ChevronDown
                       className={`w-3.5 h-3.5 transition-transform ${
                         homiliesBoxOpen ? 'rotate-180' : ''
@@ -3908,19 +3924,19 @@ export default function App() {
                   <div className="px-5 pb-4 pt-2 border-t border-slate-100 space-y-3">
                     {isReadOnlySchedule && (
                       <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5 flex items-center justify-between gap-2">
-                        <span>Solo lectura · Pulsa "Editar" para cambiar.</span>
+                        <span>{pTxt.readOnlyEditHint}</span>
                         <button
                           type="button"
                           onClick={handleUnlockEdit}
                           className="font-semibold underline shrink-0"
                         >
-                          Editar
+                          {t.common.edit}
                         </button>
                       </div>
                     )}
                     <div className="space-y-1">
                       <label className="block text-[11px] font-semibold text-slate-600">
-                        Homily Date
+                        {pTxt.homilyDate}
                       </label>
                       <input
                         type="date"
@@ -3946,13 +3962,13 @@ export default function App() {
                         >
                           <span className="font-medium truncate">{p.name}</span>
                           <span className="text-[11px] text-indigo-700 font-medium shrink-0">
-                            + Select
+                            + {t.schedule.selectBtn}
                           </span>
                         </button>
                       ))}
                       {eligibleHomilyPriests.length === 0 && (
                         <div className="px-3 py-3 text-xs text-slate-500 text-center">
-                          No eligible priests in Priests → Homily.
+                          {pTxt.noEligiblePriests}
                         </div>
                       )}
                     </div>
@@ -3960,7 +3976,7 @@ export default function App() {
                     {(activeSchedule.homilies ?? []).length > 0 && (
                       <div className="space-y-1 pt-1">
                         <div className="text-[11px] font-semibold text-slate-500">
-                          Assigned This Week
+                          {pTxt.assignedThisWeek}
                         </div>
                         <div className="divide-y divide-slate-100 border border-slate-100 rounded-md">
                           {[...(activeSchedule.homilies ?? [])]
@@ -3973,7 +3989,7 @@ export default function App() {
                                 <div className="min-w-0 truncate">
                                   <span className="font-medium text-slate-900">{h.priest}</span>
                                   <span className="text-slate-500 ml-1.5">
-                                    · {formatHomilyDateLabel(h.date)}
+                                    · {formatHomilyDateLabel(h.date, language)}
                                   </span>
                                 </div>
                                 {!isReadOnlySchedule && (
@@ -4031,7 +4047,7 @@ export default function App() {
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-slate-900">
-                    Saved Weeks History ({savedSchedules.length})
+                    {t.schedule.savedWeeksHistory} ({savedSchedules.length})
                   </h2>
                   <button
                     type="button"
@@ -4039,12 +4055,12 @@ export default function App() {
                     className="inline-flex items-center gap-1 text-xs font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
                   >
                     <Upload className="w-3 h-3" />
-                    Import
+                    {t.schedule.importShort}
                   </button>
                 </div>
                 {savedSchedules.length === 0 ? (
                   <div className="px-5 py-4 text-xs text-slate-500">
-                    No saved weeks yet. Use "Save Week" to start the rotation history.
+                    {t.schedule.noSavedWeeks}
                   </div>
                 ) : (
                   <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
@@ -4082,22 +4098,25 @@ export default function App() {
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
                               <span className="font-medium text-slate-900 truncate">
-                                {s.liturgicalWeekEn || s.liturgicalWeekEs}
+                                {formatLiturgicalWeekHeadingLocalized(
+                                  s.liturgicalWeekEn || s.liturgicalWeekEs,
+                                  language,
+                                )}
                               </span>
                               {isCurrent && (
                                 <span className="text-[10px] font-semibold text-indigo-700 shrink-0">
-                                  · Active
+                                  · {t.common.active}
                                 </span>
                               )}
                             </div>
                             <div className="text-slate-500 tabular-nums">
-                              {s.startDate} · {s.weekType === 'novices' ? 'Novices' : 'Humanists'}
+                              {s.startDate} · {s.weekType === 'novices' ? sExpApp.novices : sExpApp.humanists}
                             </div>
                             {(altarSummary || giftsSummary) && (
                               <div className="text-[11px] text-slate-500 truncate">
-                                {altarSummary ? `Altar: ${altarSummary}` : ''}
+                                {altarSummary ? `${sExpApp.altarServer}: ${altarSummary}` : ''}
                                 {altarSummary && giftsSummary ? ' · ' : ''}
-                                {giftsSummary ? `Gifts: ${giftsSummary}` : ''}
+                                {giftsSummary ? `${sExpApp.gifts}: ${giftsSummary}` : ''}
                               </div>
                             )}
                           </button>
@@ -4118,10 +4137,10 @@ export default function App() {
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[11px] text-slate-500">
                       {user
-                        ? `Google: ${user.displayName?.split(' ')[0] || 'Connected'}`
+                        ? `${pTxt.googleConnected}: ${user.displayName?.split(' ')[0] || 'OK'}`
                         : serverSyncAvailable
-                          ? 'Saved online & locally'
-                          : 'Saved in browser'}
+                          ? pTxt.savedOnlineLocal
+                          : pTxt.savedInBrowser}
                     </span>
                     <button
                       type="button"
@@ -4129,7 +4148,7 @@ export default function App() {
                       onClick={handleAuthAction}
                       className="text-[11px] font-medium text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
                     >
-                      {user ? 'Disconnect Google' : 'Connect Google Drive'}
+                      {user ? t.schedule.disconnectGoogle : t.schedule.connectGoogle}
                     </button>
                   </div>
                   <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
@@ -4146,7 +4165,7 @@ export default function App() {
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-indigo-800 whitespace-nowrap"
                     >
                       <Download className="w-3 h-3" />
-                      Export Backup (.json)
+                      {t.schedule.exportBackup}
                     </button>
                     <button
                       type="button"
@@ -4154,7 +4173,7 @@ export default function App() {
                       className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 hover:text-indigo-800 whitespace-nowrap"
                     >
                       <Upload className="w-3 h-3" />
-                      Restore Backup
+                      {t.schedule.restoreBackup}
                     </button>
                   </div>
                 </div>

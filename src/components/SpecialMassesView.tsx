@@ -51,7 +51,13 @@ import {
   resolveEffectiveRules,
   RuleAndExemptionScope,
 } from '../utils/exemptionAndRuleUtils';
-import { formatHomilyDateLabel, parseIsoDate } from '../utils/liturgicalCalendar';
+import { EXTRA_UI_STRINGS, SHEET_EXPORT_STRINGS } from '../i18n/extraStrings';
+import { useI18n } from '../i18n/I18nContext';
+import {
+  formatHomilyDateLabel,
+  parseIsoDate,
+  translateWeekdayLabel,
+} from '../utils/liturgicalCalendar';
 import { formatSheetName } from '../utils/schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from '../utils/serviceStats';
 import {
@@ -234,6 +240,10 @@ export function SpecialMassesView({
   onGuestSaveDesignCheckpoint,
   onNotify,
 }: SpecialMassesViewProps) {
+  const { language, t } = useI18n();
+  const sExp = SHEET_EXPORT_STRINGS[language];
+  const vTxt = EXTRA_UI_STRINGS[language].views;
+  const tb = EXTRA_UI_STRINGS[language].sheetToolbar;
   const [selectedFolderId, setSelectedFolderId] = useState<string>(
     folders[0]?.id ?? '',
   );
@@ -1261,6 +1271,7 @@ export function SpecialMassesView({
         visibleDays,
         focusedDay,
         currentExportOptions,
+        language,
       ),
     );
     try {
@@ -1325,10 +1336,10 @@ export function SpecialMassesView({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-1">
               <h1 className="font-serif text-2xl font-bold text-slate-900">
-                Special Masses
+                {vTxt.specialTitle}
               </h1>
               <p className="text-xs text-slate-500">
-                Selecciona una carpeta para ver o crear programas, abre History o sube un diseño prehecho.
+                {vTxt.specialSubtitle}
               </p>
             </div>
 
@@ -2351,7 +2362,7 @@ export function SpecialMassesView({
                   ) : (
                     <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
                   )}
-                  <span>Comprobador de reglas</span>
+                  <span>{t.schedule.ruleChecker}</span>
                 </div>
                 <span
                   className={
@@ -2359,8 +2370,8 @@ export function SpecialMassesView({
                   }
                 >
                   {violations.length === 0
-                    ? '0 errores · Cumple todo'
-                    : `${violations.length} ${violations.length === 1 ? 'fallo detectado' : 'fallos detectados'}`}
+                    ? t.schedule.allGood
+                    : `${violations.length}`}
                 </span>
               </div>
 
@@ -2373,7 +2384,7 @@ export function SpecialMassesView({
                       className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 transition-colors"
                     >
                       <Wrench className="w-3.5 h-3.5" />
-                      Reparar según las reglas
+                      {t.schedule.repairRules}
                     </button>
                   )}
                   <button
@@ -2940,7 +2951,7 @@ export function SpecialMassesView({
                     ) : (
                       <Copy className="w-3.5 h-3.5" />
                     )}
-                    {copiedTsv ? 'Copiado' : 'Copiar TSV'}
+                    {copiedTsv ? tb.copiedForSheets : tb.copyForSheets}
                   </button>
                   <button
                     type="button"
@@ -2951,12 +2962,13 @@ export function SpecialMassesView({
                         visibleDays,
                         focusedDay,
                         currentExportOptions,
+                        language,
                       )
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-indigo-700 text-white hover:bg-indigo-800 whitespace-nowrap shrink-0"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
-                    Excel (.xlsx)
+                    {tb.downloadExcel}
                   </button>
                   <button
                     type="button"
@@ -2967,12 +2979,13 @@ export function SpecialMassesView({
                         visibleDays,
                         focusedDay,
                         currentExportOptions,
+                        language,
                       )
                     }
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    CSV
+                    {tb.csv}
                   </button>
                   <button
                     type="button"
@@ -2980,7 +2993,7 @@ export function SpecialMassesView({
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
                   >
                     <Printer className="w-3.5 h-3.5" />
-                    Imprimir / PDF
+                    {tb.print}
                   </button>
                 </div>
               </div>
@@ -3410,7 +3423,7 @@ export function SpecialMassesView({
                           textDecorationColor: activeDesign.accentColor,
                         }}
                       >
-                        Homily
+                        {sExp.homily}
                       </span>
                       {!isReadOnly && (
                         <button
@@ -3457,7 +3470,7 @@ export function SpecialMassesView({
                             }`}
                           >
                             <span className={isReadOnly ? '' : 'hover:underline'}>
-                              {formatHomilyDateLabel(h.date)}
+                              {formatHomilyDateLabel(h.date, language)}
                             </span>
                             {!isReadOnly && (
                               <input
@@ -3571,10 +3584,10 @@ export function SpecialMassesView({
                           textDecorationColor: activeDesign.accentColor,
                         }}
                       >
-                        Altar Servers
+                        {sExp.altarServers}
                       </span>
                       <span className="no-print text-[11px] font-sans text-indigo-800 font-medium">
-                        {focusedDay.weekdayLabel} {focusedDay.dayNumber} ·{' '}
+                        {translateWeekdayLabel(focusedDay.weekdayLabel, language)} {focusedDay.dayNumber} ·{' '}
                         {focusedGroup?.label ?? ''}
                       </span>
                     </div>
@@ -3587,12 +3600,12 @@ export function SpecialMassesView({
                           color: activeDesign.subtitleColor,
                         }}
                       >
-                        Community
+                        {sExp.community}
                       </div>
 
                       {/* Cross-Bearer */}
                       <div className="grid grid-cols-12 items-center">
-                        <span className="col-span-5 font-bold">Cross-Bearer</span>
+                        <span className="col-span-5 font-bold">{sExp.crossBearer}</span>
                         <div className="col-span-7">
                           <select
                             aria-label="Cross-Bearer"
@@ -3648,7 +3661,7 @@ export function SpecialMassesView({
 
                       {/* Altar Server 1 & 2 from the day's Group */}
                       <div className="grid grid-cols-12 items-center">
-                        <span className="col-span-5 font-bold">Altar Server</span>
+                        <span className="col-span-5 font-bold">{sExp.altarServer}</span>
                         <span className="col-span-7 px-1 py-0.5">
                           {focusedGroup?.acolytes[0]
                             ? formatSheetName(
@@ -3661,7 +3674,7 @@ export function SpecialMassesView({
                         </span>
                       </div>
                       <div className="grid grid-cols-12 items-center">
-                        <span className="col-span-5 font-bold">Altar Server</span>
+                        <span className="col-span-5 font-bold">{sExp.altarServer}</span>
                         <span className="col-span-7 px-1 py-0.5">
                           {focusedGroup?.acolytes[1]
                             ? formatSheetName(
@@ -3676,7 +3689,7 @@ export function SpecialMassesView({
 
                       {/* Thurifer */}
                       <div className="grid grid-cols-12 items-center">
-                        <span className="col-span-5 font-bold">Thurifer</span>
+                        <span className="col-span-5 font-bold">{sExp.thurifer}</span>
                         <div className="col-span-7">
                           <select
                             aria-label="Thurifer"
@@ -3751,7 +3764,7 @@ export function SpecialMassesView({
                           className={headingsUnderlineCls}
                           style={{ textDecorationColor: activeDesign.accentColor }}
                         >
-                          Gifts
+                          {sExp.gifts}
                         </span>
                       </span>
                       <div className="col-span-7">
@@ -3901,7 +3914,7 @@ export function SpecialMassesView({
                       textDecorationColor: activeDesign.accentColor,
                     }}
                   >
-                    Readers
+                    {sExp.readers}
                   </div>
 
                   <div
@@ -3953,7 +3966,7 @@ export function SpecialMassesView({
                         >
                           <div className="flex items-start gap-2">
                             <span className="w-[82px] shrink-0 font-bold leading-snug">
-                              {day.weekdayLabel}
+                              {translateWeekdayLabel(day.weekdayLabel, language)}
                             </span>
                             <span className="w-[24px] shrink-0 font-bold text-center tabular-nums leading-snug">
                               {day.dayNumber}
@@ -4133,7 +4146,7 @@ export function SpecialMassesView({
                         textDecorationColor: activeDesign.accentColor,
                       }}
                     >
-                      Daily Assignments by Group (Acolytes, Readers &amp; Gifts)
+                      {sExp.dailyAssignmentsTitle}
                     </div>
                     <table
                       className={`w-full border-collapse leading-snug ${tableAlignCls} ${tableWeightCls} ${tableItalicCls} ${tableUnderlineCls} ${
@@ -4155,11 +4168,11 @@ export function SpecialMassesView({
                             backgroundColor: activeDesign.tableTintColor,
                           }}
                         >
-                          <th className="py-1.5 px-2">Day</th>
-                          <th className="py-1.5 px-2">Group</th>
-                          <th className="py-1.5 px-2">Acolytes (2)</th>
-                          <th className="py-1.5 px-2">Gifts (2)</th>
-                          <th className="py-1.5 px-2">Cross-Bearer &amp; Thurifer</th>
+                          <th className="py-1.5 px-2">{sExp.day}</th>
+                          <th className="py-1.5 px-2">{sExp.group}</th>
+                          <th className="py-1.5 px-2">{sExp.altarServers} (2)</th>
+                          <th className="py-1.5 px-2">{sExp.gifts} (2)</th>
+                          <th className="py-1.5 px-2">{sExp.crossBearer} &amp; {sExp.thurifer}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -4212,7 +4225,7 @@ export function SpecialMassesView({
                               className={isRowFocused ? 'print:bg-transparent' : ''}
                             >
                               <td className="py-1 px-2 font-bold whitespace-nowrap tabular-nums">
-                                {day.weekdayLabel.slice(0, 3)} {day.dayNumber}
+                                {translateWeekdayLabel(day.weekdayLabel, language).slice(0, 3)} {day.dayNumber}
                                 {day.feastLabel ? (
                                   <div
                                     className="text-[11px] font-normal italic max-w-[115px] truncate"
@@ -4389,7 +4402,7 @@ export function SpecialMassesView({
                       textDecorationColor: activeDesign.accentColor,
                     }}
                   >
-                    Notes
+                    {sExp.notes}
                   </div>
                   <textarea
                     aria-label="Special Mass Notes"

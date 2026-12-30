@@ -1,3 +1,5 @@
+import { SHEET_EXPORT_STRINGS } from '../i18n/extraStrings';
+import { AppLanguage } from '../i18n/types';
 import {
   Brother,
   BrotherGroup,
@@ -7,7 +9,13 @@ import {
   SpecialMassSchedule,
   SpecialMassViolation,
 } from '../types/liturgy';
-import { addDays, formatIsoDate, parseIsoDate } from './liturgicalCalendar';
+import {
+  addDays,
+  formatHomilyDateLabel,
+  formatIsoDate,
+  parseIsoDate,
+  translateWeekdayLabel,
+} from './liturgicalCalendar';
 import { canBrotherRead, formatSheetName } from './schedulerEngine';
 import { normalizeLiturgyName, resolveCanonicalBrotherName } from './serviceStats';
 
@@ -520,8 +528,13 @@ export function generateSpecialMassSchedule(
           bySize.set(b.size, arr);
         }
         let sizeBuckets = Array.from(bySize.entries()).filter(
-          ([, list]) => list.length >= 2,
+          ([, list]) => list.length >= 3,
         );
+        if (sizeBuckets.length === 0) {
+          sizeBuckets = Array.from(bySize.entries()).filter(
+            ([, list]) => list.length >= 2,
+          );
+        }
         if (sizeBuckets.length === 0) {
           const fallbackBySize = new Map<number, Brother[]>();
           for (const b of pool) {
@@ -530,9 +543,13 @@ export function generateSpecialMassSchedule(
             arr.push(b);
             fallbackBySize.set(b.size, arr);
           }
-          sizeBuckets = Array.from(fallbackBySize.entries()).filter(
-            ([, list]) => list.length >= 2,
+          const fb3 = Array.from(fallbackBySize.entries()).filter(
+            ([, list]) => list.length >= 3,
           );
+          sizeBuckets =
+            fb3.length > 0
+              ? fb3
+              : Array.from(fallbackBySize.entries()).filter(([, list]) => list.length >= 2);
         }
 
         if (sizeBuckets.length > 0) {
@@ -996,6 +1013,20 @@ export function reconcileSpecialMassWithPolicy(
     novice: new Set(),
   };
 
+  const noContradictions = isNoContradictionsRuleEnabled(rules);
+  const eligibleHumanistsBySize = new Map<number, Brother[]>();
+  for (const b of activePool) {
+    if (b.group !== 'humanist' || b.size === null || excluded.has(normalizeLiturgyName(b.name))) {
+      continue;
+    }
+    const arr = eligibleHumanistsBySize.get(b.size) ?? [];
+    arr.push(b);
+    eligibleHumanistsBySize.set(b.size, arr);
+  }
+  const hasAnyHumanistTripleSize = Array.from(eligibleHumanistsBySize.values()).some(
+    (list) => list.length >= 3,
+  );
+
   // Validate group acolytes first and replace only invalid/excluded/mismatched ones
   const nextGroups = schedule.groups.map((g) => {
     const cohort = inferSpecialGroupCohort(g);
@@ -1011,6 +1042,16 @@ export function reconcileSpecialMassWithPolicy(
         (b) => normalizeLiturgyName(b.name) === n && b.group === cohort,
       );
       if (bro && !excluded.has(n)) {
+        if (
+          cohort === 'humanist' &&
+          sizeRuleEnabled &&
+          noContradictions &&
+          hasAnyHumanistTripleSize &&
+          bro.size !== null &&
+          (eligibleHumanistsBySize.get(bro.size)?.length ?? 0) < 3
+        ) {
+          return;
+        }
         if (idx === 1 && bros[0]) {
           if (bros[0].id === bro.id) return;
           if (
@@ -1027,7 +1068,7 @@ export function reconcileSpecialMassWithPolicy(
       }
     });
 
-    // Refill missing slots strictly from matching cohort
+    // Refill missing slots strictly from matching cohort (preferring sizes with >=3 brothers for Humanists so Thurifer never duplicates)
     ([0, 1] as const).forEach((idx) => {
       if (kept[idx]) return;
       const partner = bros[idx === 0 ? 1 : 0];
@@ -1035,14 +1076,14 @@ export function reconcileSpecialMassWithPolicy(
         const n = normalizeLiturgyName(b.name);
         if (b.group !== cohort || excluded.has(n)) return false;
         if (partner && partner.id === b.id) return false;
-        if (
-          sizeRuleEnabled &&
-          cohort === 'humanist' &&
-          partner?.size !== null &&
-          partner?.size !== undefined &&
-          b.size !== partner.size
-        ) {
-          return false;
+        if (sizeRuleEnabled && cohort === 'humanist') {
+          if (partner?.size !== null && partner?.size !== undefined) {
+            if (b.size !== partner.size) return false;
+          } else if (noContradictions && hasAnyHumanistTripleSize) {
+            if (b.size === null || (eligibleHumanistsBySize.get(b.size)?.length ?? 0) < 3) {
+              return false;
+            }
+          }
         }
         return true;
       });
@@ -1099,6 +1140,20 @@ export function sanitizeSpecialMassScheduleGroups(
   let groupsChanged = false;
   const changedGroupIds = new Set<string>();
 
+  const noContradictions = isNoContradictionsRuleEnabled(rules);
+  const eligibleHumanistsBySize = new Map<number, Brother[]>();
+  for (const b of activePool) {
+    if (b.group !== 'humanist' || b.size === null || excluded.has(normalizeLiturgyName(b.name))) {
+      continue;
+    }
+    const arr = eligibleHumanistsBySize.get(b.size) ?? [];
+    arr.push(b);
+    eligibleHumanistsBySize.set(b.size, arr);
+  }
+  const hasAnyHumanistTripleSize = Array.from(eligibleHumanistsBySize.values()).some(
+    (list) => list.length >= 3,
+  );
+
   const nextGroups = schedule.groups.map((g) => {
     const cohort = inferSpecialGroupCohort(g);
     if (g.cohort !== cohort) {
@@ -1118,6 +1173,16 @@ export function sanitizeSpecialMassScheduleGroups(
         (b) => normalizeLiturgyName(b.name) === n && b.group === cohort,
       );
       if (bro && !excluded.has(n)) {
+        if (
+          cohort === 'humanist' &&
+          sizeRuleEnabled &&
+          noContradictions &&
+          hasAnyHumanistTripleSize &&
+          bro.size !== null &&
+          (eligibleHumanistsBySize.get(bro.size)?.length ?? 0) < 3
+        ) {
+          return;
+        }
         if (idx === 1 && bros[0]) {
           if (bros[0].id === bro.id) return;
           if (
@@ -1141,14 +1206,14 @@ export function sanitizeSpecialMassScheduleGroups(
         const n = normalizeLiturgyName(b.name);
         if (b.group !== cohort || excluded.has(n)) return false;
         if (partner && partner.id === b.id) return false;
-        if (
-          sizeRuleEnabled &&
-          cohort === 'humanist' &&
-          partner?.size !== null &&
-          partner?.size !== undefined &&
-          b.size !== partner.size
-        ) {
-          return false;
+        if (sizeRuleEnabled && cohort === 'humanist') {
+          if (partner?.size !== null && partner?.size !== undefined) {
+            if (b.size !== partner.size) return false;
+          } else if (noContradictions && hasAnyHumanistTripleSize) {
+            if (b.size === null || (eligibleHumanistsBySize.get(b.size)?.length ?? 0) < 3) {
+              return false;
+            }
+          }
         }
         return true;
       });
@@ -1501,36 +1566,40 @@ export function validateSpecialMassSchedule(
 export function buildSpecialMassTsv(
   schedule: SpecialMassSchedule,
   brothers: Brother[],
+  lang: AppLanguage = 'en',
 ): string {
+  const s = SHEET_EXPORT_STRINGS[lang] ?? SHEET_EXPORT_STRINGS.en;
   const fmt = (raw: string) => {
     if (!raw.trim()) return '';
     return formatSheetName(resolveCanonicalBrotherName(raw, brothers) ?? raw);
   };
   const groupById = new Map(schedule.groups.map((g) => [g.id, g]));
   const lines: string[] = [
-    'Thy Kingdom Come!',
+    s.mottoTop,
     schedule.title,
     schedule.subtitle,
     '',
-    'Acolyte Groups (No Oratories — Community Mass Only)',
-    'Group\tCohort\tAcolyte 1\tAcolyte 2',
+    s.noOratoriesNote,
+    `${s.group}\t${s.cohort}\t${s.acolyte1}\t${s.acolyte2}`,
   ];
 
   for (const g of schedule.groups) {
     lines.push(
-      `${g.label}\t${g.cohort === 'novice' ? 'Novicios' : 'Humanistas'}\t${fmt(g.acolytes[0])}\t${fmt(g.acolytes[1])}`,
+      `${g.label}\t${g.cohort === 'novice' ? s.novices : s.humanists}\t${fmt(g.acolytes[0])}\t${fmt(g.acolytes[1])}`,
     );
   }
 
   lines.push('');
-  lines.push('Date\tDay\tFeast\tGroup\tAcolyte 1\tAcolyte 2\tReader 1\tReader 2\tGifts 1\tGifts 2\tCross-Bearer\tThurifer');
+  lines.push(
+    `${s.date}\t${s.day}\t${s.feast}\t${s.group}\t${s.acolyte1}\t${s.acolyte2}\t${s.reader1}\t${s.reader2}\t${s.gifts1}\t${s.gifts2}\t${s.crossBearer}\t${s.thurifer}`,
+  );
   for (const d of schedule.days) {
     const g = groupById.get(d.groupId);
     const feast = [d.feastLabel, d.feastSubLabel].filter(Boolean).join(' / ');
     lines.push(
       [
         d.isoDate,
-        `${d.weekdayLabel} ${d.dayNumber}`,
+        `${translateWeekdayLabel(d.weekdayLabel, lang)} ${d.dayNumber}`,
         feast,
         g?.label ?? '',
         fmt(g?.acolytes[0] ?? ''),
@@ -1547,14 +1616,14 @@ export function buildSpecialMassTsv(
 
   if (schedule.homilies.length > 0) {
     lines.push('');
-    lines.push('Homily');
+    lines.push(s.homily);
     for (const h of schedule.homilies) {
-      lines.push(`${h.date}\t${h.priest}`);
+      lines.push(`${formatHomilyDateLabel(h.date, lang)}\t${h.priest}`);
     }
   }
 
   lines.push('');
-  lines.push('Notes');
+  lines.push(s.notes);
   lines.push(schedule.notes);
   return lines.join('\n');
 }

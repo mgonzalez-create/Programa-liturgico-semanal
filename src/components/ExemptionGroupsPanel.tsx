@@ -5,6 +5,8 @@ import {
   isExemptionGroupActiveForScopes,
   RuleAndExemptionScope,
 } from '../utils/exemptionAndRuleUtils';
+import { useI18n } from '../i18n/I18nContext';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import { canBrotherRead } from '../utils/schedulerEngine';
 
 interface ExemptionGroupsPanelProps {
@@ -42,6 +44,8 @@ export function ExemptionGroupsPanel({
   onToggleExcludeBrother,
   onUnlockReadOnly,
 }: ExemptionGroupsPanelProps) {
+  const { language } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [newDesc, setNewDesc] = useState('');
@@ -71,7 +75,7 @@ export function ExemptionGroupsPanel({
       <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-0.5 min-w-0">
-            <h2 className="text-sm font-semibold text-slate-900">Grupos de exentos</h2>
+            <h2 className="text-sm font-semibold text-slate-900">{vTxt.exemptTitle}</h2>
             <p className="text-[11px] text-slate-500">
               Activa o desactiva cada grupo para {scopeLabel} sin alterar los demás documentos.
             </p>

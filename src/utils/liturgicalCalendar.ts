@@ -1,4 +1,5 @@
 import { getLcWeekSummary, LcWeekSummary } from '../data/lcCalendar2027';
+import { AppLanguage } from '../i18n/types';
 import { LiturgicalColor, LiturgicalDayInfo } from '../types/liturgy';
 
 const MONTHS_EN = [
@@ -6,13 +7,56 @@ const MONTHS_EN = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 
+const MONTHS_LOCALIZED: Record<AppLanguage, string[]> = {
+  en: MONTHS_EN,
+  es: ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'],
+  pl: ['stycznia', 'lutego', 'marca', 'kwietnia', 'maja', 'czerwca', 'lipca', 'sierpnia', 'września', 'października', 'listopada', 'grudnia'],
+  pt: ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'],
+  fr: ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'],
+};
+
 const DAYS_EN = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const DAYS_ES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
+
+const DAYS_LOCALIZED: Record<AppLanguage, string[]> = {
+  en: DAYS_EN,
+  es: DAYS_ES,
+  pl: ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'],
+  pt: ['Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado', 'Domingo'],
+  fr: ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'],
+};
+
+const SCHEDULE_PREFIX_LOCALIZED: Record<AppLanguage, string> = {
+  en: 'Liturgy Schedule',
+  es: 'Horario de Liturgia',
+  pl: 'Plan Liturgii',
+  pt: 'Horário de Liturgia',
+  fr: 'Horaire de Liturgie',
+};
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX', 'XXI', 'XXII', 'XXIII', 'XXIV', 'XXV', 'XXVI', 'XXVII', 'XXVIII', 'XXIX', 'XXX', 'XXXI', 'XXXII', 'XXXIII', 'XXXIV'];
 
 function toRoman(n: number): string {
   return ROMAN[n - 1] ?? String(n);
+}
+
+export function getWeekdayNameLocalized(dayIndexMon0: number, lang: AppLanguage): string {
+  return DAYS_LOCALIZED[lang]?.[dayIndexMon0] ?? DAYS_EN[dayIndexMon0] ?? '';
+}
+
+export function translateWeekdayLabel(label: string, lang: AppLanguage): string {
+  const clean = label.trim();
+  const lower = clean.toLowerCase();
+  const idx =
+    lower.startsWith('mon') || lower.startsWith('lun') || lower.startsWith('pon') || lower.startsWith('seg') ? 0
+    : lower.startsWith('tue') || lower.startsWith('mar') || lower.startsWith('wto') || lower.startsWith('ter') ? 1
+    : lower.startsWith('wed') || lower.startsWith('mié') || lower.startsWith('mie') || lower.startsWith('śro') || lower.startsWith('sro') || lower.startsWith('qua') || lower.startsWith('mer') ? 2
+    : lower.startsWith('thu') || lower.startsWith('jue') || lower.startsWith('czw') || lower.startsWith('qui') || lower.startsWith('jeu') ? 3
+    : lower.startsWith('fri') || lower.startsWith('vie') || lower.startsWith('pią') || lower.startsWith('pia') || lower.startsWith('sex') || lower.startsWith('ven') ? 4
+    : lower.startsWith('sat') || lower.startsWith('sáb') || lower.startsWith('sab') || lower.startsWith('sob') || lower.startsWith('sam') ? 5
+    : lower.startsWith('sun') || lower.startsWith('dom') || lower.startsWith('nie') || lower.startsWith('dim') ? 6
+    : -1;
+  return idx >= 0 ? getWeekdayNameLocalized(idx, lang) : clean;
 }
 
 export function parseIsoDate(iso: string): Date {
@@ -58,33 +102,76 @@ function getOrdinal(day: number): string {
   }
 }
 
-export function formatDateRangeLabel(mondayIso: string): string {
+export function formatShortDateLocalized(date: Date, lang: AppLanguage): string {
+  const day = date.getUTCDate();
+  const m = date.getUTCMonth();
+  const monthName = MONTHS_LOCALIZED[lang]?.[m] ?? MONTHS_EN[m];
+  if (lang === 'en') return `${MONTHS_EN[m]} ${getOrdinal(day)}`;
+  if (lang === 'es' || lang === 'pt') return `${day} de ${monthName}`;
+  if (lang === 'fr') return `${day === 1 ? '1er' : day} ${monthName}`;
+  return `${day} ${monthName}`;
+}
+
+export function formatDateRangeLabel(mondayIso: string, lang: AppLanguage = 'en'): string {
   const mon = parseIsoDate(mondayIso);
   const sun = addDays(mon, 6);
-  const m1 = MONTHS_EN[mon.getUTCMonth()];
-  const d1 = getOrdinal(mon.getUTCDate());
   const y1 = mon.getUTCFullYear();
-  const m2 = MONTHS_EN[sun.getUTCMonth()];
-  const d2 = getOrdinal(sun.getUTCDate());
   const y2 = sun.getUTCFullYear();
+  const prefix = SCHEDULE_PREFIX_LOCALIZED[lang] ?? SCHEDULE_PREFIX_LOCALIZED.en;
+  const s1 = formatShortDateLocalized(mon, lang);
+  const s2 = formatShortDateLocalized(sun, lang);
 
   if (y1 !== y2) {
-    return `Liturgy Schedule  • ${m1} ${d1}, ${y1} - ${m2} ${d2}, ${y2}`;
+    return `${prefix}  • ${s1}, ${y1} - ${s2}, ${y2}`;
   }
-  return `Liturgy Schedule  • ${m1} ${d1} - ${m2} ${d2}, ${y2}`;
+  return `${prefix}  • ${s1} - ${s2}, ${y2}`;
 }
 
 export function formatShortDateEn(date: Date): string {
   return `${MONTHS_EN[date.getUTCMonth()]} ${getOrdinal(date.getUTCDate())}`;
 }
 
-export function formatHomilyDateLabel(isoOrLabel: string): string {
+export function formatHomilyDateLabel(isoOrLabel: string, lang: AppLanguage = 'en'): string {
   const clean = isoOrLabel.trim();
   if (!clean) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-    return formatShortDateEn(parseIsoDate(clean));
+    return formatShortDateLocalized(parseIsoDate(clean), lang);
   }
   return clean;
+}
+
+export function formatLiturgicalWeekHeadingLocalized(englishHeading: string, lang: AppLanguage): string {
+  const raw = englishHeading.trim();
+  if (!raw || lang === 'en') return raw;
+  const up = raw.toUpperCase();
+  const m = /^WEEK ([IVXLCDM]+) OF (ADVENT|LENT|EASTER|ORDINARY TIME)(.*)$/.exec(up);
+  if (m) {
+    const num = m[1];
+    const season = m[2];
+    const tail = m[3]
+      .replace(/ASH WEDNESDAY/g, { es: 'MIÉRCOLES DE CENIZA', pl: 'ŚRODA POPIELCOWA', pt: 'QUARTA-FEIRA DE CINZAS', fr: 'MERCREDI DES CENDRES', en: 'ASH WEDNESDAY' }[lang])
+      .replace(/TRINITY SUNDAY/g, { es: 'SANTÍSIMA TRINIDAD', pl: 'NAJŚWIĘTSZEJ TRÓJCY', pt: 'SANTÍSSIMA TRINDADE', fr: 'SAINTE TRINITÉ', en: 'TRINITY SUNDAY' }[lang])
+      .replace(/CHRIST THE KING/g, { es: 'CRISTO REY', pl: 'CHRYSTUSA KRÓLA', pt: 'CRISTO REI', fr: 'CHRIST ROI', en: 'CHRIST THE KING' }[lang]);
+    if (season === 'ADVENT') {
+      return `${{ es: `SEMANA ${num} DE ADVIENTO`, pl: `${num} TYDZIEŃ ADWENTU`, pt: `${num} SEMANA DO ADVENTO`, fr: `${num}E SEMAINE DE L'AVENT`, en: raw }[lang]}${tail}`;
+    }
+    if (season === 'LENT') {
+      return `${{ es: `SEMANA ${num} DE CUARESMA`, pl: `${num} TYDZIEŃ WIELKIEGO POSTU`, pt: `${num} SEMANA DA QUARESMA`, fr: `${num}E SEMAINE DE CARÊME`, en: raw }[lang]}${tail}`;
+    }
+    if (season === 'EASTER') {
+      return `${{ es: `SEMANA ${num} DE PASCUA`, pl: `${num} TYDZIEŃ WIELKANOCNY`, pt: `${num} SEMANA DA PÁSCOA`, fr: `${num}E SEMAINE DE PÂQUES`, en: raw }[lang]}${tail}`;
+    }
+    return `${{ es: `SEMANA ${num} DEL TIEMPO ORDINARIO`, pl: `${num} TYDZIEŃ OKRESU ZWYKŁEGO`, pt: `${num} SEMANA DO TEMPO COMUM`, fr: `${num}E SEMAINE DU TEMPS ORDINAIRE`, en: raw }[lang]}${tail}`;
+  }
+  const exactMap: Record<string, Record<AppLanguage, string>> = {
+    'CHRISTMAS SEASON': { en: 'CHRISTMAS SEASON', es: 'TIEMPO DE NAVIDAD', pl: 'OKRES BOŻEGO NARODZENIA', pt: 'TEMPO DO NATAL', fr: 'TEMPS DE NOËL' },
+    'OCTAVE OF CHRISTMAS': { en: 'OCTAVE OF CHRISTMAS', es: 'OCTAVA DE NAVIDAD', pl: 'OKTAWA BOŻEGO NARODZENIA', pt: 'OITAVA DO NATAL', fr: 'OCTAVE DE NOËL' },
+    'ASH WEDNESDAY WEEK': { en: 'ASH WEDNESDAY WEEK', es: 'SEMANA DE MIÉRCOLES DE CENIZA', pl: 'TYDZIEŃ PO ŚRODZIE POPIELCOWEJ', pt: 'SEMANA DE QUARTA-FEIRA DE CINZAS', fr: 'SEMAINE DES CENDRES' },
+    'HOLY WEEK': { en: 'HOLY WEEK', es: 'SEMANA SANTA', pl: 'WIELKI TYDZIEŃ', pt: 'SEMANA SANTA', fr: 'SEMAINE SAINTE' },
+    'OCTAVE OF EASTER': { en: 'OCTAVE OF EASTER', es: 'OCTAVA DE PASCUA', pl: 'OKTAWA WIELKANOCNA', pt: 'OITAVA DA PÁSCOA', fr: 'OCTAVE DE PÂQUES' },
+    'WEEK OF ORDINARY TIME': { en: 'WEEK OF ORDINARY TIME', es: 'SEMANA DEL TIEMPO ORDINARIO', pl: 'TYDZIEŃ OKRESU ZWYKŁEGO', pt: 'SEMANA DO TEMPO COMUM', fr: 'SEMAINE DU TEMPS ORDINAIRE' },
+  };
+  return exactMap[up]?.[lang] ?? raw;
 }
 
 /** Anonymous Gregorian Easter Sunday algorithm (UTC) */

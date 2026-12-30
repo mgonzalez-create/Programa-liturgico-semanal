@@ -1,5 +1,7 @@
 import { Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
+import { useI18n } from '../i18n/I18nContext';
 import { Brother, BrotherGroup, ChapelSlot, FormationYear, LiturgicalRule, RuleCategory } from '../types/liturgy';
 
 interface RulesViewProps {
@@ -25,6 +27,8 @@ export function RulesView({
   onDeleteRule,
   onResetRules,
 }: RulesViewProps) {
+  const { language } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const [category, setCategory] = useState<RuleCategory>('default_chapel_group');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -99,10 +103,10 @@ export function RulesView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <h1 className="font-serif text-3xl font-bold text-slate-900">
-            Liturgical Rules & Exceptions
+            {vTxt.rulesTitle}
           </h1>
           <p className="text-sm text-slate-600 max-w-2xl">
-            Active rules automatically applied when generating and validating each weekly schedule. Enable, pause, or add custom instructions anytime.
+            {vTxt.rulesSubtitle}
           </p>
         </div>
         <button
@@ -111,7 +115,7 @@ export function RulesView({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Restore Official Rules
+          {vTxt.restoreRules}
         </button>
       </div>
 

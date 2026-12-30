@@ -1,11 +1,22 @@
 import { strToU8, zipSync } from 'fflate';
+import { SHEET_EXPORT_STRINGS } from '../i18n/extraStrings';
+import { AppLanguage } from '../i18n/types';
 import {
   Brother,
   SpecialMassDay,
   SpecialMassSchedule,
   WeeklySchedule,
 } from '../types/liturgy';
-import { formatHomilyDateLabel, getLiturgicalWeekInfo } from './liturgicalCalendar';
+import {
+  formatDateRangeLabel,
+  formatHomilyDateLabel,
+  formatLiturgicalWeekHeadingLocalized,
+  formatShortDateLocalized,
+  getLiturgicalWeekInfo,
+  getWeekdayNameLocalized,
+  parseIsoDate,
+  translateWeekdayLabel,
+} from './liturgicalCalendar';
 import { formatSheetName } from './schedulerEngine';
 import { resolveCanonicalBrotherName } from './serviceStats';
 
@@ -109,12 +120,32 @@ interface SheetBuildResult {
   notesBodyRows: Set<number>;
 }
 
-function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
+function buildSheetLayout(schedule: WeeklySchedule, lang: AppLanguage = 'en'): SheetBuildResult {
+  const s = SHEET_EXPORT_STRINGS[lang] ?? SHEET_EXPORT_STRINGS.en;
   const lit = getLiturgicalWeekInfo(schedule.startDate);
   const cleanMass = getCleanMassSchedule(schedule);
   const homilies = getSortedHomilies(schedule);
   const extraCross = getSortedExtraCrossBearers(schedule);
   const noteLines = getNoteLines(schedule.notes);
+  const headingText = formatLiturgicalWeekHeadingLocalized(schedule.liturgicalWeekEn, lang);
+  const dateRangeText =
+    lang === 'en' ? schedule.dateRangeLabel : formatDateRangeLabel(schedule.startDate, lang);
+  const sundayDates = [
+    lit.currentWeekDays[6]?.isoDate
+      ? formatShortDateLocalized(parseIsoDate(lit.currentWeekDays[6].isoDate), lang)
+      : lit.upcomingSundays[0] ?? '',
+    lit.nextWeekDays[6]?.isoDate
+      ? formatShortDateLocalized(parseIsoDate(lit.nextWeekDays[6].isoDate), lang)
+      : lit.upcomingSundays[1] ?? '',
+  ];
+  const thursdayDates = [
+    lit.currentWeekDays[3]?.isoDate
+      ? formatShortDateLocalized(parseIsoDate(lit.currentWeekDays[3].isoDate), lang)
+      : lit.upcomingThursdays[0] ?? '',
+    lit.nextWeekDays[3]?.isoDate
+      ? formatShortDateLocalized(parseIsoDate(lit.nextWeekDays[3].isoDate), lang)
+      : lit.upcomingThursdays[1] ?? '',
+  ];
 
   const cells = new Map<string, string>();
   const styles = new Map<string, number>();
@@ -135,25 +166,25 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
   };
 
   // R3-R5: Header block
-  setCell(3, 1, 'Thy Kingdom Come!', 1);
+  setCell(3, 1, s.mottoTop, 1);
   merges.push('B3:I3');
 
-  setCell(4, 1, schedule.liturgicalWeekEn, 2);
+  setCell(4, 1, headingText, 2);
   merges.push('B4:I4');
 
-  setCell(5, 1, schedule.dateRangeLabel, 3);
+  setCell(5, 1, dateRangeText, 3);
   merges.push('B5:I5');
 
   // R7: Mass Schedule
-  setCell(7, 2, 'Mass Schedule', 10);
+  setCell(7, 2, s.massSchedule, 10);
   merges.push('C7:G7');
 
   // R9: Column headers
-  setCell(9, 1, 'Place', 10);
-  setCell(9, 2, '  Time', 10);
-  setCell(9, 3, 'Priest ', 10);
+  setCell(9, 1, s.place, 10);
+  setCell(9, 2, `  ${s.time}`, 10);
+  setCell(9, 3, `${s.priest} `, 10);
   merges.push('D9:E9');
-  setCell(9, 5, 'Acolyte', 10);
+  setCell(9, 5, s.acolyte, 10);
   merges.push('F9:G9');
 
   // R10.. Mass Schedule rows
@@ -177,7 +208,7 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
 
   // Left Column: Homily -> Altar Servers -> Community -> Gifts -> Cross-Bearer -> Eucharistic Hour
   let rLeft = bodyStartRow;
-  setCell(rLeft, 1, 'Homily', 8);
+  setCell(rLeft, 1, s.homily, 8);
   merges.push(`B${rLeft}:C${rLeft}`);
   rLeft += 1;
 
@@ -185,7 +216,7 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
     rLeft += 1;
   } else {
     homilies.forEach((h) => {
-      setCell(rLeft, 1, formatHomilyDateLabel(h.date), 5);
+      setCell(rLeft, 1, formatHomilyDateLabel(h.date, lang), 5);
       setCell(rLeft, 2, h.priest, 0);
       merges.push(`C${rLeft}:D${rLeft}`);
       rLeft += 1;
@@ -193,30 +224,30 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
   }
   rLeft += 1; // blank separator
 
-  setCell(rLeft, 1, 'Altar Servers', 8);
+  setCell(rLeft, 1, s.altarServers, 8);
   merges.push(`B${rLeft}:C${rLeft}`);
   rLeft += 2; // blank row before Community
 
-  setCell(rLeft, 1, 'Community', 8);
+  setCell(rLeft, 1, s.community, 8);
   merges.push(`B${rLeft}:C${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, 'Altar Server', 5);
+  setCell(rLeft, 1, s.altarServer, 5);
   setCell(rLeft, 2, formatSheetName(schedule.altarServers.server1), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, 'Altar Server', 5);
+  setCell(rLeft, 1, s.altarServer, 5);
   setCell(rLeft, 2, formatSheetName(schedule.altarServers.server2), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, 'Thurifer', 5);
+  setCell(rLeft, 1, s.thurifer, 5);
   setCell(rLeft, 2, formatSheetName(schedule.altarServers.thurifer), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 2; // blank row before Gifts
 
-  setCell(rLeft, 1, 'Gifts', 8);
+  setCell(rLeft, 1, s.gifts, 8);
   setCell(rLeft, 2, formatSheetName(schedule.gifts[0] ?? ''), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
@@ -224,50 +255,51 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 2; // blank row before Cross-Bearer
 
-  setCell(rLeft, 1, 'Cross-Bearer', 8);
+  setCell(rLeft, 1, s.crossBearer, 8);
   merges.push(`B${rLeft}:C${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, lit.upcomingSundays[0] ?? '', 5);
+  setCell(rLeft, 1, sundayDates[0] ?? '', 5);
   setCell(rLeft, 2, formatSheetName(schedule.crossBearer?.[0] ?? ''), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, lit.upcomingSundays[1] ?? '', 5);
+  setCell(rLeft, 1, sundayDates[1] ?? '', 5);
   setCell(rLeft, 2, formatSheetName(schedule.crossBearer?.[1] ?? ''), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
   extraCross.forEach((entry) => {
-    setCell(rLeft, 1, formatHomilyDateLabel(entry.date), 5);
+    setCell(rLeft, 1, formatHomilyDateLabel(entry.date, lang), 5);
     setCell(rLeft, 2, formatSheetName(entry.brother), 0);
     merges.push(`C${rLeft}:D${rLeft}`);
     rLeft += 1;
   });
   rLeft += 1; // blank row before Eucharistic Hour
 
-  setCell(rLeft, 1, 'Eucharistic Hour', 8);
+  setCell(rLeft, 1, s.eucharisticHour, 8);
   merges.push(`B${rLeft}:C${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, lit.upcomingThursdays[0] ?? '', 5);
+  setCell(rLeft, 1, thursdayDates[0] ?? '', 5);
   setCell(rLeft, 2, formatSpecialOrName(schedule.eucharisticHour?.[0] ?? ''), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, lit.upcomingThursdays[1] ?? '', 5);
+  setCell(rLeft, 1, thursdayDates[1] ?? '', 5);
   setCell(rLeft, 2, formatSpecialOrName(schedule.eucharisticHour?.[1] ?? ''), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
   // Right Column: Readers (Week 1 -> Prayers -> Week 2 -> Prayers)
   let rRight = bodyStartRow;
-  setCell(rRight, 4, 'Readers', 8);
+  setCell(rRight, 4, s.readers, 8);
   merges.push(`E${rRight}:F${rRight}`);
   rRight += 2; // 1 blank line after Readers
 
   lit.currentWeekDays.forEach((d, idx) => {
-    const label = schedule.readerDayLabels?.[idx]?.trim() || d.dayNameEn;
+    const customLabel = schedule.readerDayLabels?.[idx]?.trim();
+    const label = customLabel ? translateWeekdayLabel(customLabel, lang) : getWeekdayNameLocalized(idx, lang);
     setCell(rRight, 4, label, 5);
     setCell(rRight, 5, String(d.dayNumber), 4, true);
     const rName = schedule.readers?.[idx] ?? '';
@@ -281,12 +313,13 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
   }
   rRight += 2; // blank row before Prayers of the Faithful
 
-  setCell(rRight, 4, 'Prayers of the Faithful', 5);
+  setCell(rRight, 4, s.prayersOfFaithful, 5);
   if (week1Sun2) setCell(rRight, 6, formatSheetName(week1Sun2), 0);
   rRight += 2; // blank row before Week 2
 
   lit.nextWeekDays.forEach((d, idx) => {
-    const label = schedule.nextReaderDayLabels?.[idx]?.trim() || d.dayNameEn;
+    const customLabel = schedule.nextReaderDayLabels?.[idx]?.trim();
+    const label = customLabel ? translateWeekdayLabel(customLabel, lang) : getWeekdayNameLocalized(idx, lang);
     setCell(rRight, 4, label, 5);
     setCell(rRight, 5, String(d.dayNumber), 4, true);
     const pName = schedule.prayersOfTheFaithful?.[idx] ?? '';
@@ -300,13 +333,13 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
   }
   rRight += 2; // blank row before Week 2 Prayers of the Faithful
 
-  setCell(rRight, 4, 'Prayers of the Faithful', 5);
+  setCell(rRight, 4, s.prayersOfFaithful, 5);
   if (week2Sun2) setCell(rRight, 6, formatSheetName(week2Sun2), 0);
   rRight += 1;
 
   // Footer: Notes + Closing (no *Latin - Spanish*-)
   let rFooter = Math.max(rLeft, rRight) + 1;
-  setCell(rFooter, 1, 'Notes', 7);
+  setCell(rFooter, 1, s.notes, 7);
   merges.push(`B${rFooter}:I${rFooter}`);
   rFooter += 1;
 
@@ -318,7 +351,7 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
   });
 
   rFooter += 1;
-  setCell(rFooter, 1, 'Through the Kingdom of Christ to the Glory of God!', 1);
+  setCell(rFooter, 1, s.mottoBottom, 1);
   merges.push(`B${rFooter}:I${rFooter}`);
 
   const matrix: string[][] = Array.from({ length: maxRow }, () => Array(9).fill(''));
@@ -340,8 +373,8 @@ function buildSheetLayout(schedule: WeeklySchedule): SheetBuildResult {
 /**
  * Generates a 9-column matrix (A..I) matching the updated 2026 weekly schedule format.
  */
-export function buildTemplateMatrix(schedule: WeeklySchedule): string[][] {
-  return buildSheetLayout(schedule).matrix;
+export function buildTemplateMatrix(schedule: WeeklySchedule, lang: AppLanguage = 'en'): string[][] {
+  return buildSheetLayout(schedule, lang).matrix;
 }
 
 export function matrixToCsv(matrix: string[][]): string {
@@ -365,11 +398,12 @@ export function matrixToTsv(matrix: string[][]): string {
     .join('\n');
 }
 
-export function downloadScheduleCsv(schedule: WeeklySchedule): void {
-  const matrix = buildTemplateMatrix(schedule);
+export function downloadScheduleCsv(schedule: WeeklySchedule, lang: AppLanguage = 'en'): void {
+  const s = SHEET_EXPORT_STRINGS[lang] ?? SHEET_EXPORT_STRINGS.en;
+  const matrix = buildTemplateMatrix(schedule, lang);
   const csv = matrixToCsv(matrix);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
-  triggerDownload(blob, `calendario-liturgico-${schedule.startDate}.csv`);
+  triggerDownload(blob, `${s.filePrefix}-${schedule.startDate}-${lang}.csv`);
 }
 
 function escXml(str: string): string {
@@ -525,10 +559,11 @@ function buildXlsxBlobFromLayout(
  * Generates an authentic .xlsx workbook preserving the Sorts Mill Goudy typography,
  * underlines, column widths, merged cells, alignments, and tab name ("Calendario semanal").
  */
-export function downloadScheduleXlsx(schedule: WeeklySchedule): void {
-  const layout = buildSheetLayout(schedule);
-  const blob = buildXlsxBlobFromLayout(layout, 'Calendario semanal');
-  triggerDownload(blob, `calendario-liturgico-${schedule.startDate}.xlsx`);
+export function downloadScheduleXlsx(schedule: WeeklySchedule, lang: AppLanguage = 'en'): void {
+  const s = SHEET_EXPORT_STRINGS[lang] ?? SHEET_EXPORT_STRINGS.en;
+  const layout = buildSheetLayout(schedule, lang);
+  const blob = buildXlsxBlobFromLayout(layout, s.xlsxTabName);
+  triggerDownload(blob, `${s.filePrefix}-${schedule.startDate}-${lang}.xlsx`);
 }
 
 function getSpecialDayIndex(weekdayLabel: string): number {
@@ -554,7 +589,9 @@ function buildSpecialMassLayout(
   daysSubset?: SpecialMassDay[],
   focusedDay?: SpecialMassDay | null,
   options?: SpecialMassExportOptions,
+  lang: AppLanguage = 'en',
 ): SheetBuildResult {
+  const s = SHEET_EXPORT_STRINGS[lang] ?? SHEET_EXPORT_STRINGS.en;
   const days = daysSubset && daysSubset.length > 0 ? daysSubset : schedule.days;
   const isSingleDay = days.length === 1;
   const activeDay = focusedDay ?? days[0] ?? null;
@@ -587,7 +624,12 @@ function buildSpecialMassLayout(
   };
 
   // Header
-  setCell(2, 1, schedule.design?.mottoTop?.trim() || 'Thy Kingdom Come!', 1);
+  const defaultMottoTop = schedule.design?.mottoTop?.trim();
+  const topMotto =
+    !defaultMottoTop || defaultMottoTop === 'Thy Kingdom Come!' || defaultMottoTop === '¡Venga tu Reino!'
+      ? s.mottoTop
+      : defaultMottoTop;
+  setCell(2, 1, topMotto, 1);
   merges.push('B2:I2');
   setCell(3, 1, schedule.title, 2);
   merges.push('B3:I3');
@@ -599,14 +641,14 @@ function buildSpecialMassLayout(
   // Left Column: Homily, Altar Servers (Community), Gifts
   let rLeft = bodyStartRow;
   if (!isSingleDay || relevantHomilies.length > 0) {
-    setCell(rLeft, 1, 'Homily', 8);
+    setCell(rLeft, 1, s.homily, 8);
     merges.push(`B${rLeft}:C${rLeft}`);
     rLeft += 1;
     if (relevantHomilies.length === 0) {
       rLeft += 1;
     } else {
       for (const h of relevantHomilies) {
-        setCell(rLeft, 1, formatHomilyDateLabel(h.date), 5);
+        setCell(rLeft, 1, formatHomilyDateLabel(h.date, lang), 5);
         setCell(rLeft, 2, h.priest, 0);
         merges.push(`C${rLeft}:D${rLeft}`);
         rLeft += 1;
@@ -615,34 +657,34 @@ function buildSpecialMassLayout(
     rLeft += 1;
   }
 
-  setCell(rLeft, 1, 'Altar Servers', 8);
+  setCell(rLeft, 1, s.altarServers, 8);
   merges.push(`B${rLeft}:C${rLeft}`);
   rLeft += 2;
-  setCell(rLeft, 1, 'Community', 8);
+  setCell(rLeft, 1, s.community, 8);
   merges.push(`B${rLeft}:C${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, 'Cross-Bearer', 5);
+  setCell(rLeft, 1, s.crossBearer, 5);
   setCell(rLeft, 2, activeDay ? fmtBro(activeDay.crossBearer) : '', 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, 'Altar Server', 5);
+  setCell(rLeft, 1, s.altarServer, 5);
   setCell(rLeft, 2, fmtBro(activeGroup?.acolytes[0] ?? ''), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, 'Altar Server', 5);
+  setCell(rLeft, 1, s.altarServer, 5);
   setCell(rLeft, 2, fmtBro(activeGroup?.acolytes[1] ?? ''), 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
 
-  setCell(rLeft, 1, 'Thurifer', 5);
+  setCell(rLeft, 1, s.thurifer, 5);
   setCell(rLeft, 2, activeDay ? fmtBro(activeDay.thurifer) : '', 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 2;
 
-  setCell(rLeft, 1, 'Gifts', 8);
+  setCell(rLeft, 1, s.gifts, 8);
   setCell(rLeft, 2, activeDay ? fmtBro(activeDay.gifts[0]) : '', 0);
   merges.push(`C${rLeft}:D${rLeft}`);
   rLeft += 1;
@@ -652,7 +694,7 @@ function buildSpecialMassLayout(
 
   // Right Column: Readers
   let rRight = bodyStartRow;
-  setCell(rRight, 4, 'Readers', 8);
+  setCell(rRight, 4, s.readers, 8);
   merges.push(`E${rRight}:F${rRight}`);
   rRight += 2;
 
@@ -665,7 +707,7 @@ function buildSpecialMassLayout(
       setCell(rRight, 6, d.feastSubLabel, 3);
       rRight += 1;
     }
-    setCell(rRight, 4, d.weekdayLabel, 5);
+    setCell(rRight, 4, translateWeekdayLabel(d.weekdayLabel, lang), 5);
     setCell(rRight, 5, String(d.dayNumber), 4, true);
     const idx = getSpecialDayIndex(d.weekdayLabel);
     if (d.reader1.trim()) {
@@ -687,24 +729,24 @@ function buildSpecialMassLayout(
 
   if (includeMatrix && days.length > 1) {
     let rTable = rCursor + 1;
-    setCell(rTable, 1, 'Daily Assignments by Group', 10);
+    setCell(rTable, 1, s.dailyAssignmentsTitle, 10);
     merges.push(`B${rTable}:I${rTable}`);
     rTable += 1;
 
     headerRowIdx = rTable;
-    setCell(rTable, 1, 'Day', 4);
-    setCell(rTable, 2, 'Group', 4);
-    setCell(rTable, 3, 'Acolyte 1', 4);
-    setCell(rTable, 4, 'Acolyte 2', 4);
-    setCell(rTable, 5, 'Gifts 1', 4);
-    setCell(rTable, 6, 'Gifts 2', 4);
-    setCell(rTable, 7, 'Cross-Bearer', 4);
-    setCell(rTable, 8, 'Thurifer', 4);
+    setCell(rTable, 1, s.day, 4);
+    setCell(rTable, 2, s.group, 4);
+    setCell(rTable, 3, s.acolyte1, 4);
+    setCell(rTable, 4, s.acolyte2, 4);
+    setCell(rTable, 5, s.gifts1, 4);
+    setCell(rTable, 6, s.gifts2, 4);
+    setCell(rTable, 7, s.crossBearer, 4);
+    setCell(rTable, 8, s.thurifer, 4);
     rTable += 1;
 
     for (const d of days) {
       const g = groupById.get(d.groupId);
-      setCell(rTable, 1, `${d.weekdayLabel.slice(0, 3)} ${d.dayNumber}`, 5);
+      setCell(rTable, 1, `${translateWeekdayLabel(d.weekdayLabel, lang).slice(0, 3)} ${d.dayNumber}`, 5);
       setCell(rTable, 2, g?.label ?? '', 0);
       setCell(rTable, 3, fmtBro(g?.acolytes[0] ?? ''), 0);
       setCell(rTable, 4, fmtBro(g?.acolytes[1] ?? ''), 0);
@@ -719,7 +761,7 @@ function buildSpecialMassLayout(
 
   // Footer: Notes + Closing
   let rFooter = rCursor + 1;
-  setCell(rFooter, 1, 'Notes', 7);
+  setCell(rFooter, 1, s.notes, 7);
   merges.push(`B${rFooter}:I${rFooter}`);
   rFooter += 1;
 
@@ -731,12 +773,14 @@ function buildSpecialMassLayout(
   }
 
   rFooter += 1;
-  setCell(
-    rFooter,
-    1,
-    schedule.design?.mottoBottom?.trim() || 'Through the Kingdom of Christ to the Glory of God!',
-    1,
-  );
+  const defaultMottoBottom = schedule.design?.mottoBottom?.trim();
+  const bottomMotto =
+    !defaultMottoBottom ||
+    defaultMottoBottom === 'Through the Kingdom of Christ to the Glory of God!' ||
+    defaultMottoBottom === '¡Por el Reino de Cristo a la Gloria de Dios!'
+      ? s.mottoBottom
+      : defaultMottoBottom;
+  setCell(rFooter, 1, bottomMotto, 1);
   merges.push(`B${rFooter}:I${rFooter}`);
 
   const matrix: string[][] = Array.from({ length: maxRow }, () => Array(9).fill(''));
@@ -761,8 +805,9 @@ export function buildSpecialMassMatrix(
   daysSubset?: SpecialMassDay[],
   focusedDay?: SpecialMassDay | null,
   options?: SpecialMassExportOptions,
+  lang: AppLanguage = 'en',
 ): string[][] {
-  return buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay, options).matrix;
+  return buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay, options, lang).matrix;
 }
 
 export function downloadSpecialMassCsv(
@@ -771,14 +816,16 @@ export function downloadSpecialMassCsv(
   daysSubset?: SpecialMassDay[],
   focusedDay?: SpecialMassDay | null,
   options?: SpecialMassExportOptions,
+  lang: AppLanguage = 'en',
 ): void {
-  const matrix = buildSpecialMassMatrix(schedule, brothers, daysSubset, focusedDay, options);
+  const s = SHEET_EXPORT_STRINGS[lang] ?? SHEET_EXPORT_STRINGS.en;
+  const matrix = buildSpecialMassMatrix(schedule, brothers, daysSubset, focusedDay, options, lang);
   const csv = matrixToCsv(matrix);
   const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
   const suffix =
     options?.fileSuffix ||
     (daysSubset?.length === 1 ? daysSubset[0].isoDate : schedule.startDate);
-  triggerDownload(blob, `special-masses-${suffix}.csv`);
+  triggerDownload(blob, `${s.specialFilePrefix}-${suffix}-${lang}.csv`);
 }
 
 export function downloadSpecialMassXlsx(
@@ -787,12 +834,14 @@ export function downloadSpecialMassXlsx(
   daysSubset?: SpecialMassDay[],
   focusedDay?: SpecialMassDay | null,
   options?: SpecialMassExportOptions,
+  lang: AppLanguage = 'en',
 ): void {
-  const layout = buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay, options);
+  const s = SHEET_EXPORT_STRINGS[lang] ?? SHEET_EXPORT_STRINGS.en;
+  const layout = buildSpecialMassLayout(schedule, brothers, daysSubset, focusedDay, options, lang);
   const sheetTabName =
     daysSubset?.length === 1
-      ? `${daysSubset[0].weekdayLabel.slice(0, 3)} ${daysSubset[0].dayNumber}`
-      : schedule.title || 'Special Masses';
+      ? `${translateWeekdayLabel(daysSubset[0].weekdayLabel, lang).slice(0, 3)} ${daysSubset[0].dayNumber}`
+      : schedule.title || s.xlsxTabName;
   const blob = buildXlsxBlobFromLayout(
     layout,
     sheetTabName,
@@ -801,7 +850,7 @@ export function downloadSpecialMassXlsx(
   const suffix =
     options?.fileSuffix ||
     (daysSubset?.length === 1 ? daysSubset[0].isoDate : schedule.startDate);
-  triggerDownload(blob, `special-masses-${suffix}.xlsx`);
+  triggerDownload(blob, `${s.specialFilePrefix}-${suffix}-${lang}.xlsx`);
 }
 
 function triggerDownload(blob: Blob, filename: string): void {

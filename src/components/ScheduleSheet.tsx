@@ -11,8 +11,10 @@ import {
   Unlock,
 } from 'lucide-react';
 import { useState } from 'react';
+import { EXTRA_UI_STRINGS, SHEET_EXPORT_STRINGS } from '../i18n/extraStrings';
 import { useI18n } from '../i18n/I18nContext';
 import { LANGUAGE_DISPLAY_NAMES } from '../i18n/translations';
+import { AppLanguage } from '../i18n/types';
 import {
   Brother,
   ChapelSlot,
@@ -20,7 +22,16 @@ import {
   Priest,
   WeeklySchedule,
 } from '../types/liturgy';
-import { formatHomilyDateLabel, getLiturgicalWeekInfo } from '../utils/liturgicalCalendar';
+import {
+  formatDateRangeLabel,
+  formatHomilyDateLabel,
+  formatLiturgicalWeekHeadingLocalized,
+  formatShortDateLocalized,
+  getLiturgicalWeekInfo,
+  getWeekdayNameLocalized,
+  parseIsoDate,
+  translateWeekdayLabel,
+} from '../utils/liturgicalCalendar';
 import {
   findAssignmentConflict,
   formatSheetName,
@@ -146,28 +157,29 @@ export function ScheduleSheet({
   const [copied, setCopied] = useState(false);
 
   const originalLang = schedule.sourceLanguage ?? 'en';
-  const showTranslatedView = viewSchedulesInOwnLanguage && language !== originalLang;
-  const lbl = showTranslatedView
-    ? t.sheetLabels
-    : {
-        massSchedule: 'Mass Schedule',
-        place: 'Place',
-        time: 'Time',
-        priest: 'Priest',
-        acolyte: 'Acolyte',
-        homily: 'Homily',
-        altarServers: 'Altar Servers',
-        community: 'Community',
-        gifts: 'Gifts',
-        crossBearer: 'Cross-Bearer',
-        eucharisticHour: 'Eucharistic Hour',
-        readers: 'Readers',
-        prayersOfFaithful: 'Prayers of the Faithful',
-        notes: 'Notes',
-        server1: 'Altar Server',
-        server2: 'Altar Server',
-        thurifer: 'Thurifer',
-      };
+  const showTranslatedView = viewSchedulesInOwnLanguage;
+  const activeSheetLang: AppLanguage = showTranslatedView ? language : originalLang;
+  const tb = EXTRA_UI_STRINGS[language].sheetToolbar;
+  const sExp = SHEET_EXPORT_STRINGS[activeSheetLang];
+  const lbl = {
+    massSchedule: sExp.massSchedule,
+    place: sExp.place,
+    time: sExp.time,
+    priest: sExp.priest,
+    acolyte: sExp.acolyte,
+    homily: sExp.homily,
+    altarServers: sExp.altarServers,
+    community: sExp.community,
+    gifts: sExp.gifts,
+    crossBearer: sExp.crossBearer,
+    eucharisticHour: sExp.eucharisticHour,
+    readers: sExp.readers,
+    prayersOfFaithful: sExp.prayersOfFaithful,
+    notes: sExp.notes,
+    server1: sExp.altarServer,
+    server2: sExp.altarServer,
+    thurifer: sExp.thurifer,
+  };
 
   const selectInteractiveCls = readOnly
     ? 'border-transparent cursor-default disabled:opacity-100'
@@ -251,7 +263,7 @@ export function ScheduleSheet({
             priests,
           );
           if (strictConflict) {
-            return { brother: b, label: `${displayName} (in another role)` };
+            return { brother: b, label: `${displayName} ${tb.inAnotherRole}` };
           }
         }
         return { brother: b, label: displayName };
@@ -287,38 +299,63 @@ export function ScheduleSheet({
   });
 
   const handleCopyTsv = async () => {
-    const matrix = buildTemplateMatrix(schedule);
+    const matrix = buildTemplateMatrix(schedule, activeSheetLang);
     const tsv = matrixToTsv(matrix);
     await navigator.clipboard.writeText(tsv);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const localizedSundays = [
+    lit.currentWeekDays[6]?.isoDate
+      ? formatShortDateLocalized(parseIsoDate(lit.currentWeekDays[6].isoDate), activeSheetLang)
+      : lit.upcomingSundays[0] ?? '',
+    lit.nextWeekDays[6]?.isoDate
+      ? formatShortDateLocalized(parseIsoDate(lit.nextWeekDays[6].isoDate), activeSheetLang)
+      : lit.upcomingSundays[1] ?? '',
+  ];
+  const localizedThursdays = [
+    lit.currentWeekDays[3]?.isoDate
+      ? formatShortDateLocalized(parseIsoDate(lit.currentWeekDays[3].isoDate), activeSheetLang)
+      : lit.upcomingThursdays[0] ?? '',
+    lit.nextWeekDays[3]?.isoDate
+      ? formatShortDateLocalized(parseIsoDate(lit.nextWeekDays[3].isoDate), activeSheetLang)
+      : lit.upcomingThursdays[1] ?? '',
+  ];
+  const displayWeekHeading = formatLiturgicalWeekHeadingLocalized(
+    schedule.liturgicalWeekEn,
+    activeSheetLang,
+  );
+  const displayDateRange =
+    activeSheetLang === 'en'
+      ? schedule.dateRangeLabel
+      : formatDateRangeLabel(schedule.startDate, activeSheetLang);
+
   return (
     <div className="space-y-4">
       {/* Toolbar above the sheet */}
       <div className="no-print flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-slate-600">
-          <span className="font-medium text-slate-900">Weekly Schedule</span>
+          <span className="font-medium text-slate-900">{tb.weeklySchedule}</span>
           {isGuestMode ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-slate-200 bg-slate-100 text-slate-700">
               <Lock className="w-3 h-3" />
-              Invitado · Solo lectura
+              {tb.guestReadOnly}
             </span>
           ) : readOnly ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-slate-200 bg-slate-100 text-slate-700">
               <Lock className="w-3 h-3" />
-              Solo lectura
+              {tb.readOnly}
             </span>
           ) : isSavedSchedule ? (
             <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded border border-amber-200 bg-amber-50 text-amber-800">
               <Unlock className="w-3 h-3" />
-              Editando historial
+              {tb.editingHistory}
             </span>
           ) : (
             <>
               <span aria-hidden="true">·</span>
-              <span>Formato original fijo (Sorts Mill Goudy)</span>
+              <span>{tb.fixedFormat}</span>
             </>
           )}
         </div>
@@ -331,7 +368,7 @@ export function ScheduleSheet({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 transition-colors whitespace-nowrap shrink-0"
             >
               <Pencil className="w-3.5 h-3.5" />
-              Editar
+              {tb.edit}
             </button>
           )}
           {!readOnly && isSavedSchedule && onCancelEdit && (
@@ -341,7 +378,7 @@ export function ScheduleSheet({
               className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Lock className="w-3.5 h-3.5" />
-              {hasUnsavedChanges ? 'Cancelar y bloquear' : 'Solo lectura'}
+              {hasUnsavedChanges ? tb.cancelAndLock : tb.readOnly}
             </button>
           )}
           {!readOnly && (
@@ -349,14 +386,14 @@ export function ScheduleSheet({
               type="button"
               aria-pressed={allowManualOverride}
               onClick={onToggleManualOverride}
-              title="By default hides brothers already serving in another role. Enable only if you wish to insist."
+              title={tb.overrideBanner}
               className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
                 allowManualOverride
                   ? 'bg-amber-50 border-amber-300 text-amber-900 hover:bg-amber-100'
                   : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
               }`}
             >
-              {allowManualOverride ? 'Override Active' : 'Override Rules'}
+              {allowManualOverride ? tb.overrideActive : tb.overrideRules}
             </button>
           )}
 
@@ -367,7 +404,7 @@ export function ScheduleSheet({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <ExternalLink className="w-3.5 h-3.5" />
-            Original Sheet
+            {tb.originalSheet}
           </a>
           <button
             type="button"
@@ -375,23 +412,23 @@ export function ScheduleSheet({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             {copied ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? 'Copied for Sheets' : 'Copy for Sheets'}
+            {copied ? tb.copiedForSheets : tb.copyForSheets}
           </button>
           <button
             type="button"
-            onClick={() => downloadScheduleXlsx(schedule)}
+            onClick={() => downloadScheduleXlsx(schedule, activeSheetLang)}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            Download Excel (.xlsx)
+            {tb.downloadExcel}
           </button>
           <button
             type="button"
-            onClick={() => downloadScheduleCsv(schedule)}
+            onClick={() => downloadScheduleCsv(schedule, activeSheetLang)}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
-            CSV
+            {tb.csv}
           </button>
           <button
             type="button"
@@ -399,7 +436,7 @@ export function ScheduleSheet({
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" />
-            Print
+            {tb.print}
           </button>
         </div>
       </div>
@@ -408,7 +445,7 @@ export function ScheduleSheet({
         <div className="no-print px-3.5 py-2 rounded-md border border-slate-200 bg-slate-100/80 text-xs text-slate-700 flex items-center justify-between gap-2">
           <span className="flex items-center gap-2">
             <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-            Modo Invitado: Schedule mantiene su diseño clásico fijo y solo los editores pueden modificar los horarios.
+            {tb.guestBanner}
           </span>
         </div>
       ) : (
@@ -417,14 +454,14 @@ export function ScheduleSheet({
           <div className="no-print px-3.5 py-2 rounded-md border border-slate-200 bg-slate-100/80 text-xs text-slate-700 flex items-center justify-between gap-2">
             <span className="flex items-center gap-2">
               <Lock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
-              Documento en modo solo lectura para mantener intacto el historial de análisis.
+              {tb.readOnlyBanner}
             </span>
             <button
               type="button"
               onClick={onUnlockEdit}
               className="font-semibold text-indigo-700 hover:text-indigo-900 underline shrink-0"
             >
-              Editar
+              {tb.edit}
             </button>
           </div>
         )
@@ -432,15 +469,13 @@ export function ScheduleSheet({
 
       {!readOnly && allowManualOverride && (
         <div className="no-print px-3.5 py-2 rounded-md border border-amber-200 bg-amber-50 text-xs text-amber-900 flex items-center justify-between gap-2">
-          <span>
-            Override mode active: dropdowns now include brothers already assigned to another role or size if you wish to insist.
-          </span>
+          <span>{tb.overrideBanner}</span>
           <button
             type="button"
             onClick={onToggleManualOverride}
             className="font-medium underline shrink-0"
           >
-            Return to strict mode
+            {tb.returnStrict}
           </button>
         </div>
       )}
@@ -450,7 +485,9 @@ export function ScheduleSheet({
           <span className="flex items-center gap-2 min-w-0">
             <Globe className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
             <span>
-              {t.common.originalLangNote}: <strong>{LANGUAGE_DISPLAY_NAMES[originalLang]}</strong> · {t.common.downloadKeepsOriginal} ({LANGUAGE_DISPLAY_NAMES[originalLang]}).
+              {tb.viewingInLangNote}{' '}
+              <strong>{LANGUAGE_DISPLAY_NAMES[activeSheetLang]}</strong> ·{' '}
+              {t.common.originalLangNote}: <strong>{LANGUAGE_DISPLAY_NAMES[originalLang]}</strong>.
             </span>
           </span>
           <button
@@ -472,13 +509,13 @@ export function ScheduleSheet({
           {/* Header Block */}
           <div className="text-center space-y-0.5 leading-tight rounded-sm">
             <p className="text-[13px] font-bold tracking-normal">
-              Thy Kingdom Come!
+              {sExp.mottoTop}
             </p>
             <h2 className="text-[22px] md:text-[24px] font-normal tracking-wide uppercase pt-0.5 underline underline-offset-4 decoration-[1.25px]">
-              {schedule.liturgicalWeekEn}
+              {displayWeekHeading}
             </h2>
             <p className="text-[18px] italic font-normal pt-0.5">
-              {schedule.dateRangeLabel}
+              {displayDateRange}
             </p>
           </div>
 
@@ -651,7 +688,7 @@ export function ScheduleSheet({
                       }
                       className="no-print text-[11px] font-sans font-medium text-indigo-700 hover:text-indigo-900 hover:underline px-1.5 py-0.5 rounded"
                     >
-                      + Add
+                      {tb.add}
                     </button>
                   )}
                 </div>
@@ -678,11 +715,11 @@ export function ScheduleSheet({
                             {!readOnly && onChangeHomilyDate && isIsoDate ? (
                               <label className="relative inline-flex items-center cursor-pointer">
                                 <span className="hover:underline">
-                                  {formatHomilyDateLabel(h.date)}
+                                  {formatHomilyDateLabel(h.date, activeSheetLang)}
                                 </span>
                                 <input
                                   type="date"
-                                  aria-label={`Homily date ${formatHomilyDateLabel(h.date)}`}
+                                  aria-label={`Homily date ${formatHomilyDateLabel(h.date, activeSheetLang)}`}
                                   value={h.date}
                                   min={schedule.startDate}
                                   onChange={(e) => {
@@ -692,12 +729,12 @@ export function ScheduleSheet({
                                 />
                               </label>
                             ) : (
-                              <span>{formatHomilyDateLabel(h.date)}</span>
+                              <span>{formatHomilyDateLabel(h.date, activeSheetLang)}</span>
                             )}
                           </div>
                           <div className="col-span-7 flex items-center gap-1 min-w-0">
                             <select
-                              aria-label={`Homily ${formatHomilyDateLabel(h.date)}`}
+                              aria-label={`Homily ${formatHomilyDateLabel(h.date, activeSheetLang)}`}
                               value={h.priest}
                               disabled={readOnly}
                               onChange={(e) => onChangeHomilyPriest(h.id, e.target.value)}
@@ -853,11 +890,11 @@ export function ScheduleSheet({
                         onClick={() => onAddExtraCrossBearer(schedule.startDate, '')}
                         className="no-print text-[11px] font-sans font-medium text-indigo-700 hover:text-indigo-900 hover:underline px-1.5 py-0.5 rounded"
                       >
-                        + Add date
+                        {tb.addDate}
                       </button>
                     )}
                   </div>
-                  {lit.upcomingSundays.map((sunLabel, idx) => {
+                  {localizedSundays.map((sunLabel, idx) => {
                     const val = schedule.crossBearer?.[idx] ?? '';
                     const opts = activeBrothers.filter(
                       (b) =>
@@ -920,11 +957,11 @@ export function ScheduleSheet({
                           {!readOnly && onChangeExtraCrossBearerDate && isIsoDate ? (
                             <label className="relative inline-flex items-center cursor-pointer">
                               <span className="hover:underline">
-                                {formatHomilyDateLabel(entry.date)}
+                                {formatHomilyDateLabel(entry.date, activeSheetLang)}
                               </span>
                               <input
                                 type="date"
-                                aria-label={`Cross-Bearer feast date ${formatHomilyDateLabel(entry.date)}`}
+                                aria-label={`Cross-Bearer feast date ${formatHomilyDateLabel(entry.date, activeSheetLang)}`}
                                 value={entry.date}
                                 onChange={(e) => {
                                   if (e.target.value)
@@ -934,12 +971,12 @@ export function ScheduleSheet({
                               />
                             </label>
                           ) : (
-                            <span>{formatHomilyDateLabel(entry.date)}</span>
+                            <span>{formatHomilyDateLabel(entry.date, activeSheetLang)}</span>
                           )}
                         </div>
                         <div className="col-span-7 flex items-center gap-1 min-w-0">
                           <select
-                            aria-label={`Cross-Bearer ${formatHomilyDateLabel(entry.date)}`}
+                            aria-label={`Cross-Bearer ${formatHomilyDateLabel(entry.date, activeSheetLang)}`}
                             value={entry.brother}
                             disabled={readOnly}
                             onChange={(e) =>
@@ -980,7 +1017,7 @@ export function ScheduleSheet({
                   <div className="text-[19px] font-bold text-left pb-1 underline underline-offset-4 decoration-[1.25px]">
                     {lbl.eucharisticHour}
                   </div>
-                  {lit.upcomingThursdays.map((thuLabel, idx) => {
+                  {localizedThursdays.map((thuLabel, idx) => {
                     const val = schedule.eucharisticHour?.[idx] ?? '';
                     const opts = eucharisticCandidates.filter(
                       (b) =>
@@ -1071,7 +1108,9 @@ export function ScheduleSheet({
                       <div key={day.isoDate}>
                         <div className="flex items-center gap-2 py-[1px]">
                           <span className="w-[106px] shrink-0 font-bold text-left leading-tight">
-                            {customDayLabel || day.dayNameEn}
+                            {customDayLabel
+                              ? translateWeekdayLabel(customDayLabel, activeSheetLang)
+                              : getWeekdayNameLocalized(idx, activeSheetLang)}
                           </span>
                           <span className="w-[26px] shrink-0 font-bold text-center tabular-nums">
                             {day.dayNumber}
@@ -1135,7 +1174,7 @@ export function ScheduleSheet({
                               </span>
                               {!readOnly && !val2 && (
                                 <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
-                                  Sunday 2nd
+                                  {tb.sunday2nd}
                                 </span>
                               )}
                             </div>
@@ -1173,7 +1212,9 @@ export function ScheduleSheet({
                       <div key={day.isoDate}>
                         <div className="flex items-center gap-2 py-[1px]">
                           <span className="w-[106px] shrink-0 font-bold text-left leading-tight">
-                            {customDayLabel || day.dayNameEn}
+                            {customDayLabel
+                              ? translateWeekdayLabel(customDayLabel, activeSheetLang)
+                              : getWeekdayNameLocalized(idx, activeSheetLang)}
                           </span>
                           <span className="w-[26px] shrink-0 font-bold text-center tabular-nums">
                             {day.dayNumber}
@@ -1244,7 +1285,7 @@ export function ScheduleSheet({
                               </span>
                               {!readOnly && !week2SundaySecondVal && (
                                 <span className="no-print text-[11px] font-sans text-slate-400 pointer-events-none select-none shrink-0 pr-1">
-                                  Sunday 2nd
+                                  {tb.sunday2nd}
                                 </span>
                               )}
                             </div>
@@ -1290,7 +1331,7 @@ export function ScheduleSheet({
               {schedule.notes}
             </div>
             <p className="text-[14px] font-bold pt-2 text-center">
-              Through the Kingdom of Christ to the Glory of God!
+              {sExp.mottoBottom}
             </p>
           </div>
         </div>

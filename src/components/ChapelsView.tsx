@@ -1,4 +1,6 @@
 import { RotateCcw } from 'lucide-react';
+import { EXTRA_UI_STRINGS, SHEET_EXPORT_STRINGS } from '../i18n/extraStrings';
+import { useI18n } from '../i18n/I18nContext';
 import { ChapelSlot, Priest } from '../types/liturgy';
 
 interface ChapelsViewProps {
@@ -9,15 +11,18 @@ interface ChapelsViewProps {
 }
 
 export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: ChapelsViewProps) {
+  const { language, t } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
+  const sExp = SHEET_EXPORT_STRINGS[language];
   return (
     <div className="max-w-5xl mx-auto space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <h1 className="font-serif text-3xl font-bold text-slate-900">
-            Chapels, Oratories & Assigned Priests
+            {vTxt.chapelsTitle}
           </h1>
           <p className="text-sm text-slate-600 max-w-2xl">
-            Base structure of the Mass Schedule. No priest has a fixed acolyte: only the group rule (Novices or Humanists) is kept, and acolytes rotate weekly and on regenerate.
+            {vTxt.chapelsSubtitle}
           </p>
         </div>
         <button
@@ -26,7 +31,7 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Restore Base Template
+          {t.common.reset}
         </button>
       </div>
 
@@ -34,10 +39,10 @@ export function ChapelsView({ chapels, priests, onUpdateSlot, onResetChapels }: 
         <table className="w-full text-left border-collapse text-sm">
           <thead>
             <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-700">
-              <th className="py-2.5 px-4 w-44">Place</th>
-              <th className="py-2.5 px-3 w-24">Time</th>
-              <th className="py-2.5 px-3">Assigned Priest</th>
-              <th className="py-2.5 px-4 text-right">Assign Acolyte</th>
+              <th className="py-2.5 px-4 w-44">{sExp.place}</th>
+              <th className="py-2.5 px-3 w-24">{sExp.time}</th>
+              <th className="py-2.5 px-3">{sExp.priest}</th>
+              <th className="py-2.5 px-4 text-right">{sExp.acolyte}</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">

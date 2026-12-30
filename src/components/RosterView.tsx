@@ -1,5 +1,7 @@
 import { Plus, RotateCcw, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
+import { useI18n } from '../i18n/I18nContext';
 import { Brother, BrotherGroup, FormationYear } from '../types/liturgy';
 import { canBrotherRead, sortHumanistsForEucharisticHour } from '../utils/schedulerEngine';
 
@@ -34,6 +36,8 @@ export function RosterView({
   onDeleteBrother,
   onResetRoster,
 }: RosterViewProps) {
+  const { language, t } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const [filter, setFilter] = useState<RosterTab>('all');
   const [selectedThuIdx, setSelectedThuIdx] = useState<0 | 1>(0);
   const [search, setSearch] = useState('');
@@ -98,10 +102,10 @@ export function RosterView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <h1 className="font-serif text-3xl font-bold text-slate-900">
-            Official Brothers Roster
+            {vTxt.rosterTitle}
           </h1>
           <p className="text-sm text-slate-600">
-            {noviceCount} Novices (H1/H2) · {humanistCount} Humanists · {preachedCount} preached Eucharistic Hour.
+            {noviceCount} {vTxt.novice} · {humanistCount} {vTxt.humanist} · {preachedCount} {t.schedule.eucharisticHour}
           </p>
         </div>
         <button
@@ -110,7 +114,7 @@ export function RosterView({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Restore Official Roster
+          {t.common.reset}
         </button>
       </div>
 

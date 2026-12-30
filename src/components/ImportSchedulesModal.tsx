@@ -25,6 +25,8 @@ import {
   WeekType,
   WeeklySchedule,
 } from '../types/liturgy';
+import { useI18n } from '../i18n/I18nContext';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import {
   ParsedImportedWeek,
   parseScheduleMatrix,
@@ -107,6 +109,8 @@ export function ImportSchedulesModal({
   existingScheduleIds,
   onImportWeeks,
 }: ImportSchedulesModalProps) {
+  const { language, t } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const [sourceTab, setSourceTab] = useState<ImportSourceTab>('drive');
   const [parsedWeeks, setParsedWeeks] = useState<ParsedImportedWeek[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -685,7 +689,7 @@ export function ImportSchedulesModal({
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <div>
             <h2 id="import-modal-title" className="font-serif text-xl font-bold text-slate-900">
-              Import Past Schedules
+              {vTxt.importTitle}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Select one or multiple files at once from Google Drive, Excel, or your device. Uploaded files are marked so you always know which ones you already imported.
@@ -693,7 +697,7 @@ export function ImportSchedulesModal({
           </div>
           <button
             type="button"
-            aria-label="Close import modal"
+            aria-label={t.common.close}
             onClick={onClose}
             className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
           >

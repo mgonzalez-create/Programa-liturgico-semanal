@@ -25,6 +25,8 @@ import {
   ServiceAdjustment,
   WeeklySchedule,
 } from '../types/liturgy';
+import { useI18n } from '../i18n/I18nContext';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import { formatHomilyDateLabel } from '../utils/liturgicalCalendar';
 import {
   findAssignmentConflict,
@@ -112,6 +114,8 @@ export function PriestsView({
   onSetPriestCohort,
   onUnlockScheduleEdit,
 }: PriestsViewProps) {
+  const { language, t } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const [filter, setFilter] = useState<PriestsFilter>('all');
   const [search, setSearch] = useState('');
   const [name, setName] = useState('');
@@ -384,10 +388,10 @@ export function PriestsView({
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
           <h1 className="font-serif text-3xl font-bold text-slate-900">
-            Official Priests Roster
+            {vTxt.priestsTitle}
           </h1>
           <p className="text-sm text-slate-600">
-            {activeCount} Active · {inactiveCount} Absent · {homilyEligibleCount} eligible for Homily. Manage priest availability, <strong>Acolyte</strong> assignments &amp; ordinary lists, and <strong>Homily</strong> dates.
+            {vTxt.priestsSubtitle} ({activeCount} / {priests.length})
           </p>
         </div>
         <button
@@ -396,7 +400,7 @@ export function PriestsView({
           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          Restore Official Roster
+          {t.common.reset}
         </button>
       </div>
 

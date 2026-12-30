@@ -1,5 +1,7 @@
 import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
+import { useI18n } from '../i18n/I18nContext';
 import { Brother } from '../types/liturgy';
 import { canBrotherRead } from '../utils/schedulerEngine';
 
@@ -18,6 +20,8 @@ export function ReadersView({
   onToggleCanReadEn,
   onToggleCanSing,
 }: ReadersViewProps) {
+  const { language, t } = useI18n();
+  const vTxt = EXTRA_UI_STRINGS[language].views;
   const [search, setSearch] = useState('');
 
   const stripPrefix = (name: string) => name.replace(/^Br\.\s*/i, '').trim();
@@ -197,12 +201,9 @@ export function ReadersView({
     <div className="max-w-6xl mx-auto space-y-6">
       <div className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div className="space-y-1">
-          <h1 className="font-serif text-3xl font-bold text-slate-900">Readers</h1>
+          <h1 className="font-serif text-3xl font-bold text-slate-900">{vTxt.readersTitle}</h1>
           <p className="text-sm text-slate-600">
-            {activeReadersCount} active · {esCount} Spanish (Tue) · {enCount} English ·{' '}
-            {singerCount > 0
-              ? `${singerCount} in Aleluya on Sundays (Sunday 2nd reader *)`
-              : 'Aleluya on Sundays list open (Sunday 2nd reader *)'}
+            {vTxt.readersSubtitle} ({activeReadersCount} {t.common.active.toLowerCase()} · ES: {esCount} · EN: {enCount} · Aleluya: {singerCount})
           </p>
         </div>
 
@@ -212,7 +213,7 @@ export function ReadersView({
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search reader..."
+            placeholder={t.common.search}
             className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-slate-200 rounded-md focus:outline-none focus:border-indigo-600"
           />
         </div>

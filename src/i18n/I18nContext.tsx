@@ -43,7 +43,7 @@ function readInitialDeviceMode(): DeviceViewMode {
 export function I18nProvider({ children }: { children: ReactNode }) {
   const [language, setLanguageState] = useState<AppLanguage>(readInitialLanguage);
   const [deviceMode, setDeviceModeState] = useState<DeviceViewMode>(readInitialDeviceMode);
-  const [viewSchedulesInOwnLanguage, setViewSchedulesInOwnLanguage] = useState<boolean>(false);
+  const [viewSchedulesInOwnLanguage, setViewSchedulesInOwnLanguage] = useState<boolean>(true);
 
   const setLanguage = (lang: AppLanguage) => {
     setLanguageState(lang);
@@ -92,7 +92,7 @@ export function useI18n(): I18nContextValue {
       t: TRANSLATIONS.es,
       deviceMode: 'desktop',
       setDeviceMode: () => {},
-      viewSchedulesInOwnLanguage: false,
+      viewSchedulesInOwnLanguage: true,
       setViewSchedulesInOwnLanguage: () => {},
     };
   }
