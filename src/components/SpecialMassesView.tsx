@@ -76,6 +76,7 @@ import {
   findSpecialMassDayConflict,
   generateSpecialMassSchedule,
   getHumanistGroupSize,
+  getSpecialExcludedNormSet,
   inferSpecialGroupCohort,
   reconcileSpecialMassDayOnGroupChange,
   reconcileSpecialMassOnGroupAcolyteChange,
@@ -158,14 +159,21 @@ interface SpecialMassesViewProps {
   onNotify?: (message: string) => void;
 }
 
-function getDayIndexForMarker(weekdayLabel: string): number {
+function getDayIndexForMarker(weekdayLabel: string, isoDate?: string): number {
+  if (isoDate && /^\d{4}-\d{2}-\d{2}$/.test(isoDate.trim())) {
+    const dt = new Date(`${isoDate.trim()}T12:00:00Z`);
+    if (!Number.isNaN(dt.getTime())) {
+      const dow = dt.getUTCDay(); // 0=Sun..6=Sat -> 0=Mon..6=Sun
+      return dow === 0 ? 6 : dow - 1;
+    }
+  }
   const lower = weekdayLabel.trim().toLowerCase();
-  if (lower.startsWith('mon')) return 0;
-  if (lower.startsWith('tue')) return 1;
-  if (lower.startsWith('wed')) return 2;
-  if (lower.startsWith('thu')) return 3;
-  if (lower.startsWith('fri')) return 4;
-  if (lower.startsWith('sat')) return 5;
+  if (lower.startsWith('mon') || lower.startsWith('lun') || lower.startsWith('pon') || lower.startsWith('seg')) return 0;
+  if (lower.startsWith('tue') || lower.startsWith('mar') || lower.startsWith('wto') || lower.startsWith('ter')) return 1;
+  if (lower.startsWith('wed') || lower.startsWith('mié') || lower.startsWith('mie') || lower.startsWith('śro') || lower.startsWith('qua') || lower.startsWith('mer')) return 2;
+  if (lower.startsWith('thu') || lower.startsWith('jue') || lower.startsWith('czw') || lower.startsWith('qui') || lower.startsWith('jeu')) return 3;
+  if (lower.startsWith('fri') || lower.startsWith('vie') || lower.startsWith('pią') || lower.startsWith('sex') || lower.startsWith('ven')) return 4;
+  if (lower.startsWith('sat') || lower.startsWith('sáb') || lower.startsWith('sab') || lower.startsWith('sob') || lower.startsWith('sam')) return 5;
   return 6;
 }
 
@@ -240,7 +248,10 @@ export function SpecialMassesView({
   onGuestSaveDesignCheckpoint,
   onNotify,
 }: SpecialMassesViewProps) {
-  const { language, t } = useI18n();
+  const { language, t, deviceMode } = useI18n();
+  const isPhoneMode = deviceMode === 'phone';
+  const isTabletMode = deviceMode === 'tablet';
+  const isCompactMode = isPhoneMode || isTabletMode;
   const sExp = SHEET_EXPORT_STRINGS[language];
   const vTxt = EXTRA_UI_STRINGS[language].views;
   const tb = EXTRA_UI_STRINGS[language].sheetToolbar;
@@ -955,6 +966,12 @@ export function SpecialMassesView({
     setNewTabDayIsos([]);
   };
 
+  const toCanonSelectVal = (raw: string): string => {
+    const clean = raw.trim();
+    if (!clean) return '';
+    return resolveCanonicalBrotherName(clean, effectiveBrothers) ?? clean;
+  };
+
   const getEligibleOptionsForDay = (
     schedule: SpecialMassSchedule,
     day: SpecialMassDay,
@@ -962,12 +979,10 @@ export function SpecialMassesView({
     currentValue: string,
     markerDayIdx?: number,
   ) => {
-    const currentCanon = currentValue
-      ? resolveCanonicalBrotherName(currentValue, effectiveBrothers) ?? currentValue
-      : '';
+    const currentCanon = toCanonSelectVal(currentValue);
     const currentNorm = normalizeLiturgyName(currentCanon);
 
-    return activeBrothers
+    const opts = activeBrothers
       .map((b) => {
         const conflict =
           normalizeLiturgyName(b.name) === currentNorm
@@ -993,8 +1008,35 @@ export function SpecialMassesView({
           allowSpecialOverride && conflict
             ? `${baseLabel} (⚠ regla)`
             : baseLabel;
-        return { brother: b, label };
+        return { brother: b, value: b.name, label };
       });
+
+    if (
+      currentCanon &&
+      !opts.some((o) => normalizeLiturgyName(o.value) === currentNorm)
+    ) {
+      const sheet = formatSheetName(currentCanon);
+      const baseLabel =
+        markerDayIdx !== undefined
+          ? formatReaderDisplayLabel(sheet, markerDayIdx)
+          : sheet;
+      opts.unshift({
+        brother: {
+          id: `fallback-${currentNorm}`,
+          name: currentCanon,
+          group: 'humanist',
+          year: 'H1',
+          size: null,
+          active: false,
+          excludeFromAcolyte: false,
+          canSing: false,
+        },
+        value: currentCanon,
+        label: `${baseLabel} (⚠ revisar)`,
+      });
+    }
+
+    return opts;
   };
 
   const updateDayField = (
@@ -1098,33 +1140,61 @@ export function SpecialMassesView({
       newGroupCohort === 'novice' ? `G${idx} Novicios` : `G${idx} Humanistas`;
     const cleanLabel = newGroupLabel.trim() || defaultLabel;
 
-    // Pick 2 valid acolytes for the new group automatically while preserving existing groups/days
-    const candidates = activeBrothers.filter((b) => b.group === newGroupCohort);
+    // Pick 2 valid, non-excluded acolytes for the new group automatically while preserving existing groups/days
+    const excludedSet = getSpecialExcludedNormSet(effectiveBrothers, effectiveRules);
+    const usedInOtherGroups = new Set<string>();
+    for (const g of activeSchedule.groups) {
+      for (const a of g.acolytes) {
+        const n = normalizeLiturgyName(resolveCanonicalBrotherName(a, effectiveBrothers) ?? a);
+        if (n) usedInOtherGroups.add(n);
+      }
+    }
+    const eligibleCandidates = activeBrothers.filter(
+      (b) => b.group === newGroupCohort && !excludedSet.has(normalizeLiturgyName(b.name)),
+    );
+    const candidates =
+      eligibleCandidates.length >= 2
+        ? eligibleCandidates
+        : activeBrothers.filter((b) => b.group === newGroupCohort);
+    const unusedCandidates = candidates.filter(
+      (b) => !usedInOtherGroups.has(normalizeLiturgyName(b.name)),
+    );
+    const pickPool = unusedCandidates.length >= 2 ? unusedCandidates : candidates;
+
     let pair: [string, string] = ['', ''];
     if (newGroupCohort === 'novice') {
-      const h1 = candidates.find((b) => b.year === 'H1');
-      const h2 = candidates.find((b) => b.year === 'H2');
+      const h1 = pickPool.find((b) => b.year === 'H1') ?? candidates.find((b) => b.year === 'H1');
+      const h2 = pickPool.find((b) => b.year === 'H2') ?? candidates.find((b) => b.year === 'H2');
       if (h1 && h2) {
         pair = [h1.name, h2.name];
-      } else if (candidates.length >= 2) {
-        pair = [candidates[0].name, candidates[1].name];
+      } else if (pickPool.length >= 2) {
+        pair = [pickPool[0].name, pickPool[1].name];
       }
     } else {
-      const bySize = new Map<number, typeof candidates>();
-      for (const b of candidates) {
-        if (b.size === null) continue;
-        const arr = bySize.get(b.size) ?? [];
-        arr.push(b);
-        bySize.set(b.size, arr);
-      }
-      for (const [, list] of bySize) {
-        if (list.length >= 2) {
-          pair = [list[0].name, list[1].name];
-          break;
+      const buildBuckets = (src: typeof candidates) => {
+        const bySize = new Map<number, typeof candidates>();
+        for (const b of src) {
+          if (b.size === null) continue;
+          const arr = bySize.get(b.size) ?? [];
+          arr.push(b);
+          bySize.set(b.size, arr);
         }
-      }
-      if (!pair[0] && candidates.length >= 2) {
-        pair = [candidates[0].name, candidates[1].name];
+        return Array.from(bySize.values());
+      };
+      const eligibleBuckets = buildBuckets(candidates);
+      const tripleSizeSet = new Set(
+        eligibleBuckets.filter((l) => l.length >= 3).map((l) => l[0]?.size),
+      );
+      const unusedBuckets = buildBuckets(pickPool);
+      const preferred =
+        unusedBuckets.find((l) => l.length >= 2 && tripleSizeSet.has(l[0]?.size)) ??
+        unusedBuckets.find((l) => l.length >= 2) ??
+        eligibleBuckets.find((l) => l.length >= 3) ??
+        eligibleBuckets.find((l) => l.length >= 2);
+      if (preferred) {
+        pair = [preferred[0].name, preferred[1].name];
+      } else if (pickPool.length >= 2) {
+        pair = [pickPool[0].name, pickPool[1].name];
       }
     }
 
@@ -1466,7 +1536,15 @@ export function SpecialMassesView({
         </div>
 
         {rootViewMode === 'folders' ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div
+            className={
+              isPhoneMode
+                ? 'grid grid-cols-1 gap-3'
+                : isTabletMode
+                  ? 'grid grid-cols-2 gap-3.5'
+                  : 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4'
+            }
+          >
             {folders.map((folder) => {
               const items = schedules.filter((s) => s.folderId === folder.id);
               const latest = [...items].sort((a, b) =>
@@ -1712,9 +1790,11 @@ export function SpecialMassesView({
 
       <div
         className={
-          sidebarOpen && activeSchedule
-            ? 'grid grid-cols-1 xl:grid-cols-[296px_minmax(0,1fr)_304px] gap-5 items-start'
-            : 'grid grid-cols-1 xl:grid-cols-[316px_minmax(0,1fr)] gap-6 items-start'
+          isCompactMode
+            ? 'grid grid-cols-1 gap-4 items-start'
+            : sidebarOpen && activeSchedule
+              ? 'grid grid-cols-1 xl:grid-cols-[296px_minmax(0,1fr)_304px] gap-5 items-start'
+              : 'grid grid-cols-1 xl:grid-cols-[316px_minmax(0,1fr)] gap-6 items-start'
         }
       >
         {/* Left Rail: Folders, Documents, Group Config & Validation */}
@@ -2296,21 +2376,34 @@ export function SpecialMassesView({
                         )}
                       </div>
                     )}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    <div className={`grid gap-1.5 ${isPhoneMode ? 'grid-cols-1' : 'grid-cols-2'}`}>
                       {([0, 1] as const).map((slotIdx) => {
                         const opts = eligibleForSlot(slotIdx);
+                        const rawVal = grp.acolytes[slotIdx] ?? '';
+                        const canonVal = toCanonSelectVal(rawVal);
+                        const hasMatchingOpt =
+                          !canonVal ||
+                          opts.some(
+                            (b) =>
+                              normalizeLiturgyName(b.name) === normalizeLiturgyName(canonVal),
+                          );
                         return (
                           <select
                             key={slotIdx}
                             aria-label={`${grp.label} Acólito ${slotIdx + 1}`}
                             disabled={isReadOnly}
-                            value={grp.acolytes[slotIdx]}
+                            value={canonVal}
                             onChange={(e) =>
                               handleGroupAcolyteChange(grp.id, slotIdx, e.target.value)
                             }
                             className="w-full bg-white border border-slate-200 rounded px-2 py-1 text-xs text-slate-900 focus:outline-none focus:border-indigo-600 disabled:bg-slate-100 disabled:text-slate-500"
                           >
                             <option value="">— Acólito {slotIdx + 1} —</option>
+                            {!hasMatchingOpt && canonVal && (
+                              <option value={canonVal}>
+                                {formatSheetName(canonVal)} (⚠ revisar)
+                              </option>
+                            )}
                             {opts.map((b) => (
                               <option key={b.id} value={b.name}>
                                 {b.group === 'humanist' && b.size !== null
@@ -3610,7 +3703,7 @@ export function SpecialMassesView({
                           <select
                             aria-label="Cross-Bearer"
                             disabled={isReadOnly}
-                            value={focusedDay.crossBearer}
+                            value={toCanonSelectVal(focusedDay.crossBearer)}
                             onChange={(e) =>
                               handleAssignDayRole(
                                 focusedDay,
@@ -3635,7 +3728,7 @@ export function SpecialMassesView({
                               'crossBearer',
                               focusedDay.crossBearer,
                             ).map((opt) => (
-                              <option key={opt.brother.id} value={opt.brother.name}>
+                              <option key={opt.value} value={opt.value}>
                                 {opt.label}
                               </option>
                             ))}
@@ -3651,7 +3744,7 @@ export function SpecialMassesView({
                               ? formatSheetName(
                                   resolveCanonicalBrotherName(
                                     focusedDay.crossBearer,
-                                    brothers,
+                                    effectiveBrothers,
                                   ) ?? focusedDay.crossBearer,
                                 )
                               : ''}
@@ -3694,7 +3787,7 @@ export function SpecialMassesView({
                           <select
                             aria-label="Thurifer"
                             disabled={isReadOnly}
-                            value={focusedDay.thurifer}
+                            value={toCanonSelectVal(focusedDay.thurifer)}
                             onChange={(e) =>
                               handleAssignDayRole(
                                 focusedDay,
@@ -3719,7 +3812,7 @@ export function SpecialMassesView({
                               'thurifer',
                               focusedDay.thurifer,
                             ).map((opt) => (
-                              <option key={opt.brother.id} value={opt.brother.name}>
+                              <option key={opt.value} value={opt.value}>
                                 {opt.label}
                               </option>
                             ))}
@@ -3735,7 +3828,7 @@ export function SpecialMassesView({
                               ? formatSheetName(
                                   resolveCanonicalBrotherName(
                                     focusedDay.thurifer,
-                                    brothers,
+                                    effectiveBrothers,
                                   ) ?? focusedDay.thurifer,
                                 )
                               : ''}
@@ -3771,7 +3864,7 @@ export function SpecialMassesView({
                         <select
                           aria-label="Gifts 1"
                           disabled={isReadOnly}
-                          value={focusedDay.gifts[0]}
+                          value={toCanonSelectVal(focusedDay.gifts[0])}
                           onChange={(e) =>
                             handleAssignDayRole(focusedDay, 'gift0', e.target.value)
                           }
@@ -3792,7 +3885,7 @@ export function SpecialMassesView({
                             'gift0',
                             focusedDay.gifts[0],
                           ).map((opt) => (
-                            <option key={opt.brother.id} value={opt.brother.name}>
+                            <option key={opt.value} value={opt.value}>
                               {opt.label}
                             </option>
                           ))}
@@ -3808,7 +3901,7 @@ export function SpecialMassesView({
                             ? formatSheetName(
                                 resolveCanonicalBrotherName(
                                   focusedDay.gifts[0],
-                                  brothers,
+                                  effectiveBrothers,
                                 ) ?? focusedDay.gifts[0],
                               )
                             : ''}
@@ -3821,7 +3914,7 @@ export function SpecialMassesView({
                         <select
                           aria-label="Gifts 2"
                           disabled={isReadOnly}
-                          value={focusedDay.gifts[1]}
+                          value={toCanonSelectVal(focusedDay.gifts[1])}
                           onChange={(e) =>
                             handleAssignDayRole(focusedDay, 'gift1', e.target.value)
                           }
@@ -3842,7 +3935,7 @@ export function SpecialMassesView({
                             'gift1',
                             focusedDay.gifts[1],
                           ).map((opt) => (
-                            <option key={opt.brother.id} value={opt.brother.name}>
+                            <option key={opt.value} value={opt.value}>
                               {opt.label}
                             </option>
                           ))}
@@ -3858,7 +3951,7 @@ export function SpecialMassesView({
                             ? formatSheetName(
                                 resolveCanonicalBrotherName(
                                   focusedDay.gifts[1],
-                                  brothers,
+                                  effectiveBrothers,
                                 ) ?? focusedDay.gifts[1],
                               )
                             : ''}
@@ -3929,7 +4022,7 @@ export function SpecialMassesView({
                   >
                     {visibleDays.map((day) => {
                       const isFocused = focusedDay?.isoDate === day.isoDate;
-                      const markerIdx = getDayIndexForMarker(day.weekdayLabel);
+                      const markerIdx = getDayIndexForMarker(day.weekdayLabel, day.isoDate);
                       const opts1 = getEligibleOptionsForDay(
                         activeSchedule,
                         day,
@@ -3995,7 +4088,7 @@ export function SpecialMassesView({
                                 <select
                                   aria-label={`Reader ${day.weekdayLabel} ${day.dayNumber}`}
                                   disabled={isReadOnly}
-                                  value={day.reader1}
+                                  value={toCanonSelectVal(day.reader1)}
                                   onChange={(e) =>
                                     handleAssignDayRole(day, 'reader1', e.target.value)
                                   }
@@ -4012,8 +4105,8 @@ export function SpecialMassesView({
                                   <option value=""> </option>
                                   {opts1.map((opt) => (
                                     <option
-                                      key={opt.brother.id}
-                                      value={opt.brother.name}
+                                      key={opt.value}
+                                      value={opt.value}
                                     >
                                       {opt.label}
                                     </option>
@@ -4031,7 +4124,7 @@ export function SpecialMassesView({
                                         formatSheetName(
                                           resolveCanonicalBrotherName(
                                             day.reader1,
-                                            brothers,
+                                            effectiveBrothers,
                                           ) ?? day.reader1,
                                         ),
                                         markerIdx,
@@ -4063,7 +4156,7 @@ export function SpecialMassesView({
                                   <select
                                     aria-label={`Reader 2 ${day.weekdayLabel} ${day.dayNumber}`}
                                     disabled={isReadOnly}
-                                    value={day.reader2}
+                                    value={toCanonSelectVal(day.reader2)}
                                     onChange={(e) =>
                                       handleAssignDayRole(day, 'reader2', e.target.value)
                                     }
@@ -4080,8 +4173,8 @@ export function SpecialMassesView({
                                     <option value=""> </option>
                                     {opts2.map((opt) => (
                                       <option
-                                        key={opt.brother.id}
-                                        value={opt.brother.name}
+                                        key={opt.value}
+                                        value={opt.value}
                                       >
                                         {opt.label}
                                       </option>
@@ -4098,7 +4191,7 @@ export function SpecialMassesView({
                                       ? formatSheetName(
                                           resolveCanonicalBrotherName(
                                             day.reader2,
-                                            brothers,
+                                            effectiveBrothers,
                                           ) ?? day.reader2,
                                         )
                                       : ''}
@@ -4117,7 +4210,13 @@ export function SpecialMassesView({
               const twoColumnBlock = (
                 <div
                   onClick={() => setSelectedElement('table')}
-                  className={`grid grid-cols-12 gap-8 pt-3 items-start ${tableWeightCls} ${tableItalicCls} ${tableUnderlineCls}`}
+                  className={`${
+                    isPhoneMode
+                      ? 'flex flex-col gap-5 pt-3'
+                      : isTabletMode
+                        ? 'grid grid-cols-12 gap-5 pt-3 items-start'
+                        : 'grid grid-cols-12 gap-8 pt-3 items-start'
+                  } ${tableWeightCls} ${tableItalicCls} ${tableUnderlineCls}`}
                   style={{ fontSize: `${tableTextSize}px`, fontFamily: bodyFontCss, color: tableTextColor }}
                 >
                   {activeDesign.swapColumns
@@ -4148,6 +4247,7 @@ export function SpecialMassesView({
                     >
                       {sExp.dailyAssignmentsTitle}
                     </div>
+                    <div className="overflow-x-auto">
                     <table
                       className={`w-full border-collapse leading-snug ${tableAlignCls} ${tableWeightCls} ${tableItalicCls} ${tableUnderlineCls} ${
                         activeDesign.showMatrixBorder ? 'border' : ''
@@ -4181,7 +4281,7 @@ export function SpecialMassesView({
                           const fmtDayBro = (raw: string) =>
                             raw.trim()
                               ? formatSheetName(
-                                  resolveCanonicalBrotherName(raw, brothers) ?? raw,
+                                  resolveCanonicalBrotherName(raw, effectiveBrothers) ?? raw,
                                 )
                               : '';
                           const g0Opts = getEligibleOptionsForDay(
@@ -4243,7 +4343,7 @@ export function SpecialMassesView({
                                   .filter(Boolean)
                                   .map((a) =>
                                     formatSheetName(
-                                      resolveCanonicalBrotherName(a, brothers) ?? a,
+                                      resolveCanonicalBrotherName(a, effectiveBrothers) ?? a,
                                     ),
                                   )
                                   .join(' · ') || '—'}
@@ -4253,7 +4353,7 @@ export function SpecialMassesView({
                                   <select
                                     aria-label={`Gifts 1 ${day.isoDate}`}
                                     disabled={isReadOnly}
-                                    value={day.gifts[0]}
+                                    value={toCanonSelectVal(day.gifts[0])}
                                     onChange={(e) =>
                                       handleAssignDayRole(day, 'gift0', e.target.value)
                                     }
@@ -4267,8 +4367,8 @@ export function SpecialMassesView({
                                     <option value="">—</option>
                                     {g0Opts.map((opt) => (
                                       <option
-                                        key={opt.brother.id}
-                                        value={opt.brother.name}
+                                        key={opt.value}
+                                        value={opt.value}
                                       >
                                         {opt.label}
                                       </option>
@@ -4277,7 +4377,7 @@ export function SpecialMassesView({
                                   <select
                                     aria-label={`Gifts 2 ${day.isoDate}`}
                                     disabled={isReadOnly}
-                                    value={day.gifts[1]}
+                                    value={toCanonSelectVal(day.gifts[1])}
                                     onChange={(e) =>
                                       handleAssignDayRole(day, 'gift1', e.target.value)
                                     }
@@ -4291,8 +4391,8 @@ export function SpecialMassesView({
                                     <option value="">—</option>
                                     {g1Opts.map((opt) => (
                                       <option
-                                        key={opt.brother.id}
-                                        value={opt.brother.name}
+                                        key={opt.value}
+                                        value={opt.value}
                                       >
                                         {opt.label}
                                       </option>
@@ -4309,7 +4409,7 @@ export function SpecialMassesView({
                                   <select
                                     aria-label={`Cross-Bearer ${day.isoDate}`}
                                     disabled={isReadOnly}
-                                    value={day.crossBearer}
+                                    value={toCanonSelectVal(day.crossBearer)}
                                     onChange={(e) =>
                                       handleAssignDayRole(
                                         day,
@@ -4327,8 +4427,8 @@ export function SpecialMassesView({
                                     <option value="">Cross: —</option>
                                     {cbOpts.map((opt) => (
                                       <option
-                                        key={opt.brother.id}
-                                        value={opt.brother.name}
+                                        key={opt.value}
+                                        value={opt.value}
                                       >
                                         CB: {opt.label}
                                       </option>
@@ -4337,7 +4437,7 @@ export function SpecialMassesView({
                                   <select
                                     aria-label={`Thurifer ${day.isoDate}`}
                                     disabled={isReadOnly}
-                                    value={day.thurifer}
+                                    value={toCanonSelectVal(day.thurifer)}
                                     onChange={(e) =>
                                       handleAssignDayRole(
                                         day,
@@ -4355,8 +4455,8 @@ export function SpecialMassesView({
                                     <option value="">Thur: —</option>
                                     {thOpts.map((opt) => (
                                       <option
-                                        key={opt.brother.id}
-                                        value={opt.brother.name}
+                                        key={opt.value}
+                                        value={opt.value}
                                       >
                                         Th: {opt.label}
                                       </option>
@@ -4377,6 +4477,7 @@ export function SpecialMassesView({
                         })}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 ) : null;
 

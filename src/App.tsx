@@ -696,6 +696,7 @@ export default function App() {
   const pTxt = EXTRA_UI_STRINGS[language].panel;
   const sExpApp = SHEET_EXPORT_STRINGS[language];
   const vTxt = EXTRA_UI_STRINGS[language].views;
+  const navGroupTxt = EXTRA_UI_STRINGS[language].navGroups;
   const isCompactPreview = deviceMode === 'phone' || deviceMode === 'tablet';
   const [schedulePanelOpen, setSchedulePanelOpen] = useState<boolean>(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
@@ -2912,7 +2913,7 @@ export default function App() {
               Weekly Liturgical Ordo
             </button>
 
-            {/* Zone 3 (right controls, stays on row 1 in compact modes) */}
+            {/* Zone 3 (right controls, stays accessible across phone, tablet, and desktop) */}
             <div
               className={`flex items-center gap-2 shrink-0 flex-wrap ${
                 isCompactPreview ? 'order-2' : 'order-2 xl:order-3'
@@ -2922,12 +2923,10 @@ export default function App() {
               <LanguageSelector compact={deviceMode === 'phone'} />
               {isGuestMode ? (
                 <>
-                  {!isCompactPreview && (
-                    <span className="hidden 2xl:inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 whitespace-nowrap">
-                      <Palette className="w-3 h-3" />
-                      {t.auth.guestBadge}
-                    </span>
-                  )}
+                  <span className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 whitespace-nowrap">
+                    <Palette className="w-3 h-3 shrink-0" />
+                    {t.auth.guestBadge}
+                  </span>
                   <button
                     type="button"
                     onClick={handleSacristyLogout}
@@ -2941,56 +2940,118 @@ export default function App() {
                   <button
                     type="button"
                     onClick={handleSacristyLogout}
+                    title={t.auth.signOut}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
                   >
-                    <LogOut className="w-3.5 h-3.5" />
-                    <span className={deviceMode === 'phone' ? 'sr-only' : ''}>
-                      {t.auth.signOut}
-                    </span>
+                    <LogOut className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t.auth.signOut}</span>
                   </button>
                 )
               )}
             </div>
 
-            {/* Zone 2: single-line scrollable nav links */}
-            <nav
-              className={`flex items-center gap-4 lg:gap-5 text-sm font-medium overflow-x-auto pb-0.5 ${
-                isCompactPreview
-                  ? 'order-3 w-full border-t border-slate-100 pt-2'
-                  : 'order-3 xl:order-2 w-full xl:w-auto xl:flex-1 xl:justify-center border-t xl:border-t-0 border-slate-100 pt-2 xl:pt-0'
-              }`}
-            >
-              {(
-                [
-                  { id: 'calendar', label: t.nav.calendar },
-                  { id: 'special_masses', label: t.nav.special_masses },
-                  { id: 'lc_calendar', label: t.nav.lc_calendar },
-                  { id: 'liturgy_guide', label: t.nav.liturgy_guide },
-                  { id: 'readers', label: t.nav.readers },
-                  { id: 'rules', label: t.nav.rules },
-                  { id: 'roster', label: t.nav.roster },
-                  { id: 'priests', label: t.nav.priests },
-                  { id: 'chapels', label: t.nav.chapels },
-                  { id: 'statistics', label: t.nav.statistics },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(tab.id);
-                    setMobileDrawerOpen(false);
-                  }}
-                  className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 text-xs lg:text-sm ${
-                    activeTab === tab.id
-                      ? 'border-indigo-700 text-indigo-800 font-semibold'
-                      : 'border-transparent text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </nav>
+            {/* Zone 2: Simplified 3-group primary navigation */}
+            {(() => {
+              const navGroups = [
+                {
+                  id: 'schedules' as const,
+                  label: navGroupTxt.schedules,
+                  items: [
+                    { id: 'calendar' as const, label: t.nav.calendar },
+                    { id: 'special_masses' as const, label: t.nav.special_masses },
+                  ],
+                },
+                {
+                  id: 'reference' as const,
+                  label: navGroupTxt.reference,
+                  items: [
+                    { id: 'lc_calendar' as const, label: t.nav.lc_calendar },
+                    { id: 'liturgy_guide' as const, label: t.nav.liturgy_guide },
+                  ],
+                },
+                {
+                  id: 'setup' as const,
+                  label: navGroupTxt.setup,
+                  items: [
+                    { id: 'roster' as const, label: t.nav.roster },
+                    { id: 'priests' as const, label: t.nav.priests },
+                    { id: 'readers' as const, label: t.nav.readers },
+                    { id: 'chapels' as const, label: t.nav.chapels },
+                    { id: 'rules' as const, label: t.nav.rules },
+                    { id: 'statistics' as const, label: t.nav.statistics },
+                  ],
+                },
+              ];
+              const currentGroup =
+                navGroups.find((g) => g.items.some((item) => item.id === activeTab)) ??
+                navGroups[0];
+
+              return (
+                <>
+                  <nav
+                    aria-label="Primary navigation"
+                    className={`flex items-center gap-1.5 ${
+                      isCompactPreview
+                        ? 'order-3 w-full border-t border-slate-100 pt-2'
+                        : 'order-3 xl:order-2 w-full xl:w-auto xl:flex-1 xl:justify-center border-t xl:border-t-0 border-slate-100 pt-2 xl:pt-0'
+                    }`}
+                  >
+                    {navGroups.map((group) => {
+                      const isActiveGroup = currentGroup.id === group.id;
+                      return (
+                        <button
+                          key={group.id}
+                          type="button"
+                          onClick={() => {
+                            if (!isActiveGroup) {
+                              setActiveTab(group.items[0].id);
+                            }
+                            setMobileDrawerOpen(false);
+                          }}
+                          className={`px-3 py-1.5 rounded-md text-xs lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                            isActiveGroup
+                              ? 'bg-indigo-700 text-white shadow-xs font-semibold'
+                              : 'text-slate-700 bg-slate-100/80 hover:bg-slate-200/70 hover:text-slate-900'
+                          }`}
+                        >
+                          {group.label}
+                        </button>
+                      );
+                    })}
+                  </nav>
+
+                  {/* Calm wrapping sub-navigation strip for active group */}
+                  <div
+                    role="tablist"
+                    aria-label={currentGroup.label}
+                    className="order-4 w-full border-t border-slate-100 pt-2 flex flex-wrap items-center gap-1.5"
+                  >
+                    {currentGroup.items.map((tab) => {
+                      const isCurrent = activeTab === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isCurrent}
+                          onClick={() => {
+                            setActiveTab(tab.id);
+                            setMobileDrawerOpen(false);
+                          }}
+                          className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                            isCurrent
+                              ? 'bg-indigo-50 text-indigo-800 border-indigo-200 font-semibold'
+                              : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </header>
 
@@ -3045,15 +3106,14 @@ export default function App() {
                   ) : (
                     <PanelLeftOpen className="w-3.5 h-3.5" />
                   )}
-                  <span className="hidden sm:inline">
-                    {!isCompactPreview && schedulePanelOpen
+                  <span>
+                    {(!isCompactPreview && schedulePanelOpen) || mobileDrawerOpen
                       ? t.common.hidePanel
                       : t.common.openPanel}
                   </span>
-                  <span className="sm:hidden">{t.common.panel}</span>
                 </button>
 
-                <div className="flex items-center gap-1 overflow-x-auto flex-1 min-w-0">
+                <div className="flex flex-wrap items-center gap-1 flex-1 min-w-0">
                   {(
                     [
                       { id: 'week', label: t.schedule.tabs.week },

@@ -668,7 +668,13 @@ export function findAssignmentConflict(
   const clean = brotherName.trim();
   if (!clean) return null;
 
-  const norm = normalizeText(clean);
+  const toCanonicalNorm = (raw: string): string => {
+    const c = raw.trim();
+    if (!c) return '';
+    const canon = resolveCanonicalBrotherName(c, brothers);
+    return normalizeText(canon ?? c);
+  };
+  const norm = toCanonicalNorm(clean);
   const canonicalName = resolveCanonicalBrotherName(clean, brothers);
   const selectedBrother =
     brothers.find((b) => normalizeText(b.name) === norm) ??
@@ -714,14 +720,14 @@ export function findAssignmentConflict(
       if (
         target.dayIndex === 7 &&
         schedule.readers?.[6]?.trim() &&
-        normalizeText(schedule.readers[6]) === norm
+        toCanonicalNorm(schedule.readers[6]) === norm
       ) {
         return `No permitido: ${clean} ya es el primer lector del domingo.`;
       }
       if (
         target.dayIndex === 6 &&
         schedule.readers?.[7]?.trim() &&
-        normalizeText(schedule.readers[7]) === norm
+        toCanonicalNorm(schedule.readers[7]) === norm
       ) {
         return `No permitido: ${clean} ya es el segundo lector (*) del domingo.`;
       }
@@ -738,14 +744,14 @@ export function findAssignmentConflict(
       if (
         target.dayIndex === 7 &&
         schedule.prayersOfTheFaithful?.[6]?.trim() &&
-        normalizeText(schedule.prayersOfTheFaithful[6]) === norm
+        toCanonicalNorm(schedule.prayersOfTheFaithful[6]) === norm
       ) {
         return `No permitido: ${clean} ya es el primer lector del domingo de la segunda semana.`;
       }
       if (
         target.dayIndex === 6 &&
         schedule.prayersOfTheFaithful?.[7]?.trim() &&
-        normalizeText(schedule.prayersOfTheFaithful[7]) === norm
+        toCanonicalNorm(schedule.prayersOfTheFaithful[7]) === norm
       ) {
         return `No permitido: ${clean} ya es el segundo lector del domingo de la segunda semana.`;
       }
@@ -839,7 +845,7 @@ export function findAssignmentConflict(
     const dupDays: string[] = [];
     (schedule.prayersOfTheFaithful ?? []).forEach((n, dIdx) => {
       if (dIdx === target.dayIndex) return;
-      if (n.trim() && normalizeText(n) === norm) {
+      if (n.trim() && toCanonicalNorm(n) === norm) {
         dupDays.push(READER_DAY_LABELS[dIdx] ?? `Día ${dIdx + 1}`);
       }
     });
@@ -853,7 +859,7 @@ export function findAssignmentConflict(
     if (norm === 't.b.d.') return null;
     const otherIdx = target.index === 0 ? 1 : 0;
     const otherVal = schedule.eucharisticHour?.[otherIdx] ?? '';
-    if (otherVal.trim() && normalizeText(otherVal) === norm) {
+    if (otherVal.trim() && toCanonicalNorm(otherVal) === norm) {
       return `No permitido: ${clean} ya está asignado en el otro jueves de Eucharistic Hour.`;
     }
     return null;
@@ -891,7 +897,7 @@ export function findAssignmentConflict(
   const acolyteMatches: string[] = [];
   for (const row of schedule.massSchedule) {
     if (target.section === 'acolyte' && row.slotId === target.slotId) continue;
-    if (row.acolyte.trim() && normalizeText(row.acolyte) === norm) {
+    if (row.acolyte.trim() && toCanonicalNorm(row.acolyte) === norm) {
       acolyteMatches.push(`${row.place.trim() || 'Oratory'} (${row.time.trim()})`);
     }
   }
@@ -903,14 +909,14 @@ export function findAssignmentConflict(
   ];
   for (const item of altarPairs) {
     if (target.section === 'altarServer' && target.field === item.field) continue;
-    if (item.value.trim() && normalizeText(item.value) === norm) {
+    if (item.value.trim() && toCanonicalNorm(item.value) === norm) {
       acolyteMatches.push(item.label);
     }
   }
 
   schedule.gifts.forEach((giftName, idx) => {
     if (target.section === 'gifts' && target.index === idx) return;
-    if (giftName.trim() && normalizeText(giftName) === norm) {
+    if (giftName.trim() && toCanonicalNorm(giftName) === norm) {
       acolyteMatches.push(`Gifts ${idx + 1}`);
     }
   });
@@ -919,7 +925,7 @@ export function findAssignmentConflict(
   const readerMatches: string[] = [];
   (schedule.readers ?? []).forEach((rName, dayIdx) => {
     if (target.section === 'reader' && target.dayIndex === dayIdx) return;
-    if (rName.trim() && normalizeText(rName) === norm) {
+    if (rName.trim() && toCanonicalNorm(rName) === norm) {
       readerMatches.push(`Readers (${READER_DAY_LABELS[dayIdx] ?? `Día ${dayIdx + 1}`})`);
     }
   });
@@ -933,15 +939,15 @@ export function findAssignmentConflict(
       // and avoid consecutive days (gap === 1) whenever a separated-day option exists.
       const assignedReadersNorm = new Set(
         (schedule.readers ?? [])
-          .map((r, dIdx) => (dIdx === target.dayIndex ? '' : normalizeText(r)))
+          .map((r, dIdx) => (dIdx === target.dayIndex ? '' : toCanonicalNorm(r)))
           .filter(Boolean),
       );
       const busyAcolytesNorm = new Set<string>();
-      schedule.massSchedule.forEach((m) => m.acolyte.trim() && busyAcolytesNorm.add(normalizeText(m.acolyte)));
-      if (schedule.altarServers.server1.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.server1));
-      if (schedule.altarServers.server2.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.server2));
-      if (schedule.altarServers.thurifer.trim()) busyAcolytesNorm.add(normalizeText(schedule.altarServers.thurifer));
-      schedule.gifts.forEach((g) => g.trim() && busyAcolytesNorm.add(normalizeText(g)));
+      schedule.massSchedule.forEach((m) => m.acolyte.trim() && busyAcolytesNorm.add(toCanonicalNorm(m.acolyte)));
+      if (schedule.altarServers.server1.trim()) busyAcolytesNorm.add(toCanonicalNorm(schedule.altarServers.server1));
+      if (schedule.altarServers.server2.trim()) busyAcolytesNorm.add(toCanonicalNorm(schedule.altarServers.server2));
+      if (schedule.altarServers.thurifer.trim()) busyAcolytesNorm.add(toCanonicalNorm(schedule.altarServers.thurifer));
+      schedule.gifts.forEach((g) => g.trim() && busyAcolytesNorm.add(toCanonicalNorm(g)));
 
       const eligibleNonAcolytes = brothers.filter(
         (b) =>
@@ -3492,7 +3498,8 @@ export function validateSchedule(
   if (
     schedule.prayersOfTheFaithful?.[6]?.trim() &&
     schedule.prayersOfTheFaithful?.[7]?.trim() &&
-    normalizeText(schedule.prayersOfTheFaithful[6]) === normalizeText(schedule.prayersOfTheFaithful[7])
+    normalizeText(resolveBrother(schedule.prayersOfTheFaithful[6])?.name ?? schedule.prayersOfTheFaithful[6]) ===
+      normalizeText(resolveBrother(schedule.prayersOfTheFaithful[7])?.name ?? schedule.prayersOfTheFaithful[7])
   ) {
     violations.push({
       id: 'v-next-reader-sunday-same',
@@ -3559,7 +3566,8 @@ export function validateSchedule(
   if (
     readersList[6].trim() &&
     readersList[7].trim() &&
-    normalizeText(readersList[6]) === normalizeText(readersList[7])
+    normalizeText(resolveBrother(readersList[6])?.name ?? readersList[6]) ===
+      normalizeText(resolveBrother(readersList[7])?.name ?? readersList[7])
   ) {
     violations.push({
       id: 'v-reader-sunday-same',

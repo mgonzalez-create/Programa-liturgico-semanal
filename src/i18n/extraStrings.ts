@@ -320,6 +320,11 @@ export interface ExtraUiStrings {
     bothGroups: string;
     currents: string;
   };
+  navGroups: {
+    schedules: string;
+    reference: string;
+    setup: string;
+  };
 }
 
 export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
@@ -411,6 +416,11 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       bothGroups: 'Novicios / Humanistas',
       currents: 'Currents',
     },
+    navGroups: {
+      schedules: 'Horarios',
+      reference: 'Consulta',
+      setup: 'Ajustes',
+    },
   },
   en: {
     sheetToolbar: {
@@ -499,6 +509,11 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       humanist: 'Humanists',
       bothGroups: 'Novices / Humanists',
       currents: 'Currents',
+    },
+    navGroups: {
+      schedules: 'Schedules',
+      reference: 'Reference',
+      setup: 'Setup',
     },
   },
   pl: {
@@ -589,6 +604,11 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       bothGroups: 'Nowicjusze / Humaniści',
       currents: 'Currents',
     },
+    navGroups: {
+      schedules: 'Plany',
+      reference: 'Pomoc',
+      setup: 'Ustawienia',
+    },
   },
   pt: {
     sheetToolbar: {
@@ -678,6 +698,11 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       bothGroups: 'Noviços / Humanistas',
       currents: 'Currents',
     },
+    navGroups: {
+      schedules: 'Horários',
+      reference: 'Consulta',
+      setup: 'Ajustes',
+    },
   },
   fr: {
     sheetToolbar: {
@@ -766,6 +791,11 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       humanist: 'Humanistes',
       bothGroups: 'Novices / Humanistes',
       currents: 'Currents',
+    },
+    navGroups: {
+      schedules: 'Horaires',
+      reference: 'Référence',
+      setup: 'Réglages',
     },
   },
 };
