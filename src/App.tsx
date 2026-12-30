@@ -1,10 +1,11 @@
 import { User } from 'firebase/auth';
-import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Lock, LogOut, Palette, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, Wrench, X } from 'lucide-react';
+import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Layers, Lock, LogOut, Monitor, Palette, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, Wrench, X } from 'lucide-react';
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
 import { CongregationCalendarView } from './components/CongregationCalendarView';
 import { ExemptionGroupsPanel } from './components/ExemptionGroupsPanel';
 import { ImportSchedulesModal } from './components/ImportSchedulesModal';
+import { DeviceModeSwitcher, LanguageSelector } from './components/LanguageAndDeviceControls';
 import { LoginScreen } from './components/LoginScreen';
 import { LiturgyGuideView } from './components/LiturgyGuideView';
 import { PriestsView } from './components/PriestsView';
@@ -20,7 +21,21 @@ import {
   createInitialChristmasSchedule,
   DEFAULT_SPECIAL_FOLDERS,
 } from './data/christmasSpecialData';
-import { LC_CALENDAR_PDF_PATH } from './data/lcCalendar2027';
+import { LC_CALENDAR_MONTHS, LC_CALENDAR_PDF_PATH } from './data/lcCalendar2027';
+import { useI18n } from './i18n/I18nContext';
+import {
+  buildMergedCalendarMonths,
+  CalendarMergeMode,
+  fetchBundledBasicCalendar,
+  fetchFullRawBasicCalendar,
+  loadCalendarDataset,
+  loadCalendarMergePrefs,
+  MergedCalendarDay,
+  parseUploadedCalendarFile,
+  saveCalendarDataset,
+  saveCalendarMergePrefs,
+  StoredCalendarDataset,
+} from './utils/calendarMerge';
 import { OFFICIAL_HISTORICAL_SCHEDULES_2026 } from './data/historicalSchedules2026';
 import {
   FR_ANDREAS_ORDINARY_ACOLYTES,
@@ -666,6 +681,133 @@ function loadGuestDesignStore(): GuestDesignStore {
 }
 
 export default function App() {
+  const { t, deviceMode, setDeviceMode } = useI18n();
+  const isCompactPreview = deviceMode === 'phone' || deviceMode === 'tablet';
+  const [schedulePanelOpen, setSchedulePanelOpen] = useState<boolean>(true);
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
+  const [schedulePanelTab, setSchedulePanelTab] = useState<
+    'week' | 'groups' | 'rules' | 'extra' | 'calendar' | 'history'
+  >('week');
+  const toastTimerRef = useRef<number | null>(null);
+
+  // Dual-calendar merge state (LC 2026-2027 PDF + basic.txt ICS + custom uploads)
+  const initialCalPrefs = useMemo(() => loadCalendarMergePrefs(), []);
+  const [calPrimaryCustom, setCalPrimaryCustom] = useState<StoredCalendarDataset | null>(null);
+  const [calSecondary, setCalSecondary] = useState<StoredCalendarDataset | null>(null);
+  const [calSecondaryEnabled, setCalSecondaryEnabled] = useState<boolean>(
+    initialCalPrefs.secondaryEnabled,
+  );
+  const [calMergeMode, setCalMergeMode] = useState<CalendarMergeMode>(
+    initialCalPrefs.mergeMode,
+  );
+  const [calLoadingSecondary, setCalLoadingSecondary] = useState<boolean>(false);
+  const [calStatusMessage, setCalStatusMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const initCalendars = async () => {
+      const [storedPrimary, storedSecondary] = await Promise.all([
+        loadCalendarDataset('primary'),
+        loadCalendarDataset('secondary'),
+      ]);
+      if (cancelled) return;
+      if (storedPrimary) setCalPrimaryCustom(storedPrimary);
+      if (storedSecondary) {
+        setCalSecondary(storedSecondary);
+        return;
+      }
+      setCalLoadingSecondary(true);
+      const bundled = await fetchBundledBasicCalendar();
+      if (!cancelled) {
+        if (bundled) {
+          setCalSecondary(bundled);
+          void saveCalendarDataset('secondary', bundled);
+        }
+        setCalLoadingSecondary(false);
+      }
+    };
+    void initCalendars();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    saveCalendarMergePrefs({
+      mergeMode: calMergeMode,
+      secondaryEnabled: calSecondaryEnabled,
+    });
+  }, [calMergeMode, calSecondaryEnabled]);
+
+  const mergedCalendarMonths = useMemo(
+    () =>
+      buildMergedCalendarMonths(
+        LC_CALENDAR_MONTHS,
+        calPrimaryCustom,
+        calSecondary,
+        calMergeMode,
+        calSecondaryEnabled,
+      ),
+    [calPrimaryCustom, calSecondary, calMergeMode, calSecondaryEnabled],
+  );
+
+  const handleUpdatePrimaryCalendar = async (file: File) => {
+    try {
+      const text = await file.text();
+      const dataset = parseUploadedCalendarFile(file.name, text, 'primary');
+      setCalPrimaryCustom(dataset);
+      await saveCalendarDataset('primary', dataset);
+      setCalStatusMessage(`Calendario 1 actualizado: ${dataset.sourceName} (${dataset.eventCount})`);
+      window.setTimeout(() => setCalStatusMessage(null), 4500);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Error al cargar Calendario 1.');
+    }
+  };
+
+  const handleResetPrimaryCalendar = async () => {
+    setCalPrimaryCustom(null);
+    await saveCalendarDataset('primary', null);
+    setCalStatusMessage('Calendario 1 restaurado al PDF oficial LC 2026–2027.');
+    window.setTimeout(() => setCalStatusMessage(null), 3500);
+  };
+
+  const handleUpdateSecondaryCalendar = async (file: File) => {
+    try {
+      const text = await file.text();
+      const dataset = parseUploadedCalendarFile(file.name, text, 'secondary');
+      setCalSecondary(dataset);
+      setCalSecondaryEnabled(true);
+      await saveCalendarDataset('secondary', dataset);
+      setCalStatusMessage(`Calendario 2 actualizado: ${dataset.sourceName} (${dataset.eventCount})`);
+      window.setTimeout(() => setCalStatusMessage(null), 4500);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Error al cargar Calendario 2.');
+    }
+  };
+
+  const handleLoadFullBasicArchive = async () => {
+    setCalLoadingSecondary(true);
+    try {
+      const full = await fetchFullRawBasicCalendar();
+      setCalSecondary(full);
+      setCalSecondaryEnabled(true);
+      await saveCalendarDataset('secondary', full);
+      setCalStatusMessage(`Archivo basic.txt completo cargado (${full.eventCount} eventos, 2021–2027).`);
+      window.setTimeout(() => setCalStatusMessage(null), 5000);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'No se pudo cargar basic.txt completo.');
+    } finally {
+      setCalLoadingSecondary(false);
+    }
+  };
+
+  const handleClearSecondaryCalendar = async () => {
+    setCalSecondary(null);
+    await saveCalendarDataset('secondary', null);
+    setCalStatusMessage('Calendario 2 eliminado.');
+    window.setTimeout(() => setCalStatusMessage(null), 3000);
+  };
+
   const [freeEntry, setFreeEntry] = useState<boolean>(() => {
     try {
       return localStorage.getItem(LS_KEYS.freeEntry) === 'true';
@@ -1561,7 +1703,13 @@ export default function App() {
 
   const showToast = (msg: string) => {
     setSyncNotice(msg);
-    setTimeout(() => setSyncNotice(null), 2600);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setSyncNotice(null);
+      toastTimerRef.current = null;
+    }, 2800);
   };
 
   const handleAuthAction = async () => {
@@ -1606,6 +1754,18 @@ export default function App() {
     () => getLiturgicalWeekInfo(activeSchedule.startDate),
     [activeSchedule.startDate],
   );
+
+  const mergedWeekDays = useMemo<MergedCalendarDay[]>(() => {
+    const monIso = formatIsoDate(getMondayOfWeek(parseIsoDate(activeSchedule.startDate)));
+    const sunIso = formatIsoDate(addDays(parseIsoDate(monIso), 6));
+    const list: MergedCalendarDay[] = [];
+    for (const m of mergedCalendarMonths) {
+      for (const d of m.days as MergedCalendarDay[]) {
+        if (d.dateIso >= monIso && d.dateIso <= sunIso) list.push(d);
+      }
+    }
+    return list;
+  }, [activeSchedule.startDate, mergedCalendarMonths]);
 
   const eucharisticCandidates = useMemo(
     () =>
@@ -1846,7 +2006,7 @@ export default function App() {
 
   // Switch week date (snaps to Monday)
   const handleSelectDate = (isoDate: string, overrideWeekType?: WeekType) => {
-    if (!isoDate) return;
+    if (!isoDate || !/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return;
     const monday = formatIsoDate(getMondayOfWeek(parseIsoDate(isoDate)));
     const nextType = overrideWeekType ?? activeSchedule.weekType;
     const found = overrideWeekType
@@ -1942,6 +2102,7 @@ export default function App() {
     const wasAlreadySaved = savedSchedules.some((s) => s.id === activeSchedule.id);
     const toSave: WeeklySchedule = {
       ...activeSchedule,
+      sourceLanguage: activeSchedule.sourceLanguage ?? 'en',
       updatedAtIso: new Date().toISOString(),
     };
     const nextSaved = [toSave, ...savedSchedules.filter((s) => s.id !== toSave.id)].sort((a, b) =>
@@ -2681,120 +2842,350 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
-      {/* Top Bar Contract: 3 zones separated by gap-8 */}
-      <header className="no-print bg-white border-b border-slate-200 px-6 py-3.5">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-8">
-          {/* Zone 1: Brand wordmark only */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('calendar')}
-            className="font-serif text-xl font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left"
-          >
-            Weekly Liturgical Ordo
-          </button>
-
-          {/* Zone 2: single-line nav links */}
-          <nav className="flex items-center gap-6 text-sm font-medium overflow-x-auto">
-            {(
-              [
-                { id: 'calendar', label: 'Schedule' },
-                { id: 'special_masses', label: 'Special Masses' },
-                { id: 'lc_calendar', label: 'LC Calendar' },
-                { id: 'liturgy_guide', label: 'Guía Litúrgica' },
-                { id: 'readers', label: 'Readers' },
-                { id: 'rules', label: 'Rules' },
-                { id: 'roster', label: 'Brothers' },
-                { id: 'priests', label: 'Priests' },
-                { id: 'chapels', label: 'Chapels' },
-                { id: 'statistics', label: 'Statistics' },
-              ] as const
-            ).map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                  activeTab === tab.id
-                    ? 'border-indigo-700 text-indigo-800'
-                    : 'border-transparent text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </nav>
-
-          {/* Zone 3: 1 primary action */}
-          {isGuestMode ? (
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 whitespace-nowrap">
-                <Palette className="w-3 h-3" />
-                Modo Invitado · Tus diseños
+    <div
+      className={
+        isCompactPreview
+          ? 'min-h-screen bg-slate-200/80 py-3 px-2 md:py-5 flex flex-col items-center'
+          : 'min-h-screen bg-slate-50 text-slate-900 flex flex-col'
+      }
+    >
+      <div
+        className={
+          deviceMode === 'phone'
+            ? 'w-full max-w-[400px] min-h-[calc(100vh-2rem)] bg-slate-50 text-slate-900 flex flex-col rounded-[2rem] border-4 border-slate-800 shadow-2xl overflow-x-clip device-preview-frame'
+            : deviceMode === 'tablet'
+              ? 'w-full max-w-[820px] min-h-[calc(100vh-2rem)] bg-slate-50 text-slate-900 flex flex-col rounded-2xl border border-slate-300 shadow-2xl overflow-x-clip device-preview-frame'
+              : 'min-h-screen bg-slate-50 text-slate-900 flex flex-col w-full'
+        }
+      >
+        {isCompactPreview && (
+          <div className="no-print bg-slate-900 text-slate-100 px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+            <span className="inline-flex items-center gap-1.5 font-medium truncate">
+              <Monitor className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+              <span className="truncate">
+                {deviceMode === 'phone' ? t.phoneModeBanner : t.tabletModeBanner}
               </span>
-              <button
-                type="button"
-                onClick={handleSacristyLogout}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-700 text-white hover:bg-indigo-800 transition-colors whitespace-nowrap shrink-0"
-              >
-                Entrar como Editor
-              </button>
-            </div>
-          ) : (
-            !freeEntry && (
-              <div className="shrink-0">
-                <button
-                  type="button"
-                  onClick={handleSacristyLogout}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  Sign Out
-                </button>
-              </div>
-            )
-          )}
-        </div>
-      </header>
-
-      {/* Subtle feedback bar when toast or error exists */}
-      {(syncNotice || syncError) && (
-        <div className="no-print bg-white border-b border-slate-200 px-6 py-2">
-          <div className="max-w-7xl mx-auto flex items-center justify-between text-xs">
-            {syncError ? (
-              <span className="text-rose-700 font-medium">{syncError}</span>
-            ) : (
-              <span className="text-emerald-700 font-medium">{syncNotice}</span>
-            )}
+            </span>
             <button
               type="button"
-              onClick={() => {
-                setSyncError(null);
-                setSyncNotice(null);
-              }}
-              className="text-slate-400 hover:text-slate-600"
+              onClick={() => setDeviceMode('desktop')}
+              className="px-2 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-white font-medium whitespace-nowrap shrink-0 transition-colors"
             >
-              Close
+              {t.exitPreview}
             </button>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Main Content */}
-      <main className="flex-1 px-4 md:px-6 py-6 md:py-8">
-        {activeTab === 'calendar' && (
-          <div className="max-w-7xl mx-auto grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
-            {/* Left Rail: Week Controls, Validation, Saved Weeks */}
-            <aside className="no-print xl:col-span-4 space-y-6">
-              <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-5">
-                <div className="space-y-1">
-                  <h1 className="font-serif text-2xl font-bold text-slate-900">
-                    Weekly Schedule
-                  </h1>
-                  <p className="text-xs text-slate-500">
-                    Connecticut (USCCB) · Monday through Sunday night
-                  </p>
+        {/* Top Bar Contract: 3 responsive zones */}
+        <header
+          className={`no-print bg-white border-b border-slate-200 ${
+            isCompactPreview ? 'px-3 py-2.5' : 'px-4 lg:px-6 py-3'
+          }`}
+        >
+          <div
+            className={`max-w-[1600px] mx-auto flex flex-wrap items-center justify-between ${
+              isCompactPreview ? 'gap-2' : 'gap-x-6 gap-y-2'
+            }`}
+          >
+            {/* Zone 1: Brand wordmark only */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('calendar')}
+              className={`font-serif font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 text-left ${
+                deviceMode === 'phone' ? 'text-base' : 'text-lg lg:text-xl'
+              }`}
+            >
+              Weekly Liturgical Ordo
+            </button>
+
+            {/* Zone 3 (right controls, stays on row 1 in compact modes) */}
+            <div
+              className={`flex items-center gap-2 shrink-0 flex-wrap ${
+                isCompactPreview ? 'order-2' : 'order-2 xl:order-3'
+              }`}
+            >
+              <DeviceModeSwitcher compact={deviceMode === 'phone'} />
+              <LanguageSelector compact={deviceMode === 'phone'} />
+              {isGuestMode ? (
+                <>
+                  {!isCompactPreview && (
+                    <span className="hidden 2xl:inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded border border-indigo-200 bg-indigo-50 text-indigo-800 whitespace-nowrap">
+                      <Palette className="w-3 h-3" />
+                      {t.auth.guestBadge}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleSacristyLogout}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md border border-indigo-200 bg-indigo-700 text-white hover:bg-indigo-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {t.auth.enterAsEditor}
+                  </button>
+                </>
+              ) : (
+                !freeEntry && (
+                  <button
+                    type="button"
+                    onClick={handleSacristyLogout}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-800 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span className={deviceMode === 'phone' ? 'sr-only' : ''}>
+                      {t.auth.signOut}
+                    </span>
+                  </button>
+                )
+              )}
+            </div>
+
+            {/* Zone 2: single-line scrollable nav links */}
+            <nav
+              className={`flex items-center gap-4 lg:gap-5 text-sm font-medium overflow-x-auto pb-0.5 ${
+                isCompactPreview
+                  ? 'order-3 w-full border-t border-slate-100 pt-2'
+                  : 'order-3 xl:order-2 w-full xl:w-auto xl:flex-1 xl:justify-center border-t xl:border-t-0 border-slate-100 pt-2 xl:pt-0'
+              }`}
+            >
+              {(
+                [
+                  { id: 'calendar', label: t.nav.calendar },
+                  { id: 'special_masses', label: t.nav.special_masses },
+                  { id: 'lc_calendar', label: t.nav.lc_calendar },
+                  { id: 'liturgy_guide', label: t.nav.liturgy_guide },
+                  { id: 'readers', label: t.nav.readers },
+                  { id: 'rules', label: t.nav.rules },
+                  { id: 'roster', label: t.nav.roster },
+                  { id: 'priests', label: t.nav.priests },
+                  { id: 'chapels', label: t.nav.chapels },
+                  { id: 'statistics', label: t.nav.statistics },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setMobileDrawerOpen(false);
+                  }}
+                  className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 text-xs lg:text-sm ${
+                    activeTab === tab.id
+                      ? 'border-indigo-700 text-indigo-800 font-semibold'
+                      : 'border-transparent text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </nav>
+          </div>
+        </header>
+
+        {/* Subtle feedback bar when toast or error exists */}
+        {(syncNotice || syncError) && (
+          <div className="no-print bg-white border-b border-slate-200 px-4 lg:px-6 py-2">
+            <div className="max-w-[1600px] mx-auto flex items-center justify-between gap-3 text-xs">
+              {syncError ? (
+                <span className="text-rose-700 font-medium">{syncError}</span>
+              ) : (
+                <span className="text-emerald-700 font-medium">{syncNotice}</span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setSyncError(null);
+                  setSyncNotice(null);
+                }}
+                className="text-slate-400 hover:text-slate-600 shrink-0"
+              >
+                {t.common.close}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Main Content */}
+        <main
+          className={`flex-1 ${
+            isCompactPreview ? 'px-2.5 py-3' : 'px-3 sm:px-5 lg:px-6 py-4 lg:py-6'
+          }`}
+        >
+          {activeTab === 'calendar' && (
+            <div className="max-w-[1600px] mx-auto space-y-3">
+              {/* Collapsible Left Panel Toolbar & Quick Shortcuts */}
+              <div className="no-print bg-white border border-slate-200 rounded-lg px-3 py-2 flex flex-wrap items-center gap-2 shadow-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isCompactPreview) {
+                      setMobileDrawerOpen((v) => !v);
+                    } else if (window.innerWidth < 1280) {
+                      setMobileDrawerOpen((v) => !v);
+                    } else {
+                      setSchedulePanelOpen((v) => !v);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {(!isCompactPreview && schedulePanelOpen) || mobileDrawerOpen ? (
+                    <PanelLeftClose className="w-3.5 h-3.5" />
+                  ) : (
+                    <PanelLeftOpen className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden sm:inline">
+                    {!isCompactPreview && schedulePanelOpen
+                      ? t.common.hidePanel
+                      : t.common.openPanel}
+                  </span>
+                  <span className="sm:hidden">{t.common.panel}</span>
+                </button>
+
+                <div className="flex items-center gap-1 overflow-x-auto flex-1 min-w-0">
+                  {(
+                    [
+                      { id: 'week', label: t.schedule.tabs.week },
+                      { id: 'groups', label: t.schedule.tabs.groups },
+                      { id: 'rules', label: t.schedule.tabs.rules },
+                      { id: 'extra', label: t.schedule.tabs.extra },
+                      { id: 'calendar', label: t.schedule.tabs.calendar },
+                      { id: 'history', label: t.schedule.tabs.history },
+                    ] as const
+                  ).map((item) => {
+                    const isActive =
+                      schedulePanelTab === item.id &&
+                      ((!isCompactPreview && schedulePanelOpen) || mobileDrawerOpen);
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSchedulePanelTab(item.id);
+                          if (item.id === 'extra') {
+                            setEucharisticBoxOpen(true);
+                            setHomiliesBoxOpen(true);
+                          }
+                          if (isCompactPreview || window.innerWidth < 1280) {
+                            setMobileDrawerOpen(true);
+                          } else {
+                            setSchedulePanelOpen(true);
+                          }
+                        }}
+                        className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 transition-colors ${
+                          isActive
+                            ? 'bg-indigo-50 text-indigo-800 border border-indigo-200'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent'
+                        }`}
+                      >
+                        {item.label}
+                        {item.id === 'rules' && violations.length > 0 && (
+                          <span className="ml-1 inline-block px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
+                            {violations.length}
+                          </span>
+                        )}
+                        {item.id === 'history' && (
+                          <span className="ml-1 text-[10px] text-slate-400">
+                            ({savedSchedules.length})
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
+              </div>
+
+              {/* Drawer backdrop for compact/mobile/tablet */}
+              {mobileDrawerOpen && (
+                <div
+                  className="no-print fixed inset-0 z-40 bg-slate-900/40 backdrop-blur-[1px]"
+                  onClick={() => setMobileDrawerOpen(false)}
+                />
+              )}
+
+              <div className="flex items-start gap-4 lg:gap-6">
+                {/* Collapsible Left Rail / Slide-out Drawer */}
+                <aside
+                  className={
+                    mobileDrawerOpen
+                      ? 'no-print fixed inset-y-0 left-0 z-50 w-[min(390px,92vw)] bg-white shadow-2xl border-r border-slate-200 flex flex-col overflow-hidden'
+                      : !isCompactPreview && schedulePanelOpen
+                        ? 'no-print hidden xl:flex w-[370px] shrink-0 bg-white border border-slate-200 rounded-xl shadow-xs xl:sticky xl:top-4 xl:max-h-[calc(100vh-2rem)] flex-col overflow-hidden'
+                        : 'hidden'
+                  }
+                >
+                  {/* Panel Header */}
+                  <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2 shrink-0">
+                    <div className="min-w-0">
+                      <h1 className="font-serif text-base font-bold text-slate-900 truncate">
+                        {t.schedule.title}
+                      </h1>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {t.schedule.subtitle}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={t.common.hidePanel}
+                      onClick={() => {
+                        if (mobileDrawerOpen) setMobileDrawerOpen(false);
+                        else setSchedulePanelOpen(false);
+                      }}
+                      className="p-1.5 rounded-md text-slate-500 hover:bg-slate-200/70 hover:text-slate-900 transition-colors shrink-0"
+                    >
+                      {mobileDrawerOpen ? (
+                        <X className="w-4 h-4" />
+                      ) : (
+                        <PanelLeftClose className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Panel Section Tabs */}
+                  <div className="grid grid-cols-3 gap-1 p-2 bg-slate-50/70 border-b border-slate-200 shrink-0">
+                    {(
+                      [
+                        { id: 'week', label: t.schedule.tabs.week },
+                        { id: 'groups', label: t.schedule.tabs.groups },
+                        { id: 'rules', label: t.schedule.tabs.rules },
+                        { id: 'extra', label: t.schedule.tabs.extra },
+                        { id: 'calendar', label: t.schedule.tabs.calendar },
+                        { id: 'history', label: t.schedule.tabs.history },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setSchedulePanelTab(tab.id);
+                          if (tab.id === 'extra') {
+                            setEucharisticBoxOpen(true);
+                            setHomiliesBoxOpen(true);
+                          }
+                        }}
+                        className={`px-2 py-1.5 text-[11px] font-semibold rounded-md transition-colors truncate ${
+                          schedulePanelTab === tab.id
+                            ? 'bg-indigo-700 text-white shadow-xs'
+                            : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                        }`}
+                      >
+                        {tab.label}
+                        {tab.id === 'rules' && violations.length > 0 && (
+                          <span className="ml-1">({violations.length})</span>
+                        )}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Panel Scrollable Body */}
+                  <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                    <div className={schedulePanelTab === 'week' ? 'space-y-4' : 'hidden'}>
+                      <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-4">
+                        <div className="space-y-1">
+                          <h2 className="font-serif text-lg font-bold text-slate-900">
+                            {t.schedule.title}
+                          </h2>
+                          <p className="text-xs text-slate-500">
+                            {t.schedule.subtitle}
+                          </p>
+                        </div>
 
                 {/* Week Picker */}
                 <div className="space-y-2">
@@ -2972,9 +3363,11 @@ export default function App() {
                   </p>
                 </div>
               </div>
+                    </div>
 
+                    <div className={schedulePanelTab === 'calendar' ? 'space-y-4' : 'hidden'}>
               {/* Congregation Monthly Calendar Weekly Guide */}
-              <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+              <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="space-y-0.5 min-w-0">
                     <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
@@ -3156,8 +3549,91 @@ export default function App() {
                 )}
               </div>
 
+                    {/* Combined basic.txt (ICS) week rubrics */}
+                    {mergedWeekDays.some(
+                      (md) =>
+                        md.candles ||
+                        md.hasIncense ||
+                        md.mealAntiphon ||
+                        md.eucharisticPrayer ||
+                        md.preface ||
+                        (md.secondaryTitles && md.secondaryTitles.length > 0),
+                    ) && (
+                      <div className="bg-indigo-50/50 border border-indigo-200 rounded-lg p-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-indigo-900">
+                            <Layers className="w-3.5 h-3.5 shrink-0" />
+                            <span>Calendario combinado (basic.txt)</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveTab('lc_calendar');
+                              setMobileDrawerOpen(false);
+                            }}
+                            className="text-[11px] font-medium text-indigo-700 hover:underline whitespace-nowrap"
+                          >
+                            {t.schedule.viewMonth}
+                          </button>
+                        </div>
+                        <ul className="space-y-2 divide-y divide-indigo-100">
+                          {mergedWeekDays
+                            .filter(
+                              (md) =>
+                                md.candles ||
+                                md.hasIncense ||
+                                md.mealAntiphon ||
+                                md.eucharisticPrayer ||
+                                md.preface ||
+                                (md.secondaryTitles && md.secondaryTitles.length > 0),
+                            )
+                            .map((md) => (
+                              <li key={`merged-${md.dateIso}`} className="pt-2 first:pt-0 text-[11px] space-y-1">
+                                <div className="font-semibold text-slate-900">
+                                  {md.dayOfWeekEn} {md.dateIso.slice(8, 10)}: {md.title}
+                                </div>
+                                {md.secondaryTitles && md.secondaryTitles.length > 0 && (
+                                  <div className="text-indigo-800">
+                                    + {md.secondaryTitles.join(' · ')}
+                                  </div>
+                                )}
+                                <div className="flex flex-wrap gap-1 text-[10px]">
+                                  {md.candles && (
+                                    <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-900">
+                                      Velas: {md.candles}
+                                    </span>
+                                  )}
+                                  {md.hasIncense && (
+                                    <span className="px-1.5 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-900">
+                                      Incienso
+                                    </span>
+                                  )}
+                                  {md.eucharisticPrayer && (
+                                    <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                                      PE: {md.eucharisticPrayer}
+                                    </span>
+                                  )}
+                                  {md.mealAntiphon && (
+                                    <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                                      Comida: {md.mealAntiphon}
+                                    </span>
+                                  )}
+                                  {md.preface && (
+                                    <span className="px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
+                                      Prefacio: {md.preface}
+                                    </span>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                        </ul>
+                      </div>
+                    )}
+                    </div>
+
+                    <div className={schedulePanelTab === 'rules' ? 'space-y-4' : 'hidden'}>
               {/* Comprobador de reglas + Reparar + Insistir */}
-              <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
+              <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-slate-900">
                     Comprobador de reglas
@@ -3285,7 +3761,9 @@ export default function App() {
                   showToast('Reglas de esta semana restauradas a las generales');
                 }}
               />
+                    </div>
 
+                    <div className={schedulePanelTab === 'extra' ? 'space-y-4' : 'hidden'}>
               {/* Eucharistic Hour expandable selector box */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <button
@@ -3516,7 +3994,9 @@ export default function App() {
                   </div>
                 )}
               </div>
+                    </div>
 
+                    <div className={schedulePanelTab === 'groups' ? 'space-y-4' : 'hidden'}>
               {/* Exemption Groups (Sacristans, Organists, Chant directors + custom groups) */}
               <ExemptionGroupsPanel
                 exemptionGroups={exemptionGroups}
@@ -3544,7 +4024,9 @@ export default function App() {
                 onToggleCanRead={handleToggleCanReadBrother}
                 onToggleExcludeBrother={handleToggleExcludeBrother}
               />
+                    </div>
 
+                    <div className={schedulePanelTab === 'history' ? 'space-y-4' : 'hidden'}>
               {/* Saved Weeks History */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-2">
@@ -3677,10 +4159,12 @@ export default function App() {
                   </div>
                 </div>
               </div>
-            </aside>
+                    </div>
+                  </div>
+                </aside>
 
-            {/* Main Viewport: Exact Spreadsheet Sheet */}
-            <div className="xl:col-span-8">
+                {/* Main Viewport: Exact Spreadsheet Sheet */}
+                <div className="flex-1 min-w-0">
               <ScheduleSheet
                 schedule={displayedWeeklySchedule}
                 brothers={effectiveActiveBrothers}
@@ -3906,7 +4390,8 @@ export default function App() {
                 }}
               />
             </div>
-          </div>
+              </div>
+            </div>
         )}
 
         {activeTab === 'lc_calendar' && (
@@ -3916,6 +4401,20 @@ export default function App() {
               handleSelectDate(isoDate);
               setActiveTab('calendar');
             }}
+            mergedMonths={mergedCalendarMonths}
+            primaryCustom={calPrimaryCustom}
+            secondary={calSecondary}
+            secondaryEnabled={calSecondaryEnabled}
+            mergeMode={calMergeMode}
+            isLoadingSecondary={calLoadingSecondary}
+            calendarStatusMessage={calStatusMessage}
+            onUpdatePrimaryCalendar={handleUpdatePrimaryCalendar}
+            onResetPrimaryCalendar={handleResetPrimaryCalendar}
+            onUpdateSecondaryCalendar={handleUpdateSecondaryCalendar}
+            onLoadFullBasicArchive={handleLoadFullBasicArchive}
+            onToggleSecondaryEnabled={() => setCalSecondaryEnabled((v) => !v)}
+            onClearSecondaryCalendar={handleClearSecondaryCalendar}
+            onChangeMergeMode={(mode) => setCalMergeMode(mode)}
           />
         )}
 
@@ -4644,6 +5143,7 @@ export default function App() {
         existingScheduleIds={savedScheduleIds}
         onImportWeeks={handleImportWeeks}
       />
+      </div>
     </div>
   );
 }

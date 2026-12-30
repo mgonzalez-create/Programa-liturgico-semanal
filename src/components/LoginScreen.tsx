@@ -1,5 +1,7 @@
 import { AlertCircle, Eye, EyeOff, Lock, Palette, UserCheck } from 'lucide-react';
 import { FormEvent, useState } from 'react';
+import { useI18n } from '../i18n/I18nContext';
+import { LanguageSelector } from './LanguageAndDeviceControls';
 
 interface LoginScreenProps {
   onVerifyPassword: (password: string, rememberDevice: boolean) => boolean;
@@ -7,6 +9,7 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenProps) {
+  const { t } = useI18n();
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [rememberDevice, setRememberDevice] = useState(false);
@@ -16,7 +19,7 @@ export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenPro
     e.preventDefault();
     const ok = onVerifyPassword(password, rememberDevice);
     if (!ok) {
-      setError('Contraseña incorrecta. Verifica e intenta de nuevo.');
+      setError(t.auth.wrongPassword);
     } else {
       setError(null);
       setPassword('');
@@ -24,26 +27,31 @@ export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenPro
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between px-6 py-8">
-      <header className="max-w-5xl w-full mx-auto flex items-center justify-between">
-        <span className="font-serif text-xl font-bold tracking-tight text-slate-900">
-          Weekly Liturgical Ordo
-        </span>
-        <span className="text-xs text-slate-500">Connecticut · NA Apostolate Houses</span>
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between px-4 sm:px-6 py-6 sm:py-8">
+      <header className="max-w-5xl w-full mx-auto flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <span className="font-serif text-lg sm:text-xl font-bold tracking-tight text-slate-900 block truncate">
+            Weekly Liturgical Ordo
+          </span>
+          <span className="text-[11px] text-slate-500 hidden sm:block">
+            Connecticut · NA Apostolate Houses
+          </span>
+        </div>
+        <LanguageSelector />
       </header>
 
-      <main className="flex-1 flex items-center justify-center py-10">
-        <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-7 sm:p-8 space-y-6 shadow-xs">
+      <main className="flex-1 flex items-center justify-center py-8 sm:py-10">
+        <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg p-6 sm:p-8 space-y-6 shadow-xs">
           <div className="space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-800">
               <Lock className="w-3.5 h-3.5" />
-              <span>Acceso de Sacristía · Modo Editor</span>
+              <span>{t.auth.loginBadge}</span>
             </div>
             <h1 className="font-serif text-2xl font-bold text-slate-900 text-balance">
-              Iniciar sesión como Editor
+              {t.auth.loginTitle}
             </h1>
             <p className="text-sm text-slate-600 leading-relaxed">
-              Ingresa la contraseña de sacristía para editar horarios, grupos, reglas y datos compartidos del Ordo.
+              {t.auth.loginSubtitle}
             </p>
           </div>
 
@@ -53,7 +61,7 @@ export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenPro
                 htmlFor="sacristy-password"
                 className="block text-xs font-medium text-slate-700"
               >
-                Contraseña de Editor
+                {t.auth.passwordLabel}
               </label>
               <div className="relative">
                 <input
@@ -66,7 +74,7 @@ export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenPro
                   }}
                   autoFocus
                   autoComplete="current-password"
-                  placeholder="Ingresa la contraseña"
+                  placeholder={t.auth.passwordPlaceholder}
                   className={`w-full pl-3.5 pr-11 py-2.5 text-sm bg-white border rounded-md focus:outline-none transition-colors ${
                     error
                       ? 'border-red-500 focus:border-red-600 text-slate-900'
@@ -76,7 +84,7 @@ export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenPro
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  aria-label={showPassword ? t.auth.hidePassword : t.auth.showPassword}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 p-2 text-slate-400 hover:text-slate-700 rounded transition-colors"
                 >
                   {showPassword ? (
@@ -95,9 +103,7 @@ export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenPro
                 onChange={(e) => setRememberDevice(e.target.checked)}
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600"
               />
-              <span className="leading-relaxed">
-                Recordar acceso de Editor en este navegador (entrar libremente hasta cerrar sesión).
-              </span>
+              <span className="leading-relaxed">{t.auth.rememberDevice}</span>
             </label>
 
             {error && (
@@ -115,7 +121,7 @@ export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenPro
               className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2 inline-flex items-center justify-center gap-2"
             >
               <UserCheck className="w-4 h-4" />
-              Entrar como Editor
+              {t.auth.enterAsEditor}
             </button>
           </form>
 
@@ -127,10 +133,10 @@ export function LoginScreen({ onVerifyPassword, onLoginAsGuest }: LoginScreenPro
                 className="w-full py-2.5 px-4 text-sm font-semibold text-slate-800 bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-500 focus-visible:ring-offset-2 inline-flex items-center justify-center gap-2"
               >
                 <Palette className="w-4 h-4 text-indigo-700" />
-                Ingresar como invitado
+                {t.auth.guestButton}
               </button>
               <p className="text-[11px] text-slate-500 leading-relaxed text-center">
-                Sin contraseña: podrás consultar todo el Ordo en modo lectura y crear o modificar únicamente <strong>tus propios diseños</strong>.
+                {t.auth.guestHelp}
               </p>
             </div>
           )}

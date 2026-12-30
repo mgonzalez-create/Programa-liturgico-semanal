@@ -4,12 +4,15 @@ import {
   Download,
   ExternalLink,
   FileSpreadsheet,
+  Globe,
   Lock,
   Pencil,
   Printer,
   Unlock,
 } from 'lucide-react';
 import { useState } from 'react';
+import { useI18n } from '../i18n/I18nContext';
+import { LANGUAGE_DISPLAY_NAMES } from '../i18n/translations';
 import {
   Brother,
   ChapelSlot,
@@ -139,7 +142,32 @@ export function ScheduleSheet({
   onUnlockEdit,
   onCancelEdit,
 }: ScheduleSheetProps) {
+  const { language, t, viewSchedulesInOwnLanguage, setViewSchedulesInOwnLanguage } = useI18n();
   const [copied, setCopied] = useState(false);
+
+  const originalLang = schedule.sourceLanguage ?? 'en';
+  const showTranslatedView = viewSchedulesInOwnLanguage && language !== originalLang;
+  const lbl = showTranslatedView
+    ? t.sheetLabels
+    : {
+        massSchedule: 'Mass Schedule',
+        place: 'Place',
+        time: 'Time',
+        priest: 'Priest',
+        acolyte: 'Acolyte',
+        homily: 'Homily',
+        altarServers: 'Altar Servers',
+        community: 'Community',
+        gifts: 'Gifts',
+        crossBearer: 'Cross-Bearer',
+        eucharisticHour: 'Eucharistic Hour',
+        readers: 'Readers',
+        prayersOfFaithful: 'Prayers of the Faithful',
+        notes: 'Notes',
+        server1: 'Altar Server',
+        server2: 'Altar Server',
+        thurifer: 'Thurifer',
+      };
 
   const selectInteractiveCls = readOnly
     ? 'border-transparent cursor-default disabled:opacity-100'
@@ -417,6 +445,24 @@ export function ScheduleSheet({
         </div>
       )}
 
+      {language !== originalLang && (
+        <div className="no-print px-3.5 py-2 rounded-md border border-indigo-200 bg-indigo-50/70 text-xs text-indigo-900 flex flex-wrap items-center justify-between gap-2">
+          <span className="flex items-center gap-2 min-w-0">
+            <Globe className="w-3.5 h-3.5 text-indigo-700 shrink-0" />
+            <span>
+              {t.common.originalLangNote}: <strong>{LANGUAGE_DISPLAY_NAMES[originalLang]}</strong> · {t.common.downloadKeepsOriginal} ({LANGUAGE_DISPLAY_NAMES[originalLang]}).
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setViewSchedulesInOwnLanguage(!viewSchedulesInOwnLanguage)}
+            className="px-2.5 py-1 text-[11px] font-semibold rounded border border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-100 transition-colors shrink-0"
+          >
+            {showTranslatedView ? t.common.viewOriginalLang : t.common.viewInMyLang}
+          </button>
+        </div>
+      )}
+
       {/* Fixed Classic 2026 Sheet Format */}
       <div
         className={`print-sheet bg-white text-black border border-slate-200 rounded-sm overflow-x-auto ${paperPaddingCls}`}
@@ -440,7 +486,7 @@ export function ScheduleSheet({
             <div className="grid grid-cols-12 pb-2">
               <div className="col-span-2" />
               <div className="col-span-8 text-center text-[17px] font-bold underline underline-offset-4 decoration-[1.25px]">
-                Mass Schedule
+                {lbl.massSchedule}
               </div>
               <div className="col-span-2" />
             </div>
@@ -449,16 +495,16 @@ export function ScheduleSheet({
               <thead>
                 <tr>
                   <th className="py-2 pr-2 text-center font-bold w-[21%] underline underline-offset-4 decoration-[1.25px]">
-                    Place
+                    {lbl.place}
                   </th>
                   <th className="py-2 px-2 text-center font-bold w-[11%] underline underline-offset-4 decoration-[1.25px]">
-                    Time
+                    {lbl.time}
                   </th>
                   <th className="py-2 px-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]">
-                    Priest
+                    {lbl.priest}
                   </th>
                   <th className="py-2 pl-2 text-center font-bold w-[34%] underline underline-offset-4 decoration-[1.25px]">
-                    Acolyte
+                    {lbl.acolyte}
                   </th>
                 </tr>
               </thead>
@@ -595,7 +641,7 @@ export function ScheduleSheet({
               <div className="space-y-1 text-[16px]">
                 <div className="flex items-center gap-3 pb-1">
                   <span className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]">
-                    Homily
+                    {lbl.homily}
                   </span>
                   {!readOnly && onAddHomily && eligibleHomilyPriests.length > 0 && (
                     <button
@@ -690,18 +736,18 @@ export function ScheduleSheet({
                 {/* Altar Servers */}
                 <div className="space-y-3 text-[16px]">
                   <div className="text-left text-[19px] font-bold underline underline-offset-4 decoration-[1.25px]">
-                    Altar Servers
+                    {lbl.altarServers}
                   </div>
 
                   <div className="space-y-0.5">
                     <div className="text-[18px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]">
-                      Community
+                      {lbl.community}
                     </div>
                     {(
                       [
-                        { key: 'server1', label: 'Altar Server', value: schedule.altarServers.server1 },
-                        { key: 'server2', label: 'Altar Server', value: schedule.altarServers.server2 },
-                        { key: 'thurifer', label: 'Thurifer', value: schedule.altarServers.thurifer },
+                        { key: 'server1', label: lbl.server1, value: schedule.altarServers.server1 },
+                        { key: 'server2', label: lbl.server2, value: schedule.altarServers.server2 },
+                        { key: 'thurifer', label: lbl.thurifer, value: schedule.altarServers.thurifer },
                       ] as const
                     ).map((item) => (
                       <div key={item.key} className="grid grid-cols-12 items-center">
@@ -739,7 +785,7 @@ export function ScheduleSheet({
                 <div className="space-y-0.5 text-[16px]">
                   <div className="grid grid-cols-12 items-center">
                     <span className="col-span-5 text-left font-bold text-[18px]">
-                      <span className="underline underline-offset-4 decoration-[1.25px]">Gifts</span>
+                      <span className="underline underline-offset-4 decoration-[1.25px]">{lbl.gifts}</span>
                     </span>
                     <div className="col-span-7">
                       <select
@@ -799,7 +845,7 @@ export function ScheduleSheet({
                 <div className="space-y-1 text-[16px]">
                   <div className="flex items-center gap-3 pb-1">
                     <span className="text-[19px] font-bold text-left underline underline-offset-4 decoration-[1.25px]">
-                      Cross-Bearer
+                      {lbl.crossBearer}
                     </span>
                     {!readOnly && onAddExtraCrossBearer && (
                       <button
@@ -932,7 +978,7 @@ export function ScheduleSheet({
                 {/* Eucharistic Hour */}
                 <div className="space-y-1 text-[16px]">
                   <div className="text-[19px] font-bold text-left pb-1 underline underline-offset-4 decoration-[1.25px]">
-                    Eucharistic Hour
+                    {lbl.eucharisticHour}
                   </div>
                   {lit.upcomingThursdays.map((thuLabel, idx) => {
                     const val = schedule.eucharisticHour?.[idx] ?? '';
@@ -999,7 +1045,7 @@ export function ScheduleSheet({
 
             <div className="col-span-6 space-y-5">
               <div className="text-left text-[19px] font-bold pb-1 underline underline-offset-4 decoration-[1.25px]">
-                Readers
+                {lbl.readers}
               </div>
 
               <div className="space-y-4">
@@ -1102,7 +1148,7 @@ export function ScheduleSheet({
 
                 {/* Week 1 Prayers of the Faithful */}
                 <div className="flex items-center gap-4 text-[16px]">
-                  <span className="font-bold text-left shrink-0">Prayers of the Faithful</span>
+                  <span className="font-bold text-left shrink-0">{lbl.prayersOfFaithful}</span>
                   <span
                     className="font-normal text-left whitespace-nowrap"
                     title="Sunday 2nd reader"
@@ -1211,7 +1257,7 @@ export function ScheduleSheet({
 
                 {/* Week 2 Prayers of the Faithful */}
                 <div className="flex items-center gap-4 text-[16px]">
-                  <span className="font-bold text-left shrink-0">Prayers of the Faithful</span>
+                  <span className="font-bold text-left shrink-0">{lbl.prayersOfFaithful}</span>
                   <span
                     className="font-normal text-left whitespace-nowrap"
                     title="Next week Sunday 2nd reader"
@@ -1226,7 +1272,7 @@ export function ScheduleSheet({
           {/* Notes + Bottom Motto */}
           <div className="pt-4 space-y-2 text-center">
             <div className="text-[19px] font-bold">
-              Notes
+              {lbl.notes}
             </div>
             <textarea
               aria-label="Notes"

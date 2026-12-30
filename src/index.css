@@ -44,6 +44,15 @@
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
+  .device-preview-frame {
+    max-width: 100% !important;
+    width: 100% !important;
+    border: none !important;
+    border-radius: 0 !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+  }
   .print-sheet input,
   .print-sheet select,
   .print-sheet textarea {

@@ -16,7 +16,16 @@ function toRoman(n: number): string {
 }
 
 export function parseIsoDate(iso: string): Date {
-  const [y, m, d] = iso.split('-').map(Number);
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec((iso ?? '').trim());
+  if (!match) {
+    return new Date(Date.UTC(2026, 11, 14));
+  }
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (!Number.isFinite(y) || !Number.isFinite(m) || !Number.isFinite(d) || m < 1 || m > 12 || d < 1 || d > 31) {
+    return new Date(Date.UTC(2026, 11, 14));
+  }
   return new Date(Date.UTC(y, m - 1, d));
 }
 

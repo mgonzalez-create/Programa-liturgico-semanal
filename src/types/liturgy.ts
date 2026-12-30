@@ -176,6 +176,7 @@ export interface WeeklySchedule {
   designPresetId?: string;
   design?: SpecialMassDesignConfig;
   designHistory?: DesignVersionEntry[];
+  sourceLanguage?: 'en' | 'es' | 'pl' | 'pt' | 'fr';
   updatedAtIso: string;
 }
 
