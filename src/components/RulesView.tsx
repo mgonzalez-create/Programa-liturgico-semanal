@@ -1,4 +1,4 @@
-import { AlertTriangle, Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, RotateCcw, Trash2, Wrench } from 'lucide-react';
 import { useState } from 'react';
 import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import { useI18n } from '../i18n/I18nContext';
@@ -11,6 +11,8 @@ interface RulesViewProps {
   freeEntryEnabled?: boolean;
   errorCount?: number;
   warningCount?: number;
+  isGuestMode?: boolean;
+  onRepairSchedule?: () => void;
   onToggleFreeEntry?: () => void;
   onToggleRule: (ruleId: string) => void;
   onAddRule: (rule: LiturgicalRule) => void;
@@ -25,13 +27,15 @@ export function RulesView({
   freeEntryEnabled = false,
   errorCount = 0,
   warningCount = 0,
+  isGuestMode = false,
+  onRepairSchedule,
   onToggleFreeEntry,
   onToggleRule,
   onAddRule,
   onDeleteRule,
   onResetRules,
 }: RulesViewProps) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const vTxt = EXTRA_UI_STRINGS[language].views;
   const rAlert = EXTRA_UI_STRINGS[language].rulesAlert;
   const [category, setCategory] = useState<RuleCategory>('default_chapel_group');
@@ -127,23 +131,39 @@ export function RulesView({
       {(errorCount > 0 || warningCount > 0) && (
         <div
           role="alert"
-          className={`flex items-center gap-2.5 px-4 py-3 rounded-lg border text-sm ${
+          className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-lg border text-sm ${
             errorCount > 0
               ? 'bg-rose-50 border-rose-200 text-rose-900'
               : 'bg-amber-50 border-amber-200 text-amber-900'
           }`}
         >
-          <AlertTriangle
-            className={`w-4 h-4 shrink-0 ${errorCount > 0 ? 'text-rose-600' : 'text-amber-600'}`}
-          />
-          <span>
-            <strong>
-              {errorCount > 0
-                ? `${errorCount} ${rAlert.errorsBadge}`
-                : `${warningCount} ${rAlert.warningsBadge}`}
-            </strong>{' '}
-            — {errorCount > 0 ? rAlert.bannerErrors : rAlert.bannerWarnings}
-          </span>
+          <div className="flex items-center gap-2.5 min-w-0">
+            <AlertTriangle
+              className={`w-4 h-4 shrink-0 ${errorCount > 0 ? 'text-rose-600' : 'text-amber-600'}`}
+            />
+            <span>
+              <strong>
+                {errorCount > 0
+                  ? `${errorCount} ${rAlert.errorsBadge}`
+                  : `${warningCount} ${rAlert.warningsBadge}`}
+              </strong>{' '}
+              — {errorCount > 0 ? rAlert.bannerErrors : rAlert.bannerWarnings}
+            </span>
+          </div>
+          {!isGuestMode && onRepairSchedule && (
+            <button
+              type="button"
+              onClick={onRepairSchedule}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md text-white transition-colors whitespace-nowrap shrink-0 ${
+                errorCount > 0
+                  ? 'bg-rose-700 hover:bg-rose-800'
+                  : 'bg-amber-700 hover:bg-amber-800'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              {t.schedule.repairRules}
+            </button>
+          )}
         </div>
       )}
 

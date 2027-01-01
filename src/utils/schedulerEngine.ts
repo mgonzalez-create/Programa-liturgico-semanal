@@ -1653,6 +1653,7 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
   };
 
   const tentativeMainPriest = pickTentativeMainPriest();
+  const tentativeMainNorm = normalizeText(tentativeMainPriest);
 
   // Pre-compute chapel policies for all slots
   const priestsByNormGen = new Map(priests.map((p) => [normalizeText(p.name), p]));
@@ -1682,7 +1683,13 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
       }
       return { kind: 'assign' as const, effectivePriest, policy };
     }
-    if (isPriestInactive) {
+    const slotPriestNorm = normalizeText(slot.priest);
+    const isInMainChapelThisWeek =
+      Boolean(tentativeMainNorm) &&
+      slotPriestNorm !== '' &&
+      slotPriestNorm !== 'open' &&
+      slotPriestNorm === tentativeMainNorm;
+    if (isPriestInactive || isInMainChapelThisWeek) {
       return {
         kind: 'open' as const,
         effectivePriest: 'Open',
@@ -2414,11 +2421,39 @@ export function reconcileScheduleWithRoster(
   const seenServiceNorm = new Set<string>();
 
   // 1. Scrub invalid/excluded/wrong-group/contradictory Mass Schedule slots
+  const mainChapelRow = schedule.massSchedule.find((r) => {
+    const s = chapelById.get(r.slotId);
+    return Boolean(s?.isMainChapel || r.slotId === 'main-chapel-730');
+  });
+  const mainCelebrantRaw = mainChapelRow?.priest?.trim() ?? '';
+  const mainCelebrantNorm =
+    mainCelebrantRaw && mainCelebrantRaw.toLowerCase() !== 'open'
+      ? normalizeText(mainCelebrantRaw)
+      : '';
+  const mainChapelSlot = mainChapelRow ? chapelById.get(mainChapelRow.slotId) : undefined;
+  const mainSlotIsNoAcolyte = mainChapelSlot
+    ? getSlotAcolytePolicy(mainChapelSlot) === 'none'
+    : true;
+
   const nextMass = schedule.massSchedule.map((row) => {
+    const slot = chapelById.get(row.slotId);
+    const isMainRow = Boolean(slot?.isMainChapel || row.slotId === 'main-chapel-730');
+    const rowPriestNorm = normalizeText(row.priest ?? '');
+
+    // Any priest placed in Main Chapel cannot also occupy an oratory, Novices Chapel, RCMC Chapel, or Humanist Chapel
+    if (!isMainRow && mainCelebrantNorm && rowPriestNorm === mainCelebrantNorm) {
+      changed = true;
+      return { ...row, priest: 'Open', acolyte: '' };
+    }
+    // Main Chapel celebrant stays without a separate acolyte when Main Chapel policy is 'none'
+    if (isMainRow && mainSlotIsNoAcolyte && row.acolyte.trim()) {
+      changed = true;
+      return { ...row, acolyte: '' };
+    }
+
     if (!row.acolyte.trim()) return row;
     const br = brothersByNorm.get(normalizeText(row.acolyte));
-    const slot = chapelById.get(row.slotId);
-    const priestObj = priestsByNorm.get(normalizeText(row.priest));
+    const priestObj = priestsByNorm.get(rowPriestNorm);
     const priestMode = getEffectivePriestCohortMode(priestObj);
     const isOrdinary = isBrotherOrdinaryForPriest(row.acolyte, priestObj);
     const allowsAnyActiveGroup = priestMode === 'both';
@@ -3181,6 +3216,15 @@ export function validateSchedule(
 
   // Validate Mass Schedule
   const priestMapByNorm = new Map(priests.map((p) => [normalizeText(p.name), p]));
+  const mainRowForValidation = schedule.massSchedule.find((r) => {
+    const s = chapelById.get(r.slotId);
+    return Boolean(s?.isMainChapel || r.slotId === 'main-chapel-730');
+  });
+  const mainCelebrantNormVal =
+    mainRowForValidation?.priest?.trim() &&
+    mainRowForValidation.priest.trim().toLowerCase() !== 'open'
+      ? normalizeText(mainRowForValidation.priest)
+      : '';
   for (const row of schedule.massSchedule) {
     const slot = chapelById.get(row.slotId);
     const ac = row.acolyte.trim();
@@ -3188,6 +3232,7 @@ export function validateSchedule(
 
     const rowPriestLower = row.priest.trim().toLowerCase();
     const rowPriestMissing = !rowPriestLower || rowPriestLower === 'open';
+    const isMainRowVal = Boolean(slot.isMainChapel || row.slotId === 'main-chapel-730');
     const slotPriestObj = priestMapByNorm.get(normalizeText(row.priest));
     const slotPolicyVal = getSlotAcolytePolicy(slot);
     const effectiveNeedsAcolyte = resolveEffectiveSlotNeedsAcolyte(
@@ -3212,6 +3257,20 @@ export function validateSchedule(
         severity: 'error',
         section: 'Mass Schedule',
         message: 'Main Chapel siempre debe tener un padre celebrante asignado.',
+      });
+    }
+
+    if (
+      !isMainRowVal &&
+      !rowPriestMissing &&
+      mainCelebrantNormVal &&
+      normalizeText(row.priest) === mainCelebrantNormVal
+    ) {
+      violations.push({
+        id: `v-main-priest-dup-${row.slotId}`,
+        severity: 'error',
+        section: 'Mass Schedule',
+        message: `${row.priest} está en Capilla Principal esta semana y no puede celebrar en ${slot.place.trim() || 'Oratory'} (${row.time}); debe quedar en "Open".`,
       });
     }
 

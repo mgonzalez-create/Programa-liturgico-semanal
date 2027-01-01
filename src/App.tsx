@@ -269,6 +269,45 @@ function migrateChapels(list: ChapelSlot[]): ChapelSlot[] {
     });
   }
 
+  // One-time migration from the old default layout to Advent II & III fixed oratories
+  const findSlot = (id: string) => updated.find((c) => c.id === id);
+  const oldHum = findSlot('humanist-chapel-730');
+  const oldOrV = findSlot('oratory-v-635');
+  const oldOrIII = findSlot('oratory-iii-635');
+  const oldOrI = findSlot('oratory-i-635');
+  const matchesOldLayout =
+    Boolean(oldHum && oldHum.priest.toLowerCase().includes('jim')) &&
+    Boolean(oldOrV && oldOrV.priest.trim().toLowerCase() === 'open') &&
+    Boolean(oldOrIII && oldOrIII.priest.toLowerCase().includes('studer')) &&
+    Boolean(oldOrI && oldOrI.priest.trim().toLowerCase() === 'open');
+  if (matchesOldLayout) {
+    updated = updated.map((c) => {
+      if (c.id === 'humanist-chapel-730') {
+        return { ...c, priest: 'Fr. Santiago Villafaña', needsAcolyte: true };
+      }
+      if (c.id === 'oratory-v-635') {
+        return {
+          ...c,
+          priest: 'Fr. John Studer',
+          needsAcolyte: true,
+          acolytePolicy: c.acolytePolicy === 'none' ? undefined : c.acolytePolicy,
+        };
+      }
+      if (c.id === 'oratory-iii-635') {
+        return { ...c, priest: 'Open', needsAcolyte: false, acolytePolicy: undefined };
+      }
+      if (c.id === 'oratory-i-635') {
+        return {
+          ...c,
+          priest: 'Fr. Víctor Jiménez',
+          needsAcolyte: true,
+          acolytePolicy: c.acolytePolicy === 'none' ? undefined : c.acolytePolicy,
+        };
+      }
+      return c;
+    });
+  }
+
   if (!novicesSlot) return updated;
 
   const hasNovices = updated.some((c) => c.id === 'novices-chapel-730');
@@ -310,7 +349,10 @@ function migratePriests(list: Priest[]): Priest[] {
   const merged: Priest[] = filtered.map((p) => {
     const off = officialById.get(p.id);
     const defaultChapel =
-      p.id === 'priest-santiago-villafana' && p.defaultChapel === 'Oratory IV (6:35)'
+      (p.id === 'priest-santiago-villafana' &&
+        (p.defaultChapel === 'Oratory IV (6:35)' || p.defaultChapel === 'Main Chapel (7:30)')) ||
+      (p.id === 'priest-victor-jimenez' && p.defaultChapel === 'Humanist Chapel (7:30)') ||
+      (p.id === 'priest-john-studer' && p.defaultChapel === 'Oratory III (6:35)')
         ? off?.defaultChapel
         : p.defaultChapel || off?.defaultChapel;
     const isAndreas =
@@ -2496,9 +2538,12 @@ export default function App() {
   };
 
   const handleRepairWeeklySchedule = () => {
-    if (isReadOnlySchedule) {
-      showToast('Documento en solo lectura. Pulsa "Editar" para reparar.');
+    if (isGuestMode) {
+      showToast('Modo invitado (solo lectura). Ingresa como Editor para reparar.');
       return;
+    }
+    if (isReadOnlySchedule) {
+      setIsEditUnlocked(true);
     }
     const repaired = repairWeeklySchedule(
       activeSchedule,
@@ -3772,7 +3817,7 @@ export default function App() {
                   )}
                 </div>
 
-                {violations.length > 0 && !isReadOnlySchedule && (
+                {violations.length > 0 && !isGuestMode && (
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -3782,20 +3827,22 @@ export default function App() {
                       <Wrench className="w-3.5 h-3.5" />
                       {t.schedule.repairRules}
                     </button>
-                    <button
-                      type="button"
-                      aria-pressed={allowManualOverride}
-                      onClick={() => setAllowManualOverride((v) => !v)}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
-                        allowManualOverride
-                          ? 'border-amber-400 bg-amber-50 text-amber-900'
-                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      {allowManualOverride
-                        ? t.schedule.insistingActive
-                        : t.schedule.insistKeepErrors}
-                    </button>
+                    {!isReadOnlySchedule && (
+                      <button
+                        type="button"
+                        aria-pressed={allowManualOverride}
+                        onClick={() => setAllowManualOverride((v) => !v)}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                          allowManualOverride
+                            ? 'border-amber-400 bg-amber-50 text-amber-900'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        {allowManualOverride
+                          ? t.schedule.insistingActive
+                          : t.schedule.insistKeepErrors}
+                      </button>
+                    )}
                   </div>
                 )}
 
@@ -4398,10 +4445,42 @@ export default function App() {
                     effectiveActiveRules,
                   );
 
-                  setActiveSchedule((prev) => ({
-                    ...prev,
-                    massSchedule: prev.massSchedule.map((r) => {
-                      if (r.slotId !== slotId) return r;
+                  setActiveSchedule((prev) => {
+                    const isMainChange = Boolean(slot?.isMainChapel) && !isOpen;
+                    const prevMainRow = isMainChange
+                      ? prev.massSchedule.find((r) => r.slotId === slotId)
+                      : undefined;
+                    const prevMainPriest = prevMainRow?.priest?.trim() ?? '';
+                    const prevMainNorm = norm(prevMainPriest);
+                    const cleanNorm = norm(cleanPriest);
+                    const prevMainAlreadyPlacedElsewhere =
+                      Boolean(prevMainNorm) &&
+                      prevMainNorm !== 'open' &&
+                      prev.massSchedule.some(
+                        (r) => r.slotId !== slotId && norm(r.priest) === prevMainNorm,
+                      );
+
+                    const nextRows = prev.massSchedule.map((r) => {
+                      if (r.slotId !== slotId) {
+                        if (isMainChange && norm(r.priest) === cleanNorm) {
+                          // Vacate the priest's usual oratory / Novices Chapel / RCMC Chapel / Humanist Chapel
+                          return { ...r, priest: 'Open', acolyte: '' };
+                        }
+                        if (
+                          isMainChange &&
+                          prevMainNorm &&
+                          prevMainNorm !== 'open' &&
+                          prevMainNorm !== cleanNorm &&
+                          !prevMainAlreadyPlacedElsewhere &&
+                          norm(r.priest) === 'open'
+                        ) {
+                          const fixedSlot = chapels.find((c) => c.id === r.slotId);
+                          if (fixedSlot && !fixedSlot.isMainChapel && norm(fixedSlot.priest) === prevMainNorm) {
+                            return { ...r, priest: prevMainPriest, acolyte: '' };
+                          }
+                        }
+                        return r;
+                      }
                       if (policy.leaveBlank) {
                         return { ...r, priest: isOpen ? 'Open' : cleanPriest, acolyte: '' };
                       }
@@ -4473,8 +4552,72 @@ export default function App() {
                         priest: cleanPriest,
                         acolyte: replacement?.name ?? '',
                       };
-                    }),
-                  }));
+                    });
+
+                    // If we restored the outgoing Main Chapel priest back to their fixed slot, assign them a valid acolyte if needed
+                    if (isMainChange && prevMainNorm && prevMainNorm !== 'open' && !prevMainAlreadyPlacedElsewhere) {
+                      const restoredIdx = nextRows.findIndex(
+                        (r) => r.slotId !== slotId && norm(r.priest) === prevMainNorm && !r.acolyte.trim(),
+                      );
+                      if (restoredIdx >= 0) {
+                        const restoredRow = nextRows[restoredIdx];
+                        const rSlot = chapels.find((c) => c.id === restoredRow.slotId);
+                        const rPriestObj = priests.find((p) => norm(p.name) === prevMainNorm);
+                        if (rSlot) {
+                          const rSlotPolicy = rSlot.acolytePolicy ?? (rSlot.needsAcolyte ? 'assign' : 'none');
+                          const rPriestNoAc =
+                            Boolean(rPriestObj?.active) && rPriestObj?.needsAcolyte === false;
+                          const rNeeds =
+                            rSlotPolicy === 'always' ||
+                            (rSlotPolicy !== 'none' &&
+                              (rPriestObj?.acolytePolicy === 'always' || !rPriestNoAc));
+                          const rPolicy = resolveSlotPolicy(
+                            {
+                              ...rSlot,
+                              priest: restoredRow.priest,
+                              needsAcolyte: rNeeds,
+                              acolytePolicy: rSlotPolicy === 'always' ? 'always' : rNeeds ? 'assign' : 'none',
+                            },
+                            effectiveActiveRules,
+                          );
+                          if (!rPolicy.leaveBlank) {
+                            const tempSched: WeeklySchedule = { ...prev, massSchedule: nextRows };
+                            const rCohort = getEffectivePriestCohortMode(rPriestObj);
+                            const rReplacement = effectiveActiveBrothers.find(
+                              (b) =>
+                                b.active &&
+                                (rCohort === 'currents'
+                                  ? isBrotherOrdinaryForPriest(b.name, rPriestObj)
+                                  : rCohort === 'novice'
+                                    ? b.group === 'novice'
+                                    : rCohort === 'humanist'
+                                      ? b.group === 'humanist'
+                                      : rCohort === 'both'
+                                        ? true
+                                        : !rPolicy.requiredGroup || b.group === rPolicy.requiredGroup) &&
+                                (!excluded.has(b.name) ||
+                                  isBrotherOrdinaryForPriest(b.name, rPriestObj)) &&
+                                !findAssignmentConflict(
+                                  tempSched,
+                                  { section: 'acolyte', slotId: restoredRow.slotId },
+                                  b.name,
+                                  effectiveActiveRules,
+                                  effectiveActiveBrothers,
+                                  chapels,
+                                  false,
+                                  priests,
+                                ),
+                            );
+                            if (rReplacement) {
+                              nextRows[restoredIdx] = { ...restoredRow, acolyte: rReplacement.name };
+                            }
+                          }
+                        }
+                      }
+                    }
+
+                    return { ...prev, massSchedule: nextRows };
+                  });
                 }}
                 onChangeAltarServer={(field, brotherName) => {
                   if (isReadOnlySchedule) return;
@@ -4572,6 +4715,8 @@ export default function App() {
             freeEntryEnabled={freeEntry}
             errorCount={weeklyErrorCount}
             warningCount={weeklyWarningCount}
+            isGuestMode={isGuestMode}
+            onRepairSchedule={handleRepairWeeklySchedule}
             onToggleFreeEntry={handleToggleFreeEntry}
             onToggleRule={(id) => {
               const next = rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r));

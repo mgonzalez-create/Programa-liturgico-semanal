@@ -124,56 +124,85 @@ export function PriestsView({
     }
     return p.needsAcolyte === false ? 'none' : 'assign';
   };
-  const renderAcolytePolicyButtons = (p: Priest) => {
-    const current = getPolicy(p);
-    return (
-      <div
-        className="inline-flex items-center rounded-md border border-slate-200 overflow-hidden bg-white align-middle"
-        role="group"
-        aria-label={`${p.name} — acolyte policy`}
-      >
-        {(
-          [
-            { value: 'always' as const, label: pTxt.always },
-            { value: 'assign' as const, label: pTxt.assign },
-            { value: 'none' as const, label: pTxt.none },
-          ]
-        ).map((opt) => {
-          const active = current === opt.value;
-          const activeTone =
-            opt.value === 'none'
-              ? 'bg-slate-700 text-white'
-              : opt.value === 'always'
-                ? 'bg-indigo-700 text-white'
-                : 'bg-indigo-100 text-indigo-900 font-semibold';
-          return (
-            <button
-              key={opt.value}
-              type="button"
-              disabled={isGuestMode}
-              aria-pressed={active}
-              onClick={() => {
-                if (onSetPriestAcolytePolicy) {
-                  onSetPriestAcolytePolicy(p.id, opt.value);
-                } else if ((opt.value === 'none') !== (current === 'none')) {
-                  onToggleNeedsAcolyte(p.id);
-                }
-              }}
-              className={`px-2 py-1 text-[11px] font-medium transition-colors border-r last:border-r-0 border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
-                active ? activeTone : 'bg-white text-slate-600 hover:bg-slate-50'
-              }`}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
   const mainChapelSlotIds = useMemo(
     () => new Set(chapels.filter((c) => c.isMainChapel).map((c) => c.id)),
     [chapels],
   );
+  const mainSlotObj = useMemo(
+    () => chapels.find((c) => c.isMainChapel || c.id === 'main-chapel-730'),
+    [chapels],
+  );
+  const mainSlotIsNoAcolyte = Boolean(
+    mainSlotObj &&
+      (mainSlotObj.acolytePolicy === 'none' ||
+        (!mainSlotObj.acolytePolicy && !mainSlotObj.needsAcolyte)),
+  );
+  const activeMainPriestNorm = useMemo(() => {
+    const mainRow = activeSchedule.massSchedule.find(
+      (r) => mainChapelSlotIds.has(r.slotId) || r.slotId === 'main-chapel-730',
+    );
+    const n = normalizeLiturgyName(mainRow?.priest ?? '');
+    return n && n !== 'open' ? n : '';
+  }, [activeSchedule, mainChapelSlotIds]);
+
+  const renderAcolytePolicyButtons = (p: Priest) => {
+    const isInMainThisWeek =
+      Boolean(activeMainPriestNorm) &&
+      normalizeLiturgyName(p.name) === activeMainPriestNorm;
+    const effectiveDisabledByMain = isInMainThisWeek && mainSlotIsNoAcolyte;
+    const current: AcolytePolicy = effectiveDisabledByMain ? 'none' : getPolicy(p);
+    return (
+      <div className="inline-flex flex-col items-end gap-1 align-middle">
+        <div
+          className="inline-flex items-center rounded-md border border-slate-200 overflow-hidden bg-white align-middle"
+          role="group"
+          aria-label={`${p.name} — acolyte policy`}
+          title={effectiveDisabledByMain ? pTxt.mainChapelNote : undefined}
+        >
+          {(
+            [
+              { value: 'always' as const, label: pTxt.always },
+              { value: 'assign' as const, label: pTxt.assign },
+              { value: 'none' as const, label: pTxt.none },
+            ]
+          ).map((opt) => {
+            const active = current === opt.value;
+            const activeTone =
+              opt.value === 'none'
+                ? 'bg-slate-700 text-white'
+                : opt.value === 'always'
+                  ? 'bg-indigo-700 text-white'
+                  : 'bg-indigo-100 text-indigo-900 font-semibold';
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                disabled={isGuestMode || effectiveDisabledByMain}
+                aria-pressed={active}
+                onClick={() => {
+                  if (onSetPriestAcolytePolicy) {
+                    onSetPriestAcolytePolicy(p.id, opt.value);
+                  } else if ((opt.value === 'none') !== (current === 'none')) {
+                    onToggleNeedsAcolyte(p.id);
+                  }
+                }}
+                className={`px-2 py-1 text-[11px] font-medium transition-colors border-r last:border-r-0 border-slate-200 disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap ${
+                  active ? activeTone : 'bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+        {effectiveDisabledByMain && (
+          <span className="text-[10px] leading-tight text-slate-500 italic">
+            Main Chapel ({pTxt.none})
+          </span>
+        )}
+      </div>
+    );
+  };
   const [filter, setFilter] = useState<PriestsFilter>('all');
   const [search, setSearch] = useState('');
   const [name, setName] = useState('');

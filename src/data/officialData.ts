@@ -72,10 +72,10 @@ export const FR_ANDREAS_ORDINARY_ACOLYTES: string[] = [
 ];
 
 export const OFFICIAL_PRIESTS: Priest[] = [
-  { id: 'priest-victor-jimenez', name: 'Fr. Víctor Jiménez', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Humanist Chapel (7:30)' },
+  { id: 'priest-victor-jimenez', name: 'Fr. Víctor Jiménez', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory I (6:35)' },
   { id: 'priest-icaro-de-faria', name: 'Fr. Icaro de Faria', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Novices Chapel (7:30)' },
   { id: 'priest-john-vandorpe', name: 'Fr. John VanDorpe', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory VI (7:30)' },
-  { id: 'priest-john-studer', name: 'Fr. John Studer', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory III (6:35)' },
+  { id: 'priest-john-studer', name: 'Fr. John Studer', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory V (6:35)' },
   { id: 'priest-christopher-oconnor', name: "Fr. Christopher O'Connor", active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory V (7:30)' },
   { id: 'priest-bernardo-torres', name: 'Fr. Bernardo Torres', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory III (7:30)' },
   { id: 'priest-junior-santos', name: 'Fr. Junior Santos', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory IV (7:30)' },
@@ -92,7 +92,7 @@ export const OFFICIAL_PRIESTS: Priest[] = [
     acolyteCohort: 'currents',
   },
   { id: 'priest-jerome-dejoie', name: 'Fr. Jerome Dejoie', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Oratory II (7:30)' },
-  { id: 'priest-santiago-villafana', name: 'Fr. Santiago Villafaña', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Main Chapel (7:30)' },
+  { id: 'priest-santiago-villafana', name: 'Fr. Santiago Villafaña', active: true, needsAcolyte: true, homilyEligible: true, defaultChapel: 'Humanist Chapel (7:30)' },
 ];
 
 export const OFFICIAL_CHAPEL_SLOTS: ChapelSlot[] = [
@@ -100,7 +100,7 @@ export const OFFICIAL_CHAPEL_SLOTS: ChapelSlot[] = [
     id: 'humanist-chapel-730',
     place: 'Humanist Chapel',
     time: '7:30',
-    priest: 'Fr. Víctor Jiménez',
+    priest: 'Fr. Santiago Villafaña',
     isOratory: false,
     isFixedPriest: true,
     needsAcolyte: true,
@@ -117,9 +117,9 @@ export const OFFICIAL_CHAPEL_SLOTS: ChapelSlot[] = [
     id: 'oratory-v-635',
     place: 'Oratory     V',
     time: '6:35',
-    priest: 'Open',
+    priest: 'Fr. John Studer',
     isOratory: true,
-    needsAcolyte: false,
+    needsAcolyte: true,
   },
   {
     id: 'oratory-v-730',
@@ -149,9 +149,9 @@ export const OFFICIAL_CHAPEL_SLOTS: ChapelSlot[] = [
     id: 'oratory-iii-635',
     place: 'Oratory    III',
     time: '6:35',
-    priest: 'Fr. John Studer',
+    priest: 'Open',
     isOratory: true,
-    needsAcolyte: true,
+    needsAcolyte: false,
   },
   {
     id: 'oratory-iii-730',
@@ -181,9 +181,9 @@ export const OFFICIAL_CHAPEL_SLOTS: ChapelSlot[] = [
     id: 'oratory-i-635',
     place: 'Oratory      I',
     time: '6:35',
-    priest: 'Open',
+    priest: 'Fr. Víctor Jiménez',
     isOratory: true,
-    needsAcolyte: false,
+    needsAcolyte: true,
   },
   {
     id: 'oratory-i-730',
