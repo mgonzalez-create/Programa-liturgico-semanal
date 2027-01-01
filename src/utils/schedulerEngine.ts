@@ -491,6 +491,47 @@ export function getExcludedNames(brothers: Brother[], rules: LiturgicalRule[]): 
   return excluded;
 }
 
+export function getSlotAcolytePolicy(slot: Pick<ChapelSlot, 'needsAcolyte' | 'acolytePolicy'>): 'always' | 'assign' | 'none' {
+  if (slot.acolytePolicy === 'always' || slot.acolytePolicy === 'assign' || slot.acolytePolicy === 'none') {
+    return slot.acolytePolicy;
+  }
+  return slot.needsAcolyte ? 'assign' : 'none';
+}
+
+export function getPriestAcolytePolicy(priest?: Pick<Priest, 'needsAcolyte' | 'acolytePolicy'>): 'always' | 'assign' | 'none' {
+  if (!priest) return 'assign';
+  if (priest.acolytePolicy === 'always' || priest.acolytePolicy === 'assign' || priest.acolytePolicy === 'none') {
+    return priest.acolytePolicy;
+  }
+  return priest.needsAcolyte === false ? 'none' : 'assign';
+}
+
+export function resolveEffectiveSlotNeedsAcolyte(
+  slot: ChapelSlot,
+  rowPriest: string,
+  priestObj?: Priest,
+): boolean {
+  const rowPriestLower = rowPriest.trim().toLowerCase();
+  const rowPriestMissing = !rowPriestLower || rowPriestLower === 'open';
+  if (rowPriestMissing && !slot.isMainChapel) return false;
+
+  const slotPolicy = getSlotAcolytePolicy(slot);
+  const priestPolicy = getPriestAcolytePolicy(priestObj);
+
+  // Main Chapel celebrant is served by the Main Chapel altar servers unless the user explicitly enables an acolyte on Main Chapel
+  if (slot.isMainChapel) {
+    if (slotPolicy === 'none') return false;
+    if (slotPolicy === 'always') return true;
+    return priestPolicy !== 'none';
+  }
+
+  // Per-slot or per-priest explicit policies
+  if (slot.acolytePolicy === 'none' || priestPolicy === 'none') return false;
+  if (slotPolicy === 'always' || priestPolicy === 'always') return true;
+  if (slotPolicy === 'none') return false;
+  return slot.priest.trim().toLowerCase() === 'open' ? true : slot.needsAcolyte;
+}
+
 export function resolveSlotPolicy(
   slot: ChapelSlot,
   rules: LiturgicalRule[],
@@ -508,7 +549,8 @@ export function resolveSlotPolicy(
     }
   }
 
-  if (!slot.isMainChapel && (!slot.needsAcolyte || priestLower === 'open' || !priestLower)) {
+  const slotPolicy = getSlotAcolytePolicy(slot);
+  if (slotPolicy === 'none' || !slot.needsAcolyte || (!slot.isMainChapel && (priestLower === 'open' || !priestLower))) {
     return { leaveBlank: true, requiredGroup: null };
   }
 
@@ -689,8 +731,14 @@ export function findAssignmentConflict(
     const row = schedule.massSchedule.find((m) => m.slotId === target.slotId);
     const rowPriest = row?.priest ?? slot?.priest ?? '';
     targetPriestObj = priests.find((p) => normalizeText(p.name) === normalizeText(rowPriest));
-    if (targetPriestObj && targetPriestObj.needsAcolyte === false && !allowOverride) {
-      return `No permitido: ${targetPriestObj.name} está configurado en Priests como "Blank" (sin acólito).`;
+    const slotPolicy = slot ? getSlotAcolytePolicy(slot) : 'assign';
+    if (
+      targetPriestObj &&
+      targetPriestObj.needsAcolyte === false &&
+      slotPolicy !== 'always' &&
+      !allowOverride
+    ) {
+      return `No permitido: ${targetPriestObj.name} está configurado en Padres como "Sin acólito".`;
     }
     if (selectedBrother) {
       isOrdinaryForTargetPriest = isBrotherOrdinaryForPriest(selectedBrother.name, targetPriestObj);
@@ -773,21 +821,19 @@ export function findAssignmentConflict(
       const row = schedule.massSchedule.find((m) => m.slotId === target.slotId);
       if (slot) {
         const rowPriest = row?.priest ?? slot.priest;
-        const rowPriestLower = rowPriest.trim().toLowerCase();
-        const rowPriestMissing = !rowPriestLower || rowPriestLower === 'open';
-        const effectiveNeedsAcolyte =
-          !rowPriestMissing &&
-          (slot.isMainChapel
-            ? true
-            : slot.priest.trim().toLowerCase() === 'open'
-              ? true
-              : slot.needsAcolyte);
+        const effectiveNeedsAcolyte = resolveEffectiveSlotNeedsAcolyte(
+          slot,
+          rowPriest,
+          targetPriestObj,
+        );
         const policy = resolveSlotPolicy(
           { ...slot, priest: rowPriest, needsAcolyte: effectiveNeedsAcolyte },
           rules,
         );
-        if (policy.leaveBlank) {
-          return `No permitido: ${slot.place.trim() || 'Oratory'} debe permanecer en blanco según las reglas activas.`;
+        if (policy.leaveBlank && !allowOverride) {
+          return slot.isMainChapel
+            ? 'No permitido: en Capilla Principal el celebrante no lleva acólito propio (sirven los de la capilla principal).'
+            : `No permitido: ${slot.place.trim() || 'Oratory'} debe permanecer en blanco según las reglas activas.`;
         }
         if (
           priestCohortMode === 'currents' &&
@@ -1609,20 +1655,27 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
   const tentativeMainPriest = pickTentativeMainPriest();
 
   // Pre-compute chapel policies for all slots
+  const priestsByNormGen = new Map(priests.map((p) => [normalizeText(p.name), p]));
   const slotPolicies = chapels.map((slot) => {
     const isPriestInactive = inactivePriests.has(normalizeText(slot.priest));
-    const isOpenOrEmpty = !slot.priest.trim() || slot.priest.trim().toLowerCase() === 'open';
     if (slot.isMainChapel) {
       // Always rotate tentative Main Celebrant across all active priests
       const effectivePriest = tentativeMainPriest;
-      if (noAcolytePriests.has(normalizeText(effectivePriest))) {
+      const effPriestObj = priestsByNormGen.get(normalizeText(effectivePriest));
+      const effectiveNeeds = resolveEffectiveSlotNeedsAcolyte(slot, effectivePriest, effPriestObj);
+      if (!effectiveNeeds) {
         return {
           kind: 'no_acolyte' as const,
           effectivePriest,
           policy: { leaveBlank: true, requiredGroup: null },
         };
       }
-      const effectiveSlot: ChapelSlot = { ...slot, priest: effectivePriest, needsAcolyte: true };
+      const effectiveSlot: ChapelSlot = {
+        ...slot,
+        priest: effectivePriest,
+        needsAcolyte: true,
+        acolytePolicy: getSlotAcolytePolicy(slot),
+      };
       const policy = resolveSlotPolicy(effectiveSlot, rules);
       if (policy.pinnedBrother && !isBlockedService(policy.pinnedBrother)) {
         return { kind: 'pinned' as const, effectivePriest, policy };
@@ -1636,14 +1689,20 @@ export function generateWeeklySchedule(params: GenerateScheduleParams): WeeklySc
         policy: { leaveBlank: true, requiredGroup: null },
       };
     }
-    if (noAcolytePriests.has(normalizeText(slot.priest))) {
+    const slotPriestObj = priestsByNormGen.get(normalizeText(slot.priest));
+    const slotPolicy = getSlotAcolytePolicy(slot);
+    if (noAcolytePriests.has(normalizeText(slot.priest)) && slotPolicy !== 'always') {
       return {
         kind: 'no_acolyte' as const,
         effectivePriest: slot.priest,
         policy: { leaveBlank: true, requiredGroup: null },
       };
     }
-    const policy = resolveSlotPolicy(slot, rules);
+    const effectiveNeeds = resolveEffectiveSlotNeedsAcolyte(slot, slot.priest, slotPriestObj);
+    const policy = resolveSlotPolicy(
+      { ...slot, needsAcolyte: effectiveNeeds, acolytePolicy: slotPolicy === 'always' ? 'always' : effectiveNeeds ? 'assign' : 'none' },
+      rules,
+    );
     if (policy.leaveBlank) {
       return { kind: 'blank' as const, effectivePriest: slot.priest, policy };
     }
@@ -2370,19 +2429,20 @@ export function reconcileScheduleWithRoster(
     }
 
     if (!invalid && slot) {
-      const rowPriestLower = row.priest.trim().toLowerCase();
-      const rowPriestMissing = !rowPriestLower || rowPriestLower === 'open';
-      const effectiveNeedsAcolyte = slot.isMainChapel
-        ? true
-        : !rowPriestMissing &&
-          (slot.priest.trim().toLowerCase() === 'open' ? true : slot.needsAcolyte);
+      const effectiveNeedsAcolyte = resolveEffectiveSlotNeedsAcolyte(slot, row.priest, priestObj);
+      const slotPolicy = getSlotAcolytePolicy(slot);
       const policy = resolveSlotPolicy(
-        { ...slot, priest: row.priest, needsAcolyte: effectiveNeedsAcolyte },
+        {
+          ...slot,
+          priest: row.priest,
+          needsAcolyte: effectiveNeedsAcolyte,
+          acolytePolicy: slotPolicy === 'always' ? 'always' : effectiveNeedsAcolyte ? 'assign' : 'none',
+        },
         rules,
       );
       if (
         policy.leaveBlank ||
-        noAcolytePriests.has(normalizeText(row.priest)) ||
+        (noAcolytePriests.has(normalizeText(row.priest)) && slotPolicy !== 'always') ||
         (priestMode === 'currents' && priestObj?.ordinaryAcolytes?.length && !isOrdinary && resolveContradictions) ||
         ((priestMode === 'novice' || priestMode === 'humanist') && br && br.group !== priestMode) ||
         (priestMode === null &&
@@ -2710,16 +2770,26 @@ export function reconcileScheduleWithRoster(
     if (!slot) continue;
     const rowPriestLower = row.priest.trim().toLowerCase();
     const rowPriestMissing = !rowPriestLower || rowPriestLower === 'open';
-    if (rowPriestMissing || noAcolytePriests.has(normalizeText(row.priest))) {
+    const slotPolicyRepair = getSlotAcolytePolicy(slot);
+    if (
+      rowPriestMissing ||
+      (noAcolytePriests.has(normalizeText(row.priest)) && slotPolicyRepair !== 'always')
+    ) {
       continue;
     }
-    const effectiveNeedsAcolyte = slot.isMainChapel
-      ? true
-      : slot.priest.trim().toLowerCase() === 'open'
-        ? true
-        : slot.needsAcolyte;
+    const priestObjRepair = priestsByNorm.get(normalizeText(row.priest));
+    const effectiveNeedsAcolyte = resolveEffectiveSlotNeedsAcolyte(
+      slot,
+      row.priest,
+      priestObjRepair,
+    );
     const policy = resolveSlotPolicy(
-      { ...slot, priest: row.priest, needsAcolyte: effectiveNeedsAcolyte },
+      {
+        ...slot,
+        priest: row.priest,
+        needsAcolyte: effectiveNeedsAcolyte,
+        acolytePolicy: slotPolicyRepair === 'always' ? 'always' : effectiveNeedsAcolyte ? 'assign' : 'none',
+      },
       rules,
     );
     if (policy.leaveBlank) continue;
@@ -3118,12 +3188,20 @@ export function validateSchedule(
 
     const rowPriestLower = row.priest.trim().toLowerCase();
     const rowPriestMissing = !rowPriestLower || rowPriestLower === 'open';
-    const effectiveNeedsAcolyte = slot.isMainChapel
-      ? true
-      : !rowPriestMissing &&
-        (slot.priest.trim().toLowerCase() === 'open' ? true : slot.needsAcolyte);
+    const slotPriestObj = priestMapByNorm.get(normalizeText(row.priest));
+    const slotPolicyVal = getSlotAcolytePolicy(slot);
+    const effectiveNeedsAcolyte = resolveEffectiveSlotNeedsAcolyte(
+      slot,
+      row.priest,
+      slotPriestObj,
+    );
     const policy = resolveSlotPolicy(
-      { ...slot, priest: row.priest, needsAcolyte: effectiveNeedsAcolyte },
+      {
+        ...slot,
+        priest: row.priest,
+        needsAcolyte: effectiveNeedsAcolyte,
+        acolytePolicy: slotPolicyVal === 'always' ? 'always' : effectiveNeedsAcolyte ? 'assign' : 'none',
+      },
       rules,
     );
     const label = `${slot.place.trim() || 'Oratory'} (${row.time} · ${row.priest})`;
@@ -3150,7 +3228,7 @@ export function validateSchedule(
       continue;
     }
 
-    if (noAcolytePriests.has(normalizeText(row.priest))) {
+    if (noAcolytePriests.has(normalizeText(row.priest)) && slotPolicyVal !== 'always') {
       if (ac) {
         violations.push({
           id: `v-priest-no-acolyte-${row.slotId}`,

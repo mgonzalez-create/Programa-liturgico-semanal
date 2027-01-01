@@ -350,6 +350,30 @@ export interface ExtraUiStrings {
     keptBothNotice: string;
     replacementFor: string;
   };
+  acolytePolicy: {
+    always: string;
+    assign: string;
+    none: string;
+    mainChapelNote: string;
+  };
+  calendarSimple: {
+    shortDesc: string;
+    showHowItWorks: string;
+    hideHowItWorks: string;
+    step1: string;
+    step2: string;
+    step3: string;
+    modeMergeHint: string;
+    modePrefer2Hint: string;
+    modeOnly1Hint: string;
+    modeOnly2Hint: string;
+  };
+  rulesAlert: {
+    errorsBadge: string;
+    warningsBadge: string;
+    bannerErrors: string;
+    bannerWarnings: string;
+  };
 }
 
 export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
@@ -471,6 +495,30 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       keptBothNotice: 'Se mantuvieron ambos servicios con aviso.',
       replacementFor: 'Reemplazo para',
     },
+    acolytePolicy: {
+      always: 'Siempre',
+      assign: 'Asignar',
+      none: 'Sin acólito',
+      mainChapelNote: 'En Capilla Principal no lleva acólito propio (sirven los de la capilla principal).',
+    },
+    calendarSimple: {
+      shortDesc: 'Actualiza el calendario base o agrega otro para combinarlos.',
+      showHowItWorks: 'Ver cómo funciona',
+      hideHowItWorks: 'Ocultar ayuda',
+      step1: 'Cal. 1 es el calendario principal (PDF oficial 2026–2027).',
+      step2: 'Cal. 2 suma fiestas o rúbricas extra (como basic.txt o un archivo .ics/.json).',
+      step3: 'Elige abajo cómo mostrarlos juntos o descargarlos.',
+      modeMergeHint: 'Une la información de ambos calendarios.',
+      modePrefer2Hint: 'Si ambos tienen el mismo día, manda Cal. 2.',
+      modeOnly1Hint: 'Muestra solo el calendario base.',
+      modeOnly2Hint: 'Muestra solo el segundo calendario.',
+    },
+    rulesAlert: {
+      errorsBadge: 'errores en el horario',
+      warningsBadge: 'avisos en el horario',
+      bannerErrors: 'Hay contradicciones o errores activos en el horario. Revísalos en la pestaña de Reglas del horario.',
+      bannerWarnings: 'Hay avisos pendientes en el horario activo.',
+    },
   },
   en: {
     sheetToolbar: {
@@ -589,6 +637,30 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       manualResolvedPrefix: 'Manual change applied:',
       keptBothNotice: 'Kept both assignments with a rule warning.',
       replacementFor: 'Replacement for',
+    },
+    acolytePolicy: {
+      always: 'Always',
+      assign: 'Assign',
+      none: 'No acolyte',
+      mainChapelNote: 'Main Chapel celebrant has no separate acolyte (served by the Main Chapel altar servers).',
+    },
+    calendarSimple: {
+      shortDesc: 'Update the base calendar or add a second one to merge them.',
+      showHowItWorks: 'How it works',
+      hideHowItWorks: 'Hide help',
+      step1: 'Cal. 1 is the main calendar (official 2026–2027 PDF).',
+      step2: 'Cal. 2 adds extra feasts or rubrics (like basic.txt or an .ics/.json file).',
+      step3: 'Pick below how to display them together or export them.',
+      modeMergeHint: 'Combines details from both calendars.',
+      modePrefer2Hint: 'If both share a day, Cal. 2 takes priority.',
+      modeOnly1Hint: 'Shows only the base calendar.',
+      modeOnly2Hint: 'Shows only the second calendar.',
+    },
+    rulesAlert: {
+      errorsBadge: 'schedule errors',
+      warningsBadge: 'schedule warnings',
+      bannerErrors: 'There are active contradictions or errors in the schedule. Review them in the Schedule Rules tab.',
+      bannerWarnings: 'There are pending warnings in the active schedule.',
     },
   },
   pl: {
@@ -709,6 +781,30 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       keptBothNotice: 'Zachowano obie role z ostrzeżeniem.',
       replacementFor: 'Zastępstwo dla',
     },
+    acolytePolicy: {
+      always: 'Zawsze',
+      assign: 'Przydziel',
+      none: 'Bez akolity',
+      mainChapelNote: 'Celebrans w Kaplicy Głównej nie ma osobnego akolity (służą ministranci Kaplicy Głównej).',
+    },
+    calendarSimple: {
+      shortDesc: 'Zaktualizuj kalendarz główny lub dodaj drugi, aby je połączyć.',
+      showHowItWorks: 'Jak to działa',
+      hideHowItWorks: 'Ukryj pomoc',
+      step1: 'Kal. 1 to główny kalendarz (oficjalny PDF 2026–2027).',
+      step2: 'Kal. 2 dodaje święta lub rubryki (np. basic.txt lub plik .ics/.json).',
+      step3: 'Wybierz poniżej sposób wyświetlania lub eksportu.',
+      modeMergeHint: 'Łączy informacje z obu kalendarzy.',
+      modePrefer2Hint: 'Gdy oba mają ten sam dzień, pierwszeństwo ma Kal. 2.',
+      modeOnly1Hint: 'Pokazuje tylko kalendarz główny.',
+      modeOnly2Hint: 'Pokazuje tylko drugi kalendarz.',
+    },
+    rulesAlert: {
+      errorsBadge: 'błędy w grafiku',
+      warningsBadge: 'ostrzeżenia w grafiku',
+      bannerErrors: 'W grafiku występują błędy lub sprzeczności. Sprawdź je w zakładce Reguły w harmonogramie.',
+      bannerWarnings: 'W aktywnym grafiku są ostrzeżenia.',
+    },
   },
   pt: {
     sheetToolbar: {
@@ -828,6 +924,30 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       keptBothNotice: 'Ambas as funções mantidas com aviso.',
       replacementFor: 'Substituto para',
     },
+    acolytePolicy: {
+      always: 'Sempre',
+      assign: 'Atribuir',
+      none: 'Sem acólito',
+      mainChapelNote: 'Na Capela Principal não leva acólito próprio (servem os da capela principal).',
+    },
+    calendarSimple: {
+      shortDesc: 'Atualize o calendário base ou adicione outro para mesclar.',
+      showHowItWorks: 'Como funciona',
+      hideHowItWorks: 'Ocultar ajuda',
+      step1: 'Cal. 1 é o calendário principal (PDF oficial 2026–2027).',
+      step2: 'Cal. 2 adiciona festas ou rubricas extras (basic.txt ou .ics/.json).',
+      step3: 'Escolha abaixo como exibir juntos ou exportar.',
+      modeMergeHint: 'Une as informações de ambos os calendários.',
+      modePrefer2Hint: 'Se ambos tiverem o mesmo dia, vale o Cal. 2.',
+      modeOnly1Hint: 'Mostra apenas o calendário base.',
+      modeOnly2Hint: 'Mostra apenas o segundo calendário.',
+    },
+    rulesAlert: {
+      errorsBadge: 'erros na escala',
+      warningsBadge: 'avisos na escala',
+      bannerErrors: 'Há contradições ou erros ativos na escala. Revise na aba Regras da escala.',
+      bannerWarnings: 'Há avisos pendentes na escala ativa.',
+    },
   },
   fr: {
     sheetToolbar: {
@@ -946,6 +1066,30 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       manualResolvedPrefix: 'Modification manuelle appliquée :',
       keptBothNotice: 'Les deux rôles ont été maintenus avec un avis.',
       replacementFor: 'Remplaçant pour',
+    },
+    acolytePolicy: {
+      always: 'Toujours',
+      assign: 'Assigner',
+      none: 'Sans acolyte',
+      mainChapelNote: 'À la Chapelle Principale, le célébrant n’a pas d’acolyte séparé (servi par la chapelle principale).',
+    },
+    calendarSimple: {
+      shortDesc: 'Mettez à jour le calendrier principal ou ajoutez-en un second.',
+      showHowItWorks: 'Comment ça marche',
+      hideHowItWorks: 'Masquer l’aide',
+      step1: 'Cal. 1 est le calendrier principal (PDF officiel 2026–2027).',
+      step2: 'Cal. 2 ajoute des fêtes ou rubriques (basic.txt ou .ics/.json).',
+      step3: 'Choisissez ci-dessous comment les afficher ou les exporter.',
+      modeMergeHint: 'Réunit les informations des deux calendriers.',
+      modePrefer2Hint: 'Si les deux ont le même jour, Cal. 2 est prioritaire.',
+      modeOnly1Hint: 'Affiche uniquement le calendrier principal.',
+      modeOnly2Hint: 'Affiche uniquement le second calendrier.',
+    },
+    rulesAlert: {
+      errorsBadge: 'erreurs dans le planning',
+      warningsBadge: 'avertissements dans le planning',
+      bannerErrors: 'Il y a des contradictions ou des erreurs actives. Vérifiez-les dans l’onglet Règles du planning.',
+      bannerWarnings: 'Il y a des avertissements en attente dans le planning actif.',
     },
   },
 };

@@ -238,21 +238,35 @@ function migrateChapels(list: ChapelSlot[]): ChapelSlot[] {
   if (mainIsOpen) {
     updated = updated.map((c) => {
       if (c.id === 'main-chapel-730') {
+        const hasExplicitPolicy =
+          c.acolytePolicy === 'always' ||
+          c.acolytePolicy === 'assign' ||
+          c.acolytePolicy === 'none';
         return {
           ...c,
           priest: !hasVillafana || ivHasVillafana ? 'Fr. Santiago Villafaña' : 'Fr. John Studer',
-          needsAcolyte: true,
+          needsAcolyte: hasExplicitPolicy ? c.acolytePolicy !== 'none' : false,
+          acolytePolicy: hasExplicitPolicy ? c.acolytePolicy : 'none',
         };
       }
       if (c.id === 'oratory-iv-635' && ivHasVillafana) {
-        return { ...c, priest: 'Open', needsAcolyte: false };
+        return { ...c, priest: 'Open', needsAcolyte: false, acolytePolicy: 'none' };
       }
       return c;
     });
   } else {
-    updated = updated.map((c) =>
-      c.id === 'main-chapel-730' ? { ...c, needsAcolyte: true } : c,
-    );
+    updated = updated.map((c) => {
+      if (c.id !== 'main-chapel-730') return c;
+      if (
+        c.acolytePolicy === 'always' ||
+        c.acolytePolicy === 'assign' ||
+        c.acolytePolicy === 'none'
+      ) {
+        return c;
+      }
+      // Main Chapel celebrant is served by the Main Chapel altar servers by default
+      return { ...c, needsAcolyte: false, acolytePolicy: 'none' };
+    });
   }
 
   if (!novicesSlot) return updated;
@@ -511,15 +525,10 @@ function migrateScheduleOrder(
       return { ...m, priest: nextPriest, acolyte: nextAcolyte };
     }
     if (m.slotId === 'main-chapel-730' && (pLower.includes('miguel') || mainMissingPriest)) {
-      const nextAcolyte = m.acolyte.trim()
-        ? m.acolyte
-        : ivHasVillafana && ivRow?.acolyte.trim()
-          ? ivRow.acolyte
-          : pickUnusedHumanist();
       return {
         ...m,
         priest: !hasVillafana || ivHasVillafana ? 'Fr. Santiago Villafaña' : 'Fr. John Studer',
-        acolyte: nextAcolyte,
+        acolyte: '',
       };
     }
     if (m.slotId === 'oratory-iv-635' && mainMissingPriest && ivHasVillafana) {
@@ -2819,6 +2828,12 @@ export default function App() {
     () => violations.filter((v) => v.severity === 'error').length,
     [violations],
   );
+  const weeklyWarningCount = useMemo(
+    () => violations.filter((v) => v.severity === 'warning').length,
+    [violations],
+  );
+  const hasAnyRuleAlert = violations.length > 0;
+  const hasRuleErrors = weeklyErrorCount > 0;
 
   if (!isUnlocked && !freeEntry) {
     return (
@@ -2971,6 +2986,7 @@ export default function App() {
                   >
                     {navGroups.map((group) => {
                       const isActiveGroup = currentGroup.id === group.id;
+                      const showGroupAlert = group.id === 'setup' && hasAnyRuleAlert;
                       return (
                         <button
                           key={group.id}
@@ -2981,13 +2997,34 @@ export default function App() {
                             }
                             setMobileDrawerOpen(false);
                           }}
-                          className={`px-3 py-1.5 rounded-md text-xs lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs lg:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                             isActiveGroup
                               ? 'bg-indigo-700 text-white shadow-xs font-semibold'
                               : 'text-slate-700 bg-slate-100/80 hover:bg-slate-200/70 hover:text-slate-900'
                           }`}
                         >
-                          {group.label}
+                          <span>{group.label}</span>
+                          {showGroupAlert && (
+                            <span
+                              title={
+                                hasRuleErrors
+                                  ? `${weeklyErrorCount} ${EXTRA_UI_STRINGS[language].rulesAlert.errorsBadge}`
+                                  : `${weeklyWarningCount} ${EXTRA_UI_STRINGS[language].rulesAlert.warningsBadge}`
+                              }
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                                hasRuleErrors
+                                  ? isActiveGroup
+                                    ? 'bg-rose-500 text-white'
+                                    : 'bg-rose-100 text-rose-800 border border-rose-200'
+                                  : isActiveGroup
+                                    ? 'bg-amber-400 text-slate-900'
+                                    : 'bg-amber-100 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              <AlertTriangle className="w-3 h-3" />
+                              {hasRuleErrors ? weeklyErrorCount : violations.length}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -3001,6 +3038,7 @@ export default function App() {
                   >
                     {currentGroup.items.map((tab) => {
                       const isCurrent = activeTab === tab.id;
+                      const showRulesAlert = tab.id === 'rules' && hasAnyRuleAlert;
                       return (
                         <button
                           key={tab.id}
@@ -3011,13 +3049,27 @@ export default function App() {
                             setActiveTab(tab.id);
                             setMobileDrawerOpen(false);
                           }}
-                          className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
                             isCurrent
                               ? 'bg-indigo-50 text-indigo-800 border-indigo-200 font-semibold'
-                              : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
+                              : showRulesAlert && hasRuleErrors
+                                ? 'bg-rose-50 text-rose-800 border-rose-200 hover:bg-rose-100'
+                                : 'bg-white text-slate-600 border-slate-200 hover:text-slate-900 hover:bg-slate-50'
                           }`}
                         >
-                          {tab.label}
+                          <span>{tab.label}</span>
+                          {showRulesAlert && (
+                            <span
+                              className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                                hasRuleErrors
+                                  ? 'bg-rose-600 text-white'
+                                  : 'bg-amber-100 text-amber-800'
+                              }`}
+                            >
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              {hasRuleErrors ? weeklyErrorCount : violations.length}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -3124,8 +3176,15 @@ export default function App() {
                       >
                         {item.label}
                         {item.id === 'rules' && violations.length > 0 && (
-                          <span className="ml-1 inline-block px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">
-                            {violations.length}
+                          <span
+                            className={`ml-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                              weeklyErrorCount > 0
+                                ? 'bg-rose-600 text-white'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5" />
+                            {weeklyErrorCount > 0 ? weeklyErrorCount : violations.length}
                           </span>
                         )}
                         {item.id === 'history' && (
@@ -3215,7 +3274,20 @@ export default function App() {
                       >
                         {tab.label}
                         {tab.id === 'rules' && violations.length > 0 && (
-                          <span className="ml-1">({violations.length})</span>
+                          <span
+                            className={`ml-1 inline-flex items-center gap-0.5 px-1 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                              schedulePanelTab === tab.id
+                                ? weeklyErrorCount > 0
+                                  ? 'bg-rose-500 text-white'
+                                  : 'bg-amber-400 text-slate-900'
+                                : weeklyErrorCount > 0
+                                  ? 'bg-rose-100 text-rose-800'
+                                  : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            <AlertTriangle className="w-2.5 h-2.5" />
+                            {weeklyErrorCount > 0 ? weeklyErrorCount : violations.length}
+                          </span>
                         )}
                       </button>
                     ))}
@@ -4285,14 +4357,32 @@ export default function App() {
                     Boolean(selectedPriestObj?.active) &&
                     selectedPriestObj?.needsAcolyte === false;
 
+                  const slotPolicyLocal = slot
+                    ? slot.acolytePolicy ?? (slot.needsAcolyte ? 'assign' : 'none')
+                    : 'assign';
+                  const effectiveNeedsLocal = slot?.isMainChapel
+                    ? slotPolicyLocal === 'always'
+                      ? true
+                      : slotPolicyLocal === 'none'
+                        ? false
+                        : !priestNoAcolyte
+                    : !isOpen &&
+                      (slot?.priest.trim().toLowerCase() === 'open'
+                        ? true
+                        : slotPolicyLocal === 'always' ||
+                          (slotPolicyLocal !== 'none' &&
+                            (selectedPriestObj?.acolytePolicy === 'always' || !priestNoAcolyte)));
                   const effectiveSlot: ChapelSlot = slot
                     ? {
                         ...slot,
                         priest: isOpen ? 'Open' : cleanPriest,
-                        needsAcolyte: slot.isMainChapel
-                          ? true
-                          : !isOpen &&
-                            (slot.priest.trim().toLowerCase() === 'open' ? true : slot.needsAcolyte),
+                        needsAcolyte: effectiveNeedsLocal,
+                        acolytePolicy:
+                          slotPolicyLocal === 'always'
+                            ? 'always'
+                            : effectiveNeedsLocal
+                              ? 'assign'
+                              : 'none',
                       }
                     : {
                         id: slotId,
@@ -4312,7 +4402,7 @@ export default function App() {
                     ...prev,
                     massSchedule: prev.massSchedule.map((r) => {
                       if (r.slotId !== slotId) return r;
-                      if (policy.leaveBlank || priestNoAcolyte) {
+                      if (policy.leaveBlank) {
                         return { ...r, priest: isOpen ? 'Open' : cleanPriest, acolyte: '' };
                       }
                       if (policy.pinnedBrother) {
@@ -4480,6 +4570,8 @@ export default function App() {
             brothers={brothers}
             chapels={chapels}
             freeEntryEnabled={freeEntry}
+            errorCount={weeklyErrorCount}
+            warningCount={weeklyWarningCount}
             onToggleFreeEntry={handleToggleFreeEntry}
             onToggleRule={(id) => {
               const next = rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r));
@@ -4584,7 +4676,25 @@ export default function App() {
             }}
             onToggleNeedsAcolyte={(id) => {
               const next = priests.map((p) =>
-                p.id === id ? { ...p, needsAcolyte: p.needsAcolyte === false } : p,
+                p.id === id
+                  ? {
+                      ...p,
+                      needsAcolyte: p.needsAcolyte === false,
+                      acolytePolicy: p.needsAcolyte === false ? ('assign' as const) : ('none' as const),
+                    }
+                  : p,
+              );
+              updatePriests(next);
+            }}
+            onSetPriestAcolytePolicy={(id, policy) => {
+              const next = priests.map((p) =>
+                p.id === id
+                  ? {
+                      ...p,
+                      acolytePolicy: policy,
+                      needsAcolyte: policy !== 'none',
+                    }
+                  : p,
               );
               updatePriests(next);
             }}
@@ -4646,7 +4756,7 @@ export default function App() {
                     patch.priest && patch.priest.trim().toLowerCase() !== 'open'
                       ? patch.priest
                       : c.priest;
-                  return { ...c, ...patch, priest: nextPriest, needsAcolyte: true };
+                  return { ...c, ...patch, priest: nextPriest };
                 }
                 return { ...c, ...patch };
               });

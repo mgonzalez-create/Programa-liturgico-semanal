@@ -20,6 +20,7 @@ import {
   LC_CALENDAR_PDF_PATH,
   LcCalendarMonth,
 } from '../data/lcCalendar2027';
+import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import { useI18n } from '../i18n/I18nContext';
 import { LiturgicalColor } from '../types/liturgy';
 import {
@@ -79,6 +80,7 @@ export function CongregationCalendarView({
   onChangeMergeMode,
 }: CongregationCalendarViewProps) {
   const { t, language } = useI18n();
+  const calSimple = EXTRA_UI_STRINGS[language].calendarSimple;
   const months = mergedMonths.length > 0 ? mergedMonths : LC_CALENDAR_MONTHS;
 
   const initialYm = useMemo(() => {
@@ -92,6 +94,7 @@ export function CongregationCalendarView({
   const [filter, setFilter] = useState<DayFilter>('all');
   const [search, setSearch] = useState('');
   const [mergePanelOpen, setMergePanelOpen] = useState(true);
+  const [showMergeHelp, setShowMergeHelp] = useState(false);
   const [expandedDayIso, setExpandedDayIso] = useState<Record<string, boolean>>({});
   const cal1InputRef = useRef<HTMLInputElement | null>(null);
   const cal2InputRef = useRef<HTMLInputElement | null>(null);
@@ -341,8 +344,8 @@ export function CongregationCalendarView({
               <h2 className="text-sm font-semibold text-slate-900 truncate">
                 {t.calendar.manageMergeTitle}
               </h2>
-              <p className="text-[11px] text-slate-500 truncate">
-                {t.calendar.manageMergeDesc}
+              <p className="text-[11px] text-slate-500">
+                {calSimple.shortDesc}
               </p>
             </div>
           </div>
@@ -531,7 +534,35 @@ export function CongregationCalendarView({
                 </button>
               </div>
             </div>
-            <p className="text-[11px] text-slate-500">{t.calendar.uploadTwoHint}</p>
+            {/* Concise active mode explanation + optional 3-step guide */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-md px-3 py-2">
+              <span>
+                {mergeMode === 'merge'
+                  ? calSimple.modeMergeHint
+                  : mergeMode === 'prefer_secondary'
+                    ? calSimple.modePrefer2Hint
+                    : mergeMode === 'primary_only'
+                      ? calSimple.modeOnly1Hint
+                      : calSimple.modeOnly2Hint}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowMergeHelp((v) => !v)}
+                className="font-semibold text-indigo-700 hover:text-indigo-900 whitespace-nowrap"
+              >
+                {showMergeHelp ? calSimple.hideHowItWorks : calSimple.showHowItWorks}
+              </button>
+            </div>
+            {showMergeHelp && (
+              <div className="bg-indigo-50/50 border border-indigo-100 rounded-md px-3.5 py-2.5 text-xs text-slate-700 space-y-1">
+                <ul className="list-disc pl-4 space-y-1">
+                  <li>{calSimple.step1}</li>
+                  <li>{calSimple.step2}</li>
+                  <li>{calSimple.step3}</li>
+                </ul>
+                <p className="text-[11px] text-slate-500 pt-1">{t.calendar.uploadTwoHint}</p>
+              </div>
+            )}
           </div>
         )}
       </div>

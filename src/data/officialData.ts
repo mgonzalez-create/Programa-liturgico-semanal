@@ -220,7 +220,8 @@ export const OFFICIAL_CHAPEL_SLOTS: ChapelSlot[] = [
     priest: 'Fr. Santiago Villafaña',
     isOratory: false,
     isMainChapel: true,
-    needsAcolyte: true,
+    needsAcolyte: false,
+    acolytePolicy: 'none',
   },
 ];
 

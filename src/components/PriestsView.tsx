@@ -1,8 +1,6 @@
 import {
   CalendarPlus,
-  Check,
   Lock,
-  Minus,
   Pencil,
   Plus,
   RotateCcw,
@@ -16,6 +14,7 @@ import {
 import { useMemo, useState } from 'react';
 import { FR_ANDREAS_ORDINARY_ACOLYTES } from '../data/officialData';
 import {
+  AcolytePolicy,
   Brother,
   ChapelSlot,
   HomilyAssignment,
@@ -56,6 +55,7 @@ interface PriestsViewProps {
   weekEndDate: string;
   onToggleActive: (id: string) => void;
   onToggleNeedsAcolyte: (id: string) => void;
+  onSetPriestAcolytePolicy?: (id: string, policy: AcolytePolicy) => void;
   onToggleHomilyEligible: (id: string) => void;
   onAddHomily: (date: string, priestName: string) => void;
   onRemoveHomily: (homilyId: string) => void;
@@ -101,6 +101,7 @@ export function PriestsView({
   weekEndDate,
   onToggleActive,
   onToggleNeedsAcolyte,
+  onSetPriestAcolytePolicy,
   onToggleHomilyEligible,
   onAddHomily,
   onRemoveHomily,
@@ -116,6 +117,63 @@ export function PriestsView({
 }: PriestsViewProps) {
   const { language, t } = useI18n();
   const vTxt = EXTRA_UI_STRINGS[language].views;
+  const pTxt = EXTRA_UI_STRINGS[language].acolytePolicy;
+  const getPolicy = (p: Priest): AcolytePolicy => {
+    if (p.acolytePolicy === 'always' || p.acolytePolicy === 'assign' || p.acolytePolicy === 'none') {
+      return p.acolytePolicy;
+    }
+    return p.needsAcolyte === false ? 'none' : 'assign';
+  };
+  const renderAcolytePolicyButtons = (p: Priest) => {
+    const current = getPolicy(p);
+    return (
+      <div
+        className="inline-flex items-center rounded-md border border-slate-200 overflow-hidden bg-white align-middle"
+        role="group"
+        aria-label={`${p.name} — acolyte policy`}
+      >
+        {(
+          [
+            { value: 'always' as const, label: pTxt.always },
+            { value: 'assign' as const, label: pTxt.assign },
+            { value: 'none' as const, label: pTxt.none },
+          ]
+        ).map((opt) => {
+          const active = current === opt.value;
+          const activeTone =
+            opt.value === 'none'
+              ? 'bg-slate-700 text-white'
+              : opt.value === 'always'
+                ? 'bg-indigo-700 text-white'
+                : 'bg-indigo-100 text-indigo-900 font-semibold';
+          return (
+            <button
+              key={opt.value}
+              type="button"
+              disabled={isGuestMode}
+              aria-pressed={active}
+              onClick={() => {
+                if (onSetPriestAcolytePolicy) {
+                  onSetPriestAcolytePolicy(p.id, opt.value);
+                } else if ((opt.value === 'none') !== (current === 'none')) {
+                  onToggleNeedsAcolyte(p.id);
+                }
+              }}
+              className={`px-2 py-1 text-[11px] font-medium transition-colors border-r last:border-r-0 border-slate-200 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap ${
+                active ? activeTone : 'bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  };
+  const mainChapelSlotIds = useMemo(
+    () => new Set(chapels.filter((c) => c.isMainChapel).map((c) => c.id)),
+    [chapels],
+  );
   const [filter, setFilter] = useState<PriestsFilter>('all');
   const [search, setSearch] = useState('');
   const [name, setName] = useState('');
@@ -245,15 +303,31 @@ export function PriestsView({
   const renderPriestAcolyteSelect = (p: Priest, compact = false) => {
     const needsAcolyte = p.needsAcolyte !== false;
     const massRow = massRowByPriestNorm.get(normalizeLiturgyName(p.name));
+    const isMainCelebrantRow = Boolean(
+      massRow && (mainChapelSlotIds.has(massRow.slotId) || massRow.slotId === 'main-chapel-730'),
+    );
+    const mainSlot = chapels.find((c) => c.isMainChapel || c.id === 'main-chapel-730');
+    const mainDisabled = Boolean(
+      isMainCelebrantRow &&
+        mainSlot &&
+        (mainSlot.acolytePolicy === 'none' || (!mainSlot.acolytePolicy && !mainSlot.needsAcolyte)),
+    );
     if (!p.active || !needsAcolyte) {
       return (
         <span className="text-xs text-slate-400 italic">
-          {!p.active ? 'Ausente' : 'Sin acólito'}
+          {!p.active ? 'Ausente' : pTxt.none}
         </span>
       );
     }
     if (!massRow) {
       return <span className="text-xs text-slate-400">Sin capilla esta semana</span>;
+    }
+    if (mainDisabled) {
+      return (
+        <span className="text-[11px] text-slate-500 italic block max-w-[230px]">
+          {pTxt.mainChapelNote}
+        </span>
+      );
     }
 
     const chosenCohort: PriestCohortMode | null =
@@ -1050,24 +1124,8 @@ export function PriestsView({
                                 : p.defaultChapel || 'Not assigned to a Mass slot this week'}
                             </div>
                           </td>
-                          <td className="py-2.5 px-3 text-center">
-                            <button
-                              type="button"
-                              aria-pressed={needsAcolyte}
-                              onClick={() => onToggleNeedsAcolyte(p.id)}
-                              className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded border transition-colors ${
-                                needsAcolyte
-                                  ? 'bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100'
-                                  : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200/70'
-                              }`}
-                            >
-                              {needsAcolyte ? (
-                                <Check className="w-3 h-3" />
-                              ) : (
-                                <Minus className="w-3 h-3" />
-                              )}
-                              {needsAcolyte ? 'Sí' : 'No'}
-                            </button>
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            {renderAcolytePolicyButtons(p)}
                           </td>
                           <td className="py-2.5 px-4 text-right">
                             {renderPriestAcolyteSelect(p)}
@@ -1272,29 +1330,7 @@ export function PriestsView({
                             {renderPriestAcolyteSelect(p, true)}
                           </td>
                           <td className="py-2.5 px-4 text-right whitespace-nowrap space-x-2">
-                            <button
-                              type="button"
-                              disabled={isGuestMode}
-                              aria-pressed={needsAcolyte}
-                              title={
-                                needsAcolyte
-                                  ? 'Requires acolyte (click to leave acolyte blank)'
-                                  : 'Active without acolyte (left blank)'
-                              }
-                              onClick={() => onToggleNeedsAcolyte(p.id)}
-                              className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded border transition-colors disabled:opacity-50 disabled:cursor-not-allowed ${
-                                needsAcolyte
-                                  ? 'bg-indigo-50 border-indigo-200 text-indigo-800 hover:bg-indigo-100'
-                                  : 'bg-slate-100 border-slate-200 text-slate-500 hover:bg-slate-200/70'
-                              }`}
-                            >
-                              {needsAcolyte ? (
-                                <Check className="w-3 h-3" />
-                              ) : (
-                                <Minus className="w-3 h-3" />
-                              )}
-                              {needsAcolyte ? 'Sí' : 'No'}
-                            </button>
+                            {renderAcolytePolicyButtons(p)}
                             <button
                               type="button"
                               disabled={isGuestMode}

@@ -19,12 +19,14 @@ export interface Brother {
 }
 
 export type PriestCohortMode = 'novice' | 'humanist' | 'both' | 'currents';
+export type AcolytePolicy = 'always' | 'assign' | 'none';
 
 export interface Priest {
   id: string;
   name: string;
   active: boolean;
   needsAcolyte: boolean;
+  acolytePolicy?: AcolytePolicy;
   homilyEligible?: boolean;
   defaultChapel?: string;
   ordinaryAcolytes?: string[];
@@ -65,6 +67,7 @@ export interface ChapelSlot {
   isNovicesChapel?: boolean;
   isFixedPriest?: boolean;
   needsAcolyte: boolean;
+  acolytePolicy?: AcolytePolicy;
 }
 
 export type RuleCategory =

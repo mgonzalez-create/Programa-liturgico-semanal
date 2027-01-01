@@ -1,4 +1,4 @@
-import { Plus, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertTriangle, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import { useI18n } from '../i18n/I18nContext';
@@ -9,6 +9,8 @@ interface RulesViewProps {
   brothers: Brother[];
   chapels: ChapelSlot[];
   freeEntryEnabled?: boolean;
+  errorCount?: number;
+  warningCount?: number;
   onToggleFreeEntry?: () => void;
   onToggleRule: (ruleId: string) => void;
   onAddRule: (rule: LiturgicalRule) => void;
@@ -21,6 +23,8 @@ export function RulesView({
   brothers,
   chapels,
   freeEntryEnabled = false,
+  errorCount = 0,
+  warningCount = 0,
   onToggleFreeEntry,
   onToggleRule,
   onAddRule,
@@ -29,6 +33,7 @@ export function RulesView({
 }: RulesViewProps) {
   const { language } = useI18n();
   const vTxt = EXTRA_UI_STRINGS[language].views;
+  const rAlert = EXTRA_UI_STRINGS[language].rulesAlert;
   const [category, setCategory] = useState<RuleCategory>('default_chapel_group');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -118,6 +123,29 @@ export function RulesView({
           {vTxt.restoreRules}
         </button>
       </div>
+
+      {(errorCount > 0 || warningCount > 0) && (
+        <div
+          role="alert"
+          className={`flex items-center gap-2.5 px-4 py-3 rounded-lg border text-sm ${
+            errorCount > 0
+              ? 'bg-rose-50 border-rose-200 text-rose-900'
+              : 'bg-amber-50 border-amber-200 text-amber-900'
+          }`}
+        >
+          <AlertTriangle
+            className={`w-4 h-4 shrink-0 ${errorCount > 0 ? 'text-rose-600' : 'text-amber-600'}`}
+          />
+          <span>
+            <strong>
+              {errorCount > 0
+                ? `${errorCount} ${rAlert.errorsBadge}`
+                : `${warningCount} ${rAlert.warningsBadge}`}
+            </strong>{' '}
+            — {errorCount > 0 ? rAlert.bannerErrors : rAlert.bannerWarnings}
+          </span>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* Left: Active Rulebook */}
