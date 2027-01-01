@@ -1822,8 +1822,13 @@ export function getSpecialFieldReplacementOptions(
       ) {
         return false;
       }
-      // Also ensure the replacement isn't already serving on this day
-      return findSpecialBrotherUsages(schedule, dayIso, b.name, field, brothers).length === 0;
+      // Also ensure the replacement isn't already serving on any day that uses this shared group
+      return schedule.days
+        .filter((d) => d.groupId === grp.id)
+        .every(
+          (d) =>
+            findSpecialBrotherUsages(schedule, d.isoDate, b.name, field, brothers).length === 0,
+        );
     }
     return findSpecialMassDayConflict(schedule, day, field, b.name, brothers, rules) === null;
   });

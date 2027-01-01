@@ -3744,6 +3744,19 @@ export function isSameWeeklyTarget(a: AssignmentTarget, b: AssignmentTarget): bo
   return false;
 }
 
+function resolveBrotherRecord(
+  rawName: string,
+  brothers: Brother[],
+  byNorm: Map<string, Brother>,
+): Brother | undefined {
+  const clean = rawName.trim();
+  if (!clean) return undefined;
+  const direct = byNorm.get(normalizeText(clean));
+  if (direct) return direct;
+  const canonical = resolveCanonicalBrotherName(clean, brothers);
+  return canonical ? byNorm.get(normalizeText(canonical)) : undefined;
+}
+
 export function findWeeklyBrotherUsages(
   schedule: WeeklySchedule,
   brotherName: string,
