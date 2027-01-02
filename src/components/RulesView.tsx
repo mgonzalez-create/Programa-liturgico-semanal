@@ -1,5 +1,6 @@
-import { AlertTriangle, Plus, RotateCcw, Trash2, Wrench } from 'lucide-react';
+import { AlertTriangle, Plus, RotateCcw, Trash2, UserCheck, Wrench } from 'lucide-react';
 import { useState } from 'react';
+import { RULES_VIEW_UI, translateBuiltInRule } from '../i18n/dynamicDisplayTranslate';
 import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import { useI18n } from '../i18n/I18nContext';
 import { Brother, BrotherGroup, ChapelSlot, FormationYear, LiturgicalRule, RuleCategory } from '../types/liturgy';
@@ -12,7 +13,10 @@ interface RulesViewProps {
   errorCount?: number;
   warningCount?: number;
   isGuestMode?: boolean;
+  allowManualOverride?: boolean;
   onRepairSchedule?: () => void;
+  onManualRepair?: () => void;
+  onToggleInsist?: () => void;
   onToggleFreeEntry?: () => void;
   onToggleRule: (ruleId: string) => void;
   onAddRule: (rule: LiturgicalRule) => void;
@@ -28,16 +32,21 @@ export function RulesView({
   errorCount = 0,
   warningCount = 0,
   isGuestMode = false,
+  allowManualOverride = false,
   onRepairSchedule,
+  onManualRepair,
+  onToggleInsist,
   onToggleFreeEntry,
   onToggleRule,
   onAddRule,
   onDeleteRule,
   onResetRules,
 }: RulesViewProps) {
-  const { language, t } = useI18n();
+  const { language } = useI18n();
   const vTxt = EXTRA_UI_STRINGS[language].views;
   const rAlert = EXTRA_UI_STRINGS[language].rulesAlert;
+  const m = EXTRA_UI_STRINGS[language].manualRepair;
+  const ui = RULES_VIEW_UI[language];
   const [category, setCategory] = useState<RuleCategory>('default_chapel_group');
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -150,19 +159,47 @@ export function RulesView({
               — {errorCount > 0 ? rAlert.bannerErrors : rAlert.bannerWarnings}
             </span>
           </div>
-          {!isGuestMode && onRepairSchedule && (
-            <button
-              type="button"
-              onClick={onRepairSchedule}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md text-white transition-colors whitespace-nowrap shrink-0 ${
-                errorCount > 0
-                  ? 'bg-rose-700 hover:bg-rose-800'
-                  : 'bg-amber-700 hover:bg-amber-800'
-              }`}
-            >
-              <Wrench className="w-3.5 h-3.5" />
-              {t.schedule.repairRules}
-            </button>
+          {!isGuestMode && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onRepairSchedule && (
+                <button
+                  type="button"
+                  onClick={onRepairSchedule}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md text-white transition-colors whitespace-nowrap ${
+                    errorCount > 0
+                      ? 'bg-rose-700 hover:bg-rose-800'
+                      : 'bg-amber-700 hover:bg-amber-800'
+                  }`}
+                >
+                  <Wrench className="w-3.5 h-3.5" />
+                  {m.btnAuto}
+                </button>
+              )}
+              {onManualRepair && (
+                <button
+                  type="button"
+                  onClick={onManualRepair}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  {m.btnManual}
+                </button>
+              )}
+              {onToggleInsist && (
+                <button
+                  type="button"
+                  aria-pressed={allowManualOverride}
+                  onClick={onToggleInsist}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                    allowManualOverride
+                      ? 'border-amber-500 bg-amber-100 text-amber-950 font-semibold'
+                      : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {allowManualOverride ? m.btnInsisting : m.btnInsist}
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -172,53 +209,56 @@ export function RulesView({
         <div className="lg:col-span-7 bg-white border border-slate-200 rounded-lg divide-y divide-slate-100">
           <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
             <h2 className="text-sm font-semibold text-slate-900">
-              Configured Rules ({rules.filter((r) => r.enabled).length} active of {rules.length})
+              {ui.configuredRules} ({rules.filter((r) => r.enabled).length} {ui.activeOf} {rules.length})
             </h2>
-            <span className="text-xs text-slate-500">Applied in priority order</span>
+            <span className="text-xs text-slate-500">{ui.priorityOrder}</span>
           </div>
 
-          {rules.map((rule) => (
-            <div
-              key={rule.id}
-              className={`px-5 py-4 flex items-start justify-between gap-4 transition-colors ${
-                rule.enabled ? 'bg-white' : 'bg-slate-50/70 opacity-70'
-              }`}
-            >
-              <div className="space-y-1 min-w-0">
-                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-                  <span>{rule.title}</span>
-                  <span className="text-xs font-normal text-slate-500">
-                    · {rule.builtIn ? 'Core rule' : 'Custom'}
-                  </span>
+          {rules.map((rule) => {
+            const ruleDisplay = translateBuiltInRule(rule, language);
+            return (
+              <div
+                key={rule.id}
+                className={`px-5 py-4 flex items-start justify-between gap-4 transition-colors ${
+                  rule.enabled ? 'bg-white' : 'bg-slate-50/70 opacity-70'
+                }`}
+              >
+                <div className="space-y-1 min-w-0">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                    <span>{ruleDisplay.title}</span>
+                    <span className="text-xs font-normal text-slate-500">
+                      · {rule.builtIn ? ui.coreRule : ui.customRule}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">{ruleDisplay.description}</p>
                 </div>
-                <p className="text-xs text-slate-600 leading-relaxed">{rule.description}</p>
-              </div>
 
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onToggleRule(rule.id)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
-                    rule.enabled
-                      ? 'bg-indigo-700 text-white border-indigo-700 hover:bg-indigo-800'
-                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                  }`}
-                >
-                  {rule.enabled ? 'Active' : 'Paused'}
-                </button>
-                {!rule.builtIn && (
+                <div className="flex items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    aria-label={`Delete rule ${rule.title}`}
-                    onClick={() => onDeleteRule(rule.id)}
-                    className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors"
+                    onClick={() => onToggleRule(rule.id)}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                      rule.enabled
+                        ? 'bg-indigo-700 text-white border-indigo-700 hover:bg-indigo-800'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
                   >
-                    <Trash2 className="w-4 h-4" />
+                    {rule.enabled ? ui.active : ui.paused}
                   </button>
-                )}
+                  {!rule.builtIn && (
+                    <button
+                      type="button"
+                      aria-label={`Delete rule ${ruleDisplay.title}`}
+                      onClick={() => onDeleteRule(rule.id)}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 rounded-md hover:bg-rose-50 transition-colors"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Right: Add New Rule */}
@@ -228,31 +268,31 @@ export function RulesView({
         >
           <div className="border-b border-slate-100 pb-3 space-y-1">
             <h2 className="text-base font-semibold text-slate-900">
-              Add New Rule or Exception
+              {ui.addTitle}
             </h2>
             <p className="text-xs text-slate-500">
-              Example: set the pending RCMC Chapel rule, pin an acolyte, or add a temporary exclusion.
+              {ui.addSubtitle}
             </p>
           </div>
 
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-slate-700">Rule Type</label>
+            <label className="block text-xs font-medium text-slate-700">{ui.ruleType}</label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value as RuleCategory)}
               className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm text-slate-900 focus:outline-none focus:border-indigo-600"
             >
-              <option value="default_chapel_group">Assign group / year / size to chapel</option>
-              <option value="chapel_pin_brother">Pin specific brother to chapel</option>
-              <option value="chapel_blank">Leave chapel or oratory blank</option>
-              <option value="acolyte_exclusion">Exclude brother from Acolyte column</option>
-              <option value="custom_rule">General note or instruction</option>
+              <option value="default_chapel_group">{ui.typeGroup}</option>
+              <option value="chapel_pin_brother">{ui.typePin}</option>
+              <option value="chapel_blank">{ui.typeBlank}</option>
+              <option value="acolyte_exclusion">{ui.typeExclude}</option>
+              <option value="custom_rule">{ui.typeCustom}</option>
             </select>
           </div>
 
           {['default_chapel_group', 'chapel_pin_brother', 'chapel_blank'].includes(category) && (
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700">Chapel or Oratory</label>
+              <label className="block text-xs font-medium text-slate-700">{ui.chapelLabel}</label>
               <select
                 value={targetPlace}
                 onChange={(e) => setTargetPlace(e.target.value)}
@@ -270,36 +310,36 @@ export function RulesView({
           {category === 'default_chapel_group' && (
             <div className="grid grid-cols-3 gap-2">
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-700">Group</label>
+                <label className="block text-xs font-medium text-slate-700">{ui.groupLabel}</label>
                 <select
                   value={targetGroup}
                   onChange={(e) => setTargetGroup(e.target.value as BrotherGroup)}
                   className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-600"
                 >
-                  <option value="humanist">Humanists</option>
-                  <option value="novice">Novices</option>
+                  <option value="humanist">{ui.humanists}</option>
+                  <option value="novice">{ui.novices}</option>
                 </select>
               </div>
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-700">Year</label>
+                <label className="block text-xs font-medium text-slate-700">{ui.yearLabel}</label>
                 <select
                   value={targetYear}
                   onChange={(e) => setTargetYear(e.target.value as FormationYear | '')}
                   className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-600"
                 >
-                  <option value="">Any</option>
+                  <option value="">{ui.anyLabel}</option>
                   <option value="H1">H1</option>
                   <option value="H2">H2</option>
                 </select>
               </div>
               <div className="space-y-1.5">
-                <label className="block text-xs font-medium text-slate-700">Size</label>
+                <label className="block text-xs font-medium text-slate-700">{ui.sizeLabel}</label>
                 <select
                   value={targetSize}
                   onChange={(e) => setTargetSize(e.target.value)}
                   className="w-full bg-white border border-slate-200 rounded-md px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-600"
                 >
-                  <option value="">Any</option>
+                  <option value="">{ui.anyLabel}</option>
                   <option value="3">3</option>
                   <option value="2.5">2.5</option>
                   <option value="2">2</option>
@@ -312,7 +352,7 @@ export function RulesView({
 
           {['chapel_pin_brother', 'acolyte_exclusion'].includes(category) && (
             <div className="space-y-1.5">
-              <label className="block text-xs font-medium text-slate-700">Brother</label>
+              <label className="block text-xs font-medium text-slate-700">{ui.brotherLabel}</label>
               <select
                 value={targetBrotherName}
                 onChange={(e) => setTargetBrotherName(e.target.value)}
@@ -320,7 +360,7 @@ export function RulesView({
               >
                 {brothers.map((b) => (
                   <option key={b.id} value={b.name}>
-                    {b.name} ({b.group === 'novice' ? 'Novice' : 'Humanist'} · {b.year})
+                    {b.name} ({b.group === 'novice' ? ui.novices : ui.humanists} · {b.year})
                   </option>
                 ))}
               </select>
@@ -329,13 +369,13 @@ export function RulesView({
 
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-slate-700">
-              Short Title (optional)
+              {ui.shortTitle}
             </label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g. RCMC Chapel with H2 novices"
+              placeholder={ui.shortTitlePlaceholder}
               maxLength={100}
               className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
             />
@@ -343,13 +383,13 @@ export function RulesView({
 
           <div className="space-y-1.5">
             <label className="block text-xs font-medium text-slate-700">
-              Rule Details (optional)
+              {ui.detailsLabel}
             </label>
             <textarea
               rows={2}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe the condition or exception..."
+              placeholder={ui.detailsPlaceholder}
               maxLength={240}
               className="w-full bg-white border border-slate-200 rounded-md px-3 py-2 text-sm focus:outline-none focus:border-indigo-600"
             />
@@ -360,7 +400,7 @@ export function RulesView({
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors"
           >
             <Plus className="w-4 h-4" />
-            Save & Enable Rule
+            {ui.saveEnable}
           </button>
         </form>
 
@@ -369,12 +409,10 @@ export function RulesView({
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <h3 className="text-sm font-semibold text-slate-900">
-                  App Access (Free Entry)
+                  {ui.freeEntryTitle}
                 </h3>
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  {freeEntryEnabled
-                    ? 'Free entry is active in this browser: no password is requested on launch and the Sign Out button is hidden.'
-                    : 'Sacristy password is required on launch and the Sign Out button is shown in the top-right corner.'}
+                  {freeEntryEnabled ? ui.freeEntryOnDesc : ui.freeEntryOffDesc}
                 </p>
               </div>
               <button
@@ -386,7 +424,7 @@ export function RulesView({
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                {freeEntryEnabled ? 'Free Entry Active' : 'Enable Free Entry'}
+                {freeEntryEnabled ? ui.freeEntryOnBtn : ui.freeEntryOffBtn}
               </button>
             </div>
           </div>

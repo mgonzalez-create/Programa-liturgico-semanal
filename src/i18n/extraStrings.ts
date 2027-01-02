@@ -374,6 +374,32 @@ export interface ExtraUiStrings {
     bannerErrors: string;
     bannerWarnings: string;
   };
+  manualRepair: {
+    btnManual: string;
+    btnAuto: string;
+    btnInsist: string;
+    btnInsisting: string;
+    title: string;
+    subtitle: string;
+    remainingErrors: string;
+    remainingWarnings: string;
+    allResolved: string;
+    apply: string;
+    cancel: string;
+    leaveBlank: string;
+    setOpen: string;
+    removeEntry: string;
+    chooseOption: string;
+    noOptions: string;
+    errorBadge: string;
+    warningBadge: string;
+    keepRole: string;
+    dateLabel: string;
+    autoFixRemaining: string;
+    appliedToast: string;
+    insistToast: string;
+    applyAction: string;
+  };
 }
 
 export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
@@ -393,7 +419,7 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       copiedForSheets: 'Copiado para Sheets',
       downloadExcel: 'Descargar Excel (.xlsx)',
       csv: 'CSV',
-      print: 'Imprimir',
+      print: 'PDF / Imprimir',
       guestBanner: 'Modo Invitado: el horario mantiene su diseño clásico fijo y solo los editores pueden modificarlo.',
       readOnlyBanner: 'Documento en solo lectura para proteger el historial de análisis.',
       overrideBanner: 'Modo excepción activo: las listas incluyen hermanos ya asignados a otro rol o tamaño.',
@@ -516,8 +542,34 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
     rulesAlert: {
       errorsBadge: 'errores en el horario',
       warningsBadge: 'avisos en el horario',
-      bannerErrors: 'Hay contradicciones o errores activos en el horario. Revísalos en la pestaña de Reglas del horario.',
-      bannerWarnings: 'Hay avisos pendientes en el horario activo.',
+      bannerErrors: 'Hay contradicciones o errores activos en el horario. Puedes insistir, reparar manualmente o reparar automáticamente.',
+      bannerWarnings: 'Hay avisos pendientes en el horario activo. Puedes insistir, reparar manualmente o reparar automáticamente.',
+    },
+    manualRepair: {
+      btnManual: 'Reparar manualmente',
+      btnAuto: 'Reparar automáticamente',
+      btnInsist: 'Insistir',
+      btnInsisting: 'Insistiendo',
+      title: 'Reparación manual de errores',
+      subtitle: 'Revisa cada error o aviso y elige una opción válida para corregirlo.',
+      remainingErrors: 'error(es)',
+      remainingWarnings: 'aviso(s)',
+      allResolved: 'Todos los errores y avisos han sido resueltos. Pulsa "Aplicar cambios" para guardar.',
+      apply: 'Aplicar cambios',
+      cancel: 'Cancelar',
+      leaveBlank: 'Dejar en blanco',
+      setOpen: 'Poner en Open',
+      removeEntry: 'Quitar entrada',
+      chooseOption: 'Elegir opción...',
+      noOptions: 'No hay opciones libres sin conflicto; puedes dejarlo en blanco o insistir.',
+      errorBadge: 'Error',
+      warningBadge: 'Aviso',
+      keepRole: 'Mantener actual',
+      dateLabel: 'Fecha',
+      autoFixRemaining: 'Reparar automáticamente el resto',
+      appliedToast: 'Cambios de reparación manual aplicados.',
+      insistToast: 'Modo insistir activo: se mantienen tus excepciones manuales.',
+      applyAction: 'Aplicar',
     },
   },
   en: {
@@ -536,7 +588,7 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       copiedForSheets: 'Copied for Sheets',
       downloadExcel: 'Download Excel (.xlsx)',
       csv: 'CSV',
-      print: 'Print',
+      print: 'PDF / Print',
       guestBanner: 'Guest Mode: Schedule keeps its fixed classic design and only editors can modify assignments.',
       readOnlyBanner: 'Read-only document to protect historical rotation analysis.',
       overrideBanner: 'Override mode active: dropdowns include brothers already serving in another role or size.',
@@ -659,8 +711,34 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
     rulesAlert: {
       errorsBadge: 'schedule errors',
       warningsBadge: 'schedule warnings',
-      bannerErrors: 'There are active contradictions or errors in the schedule. Review them in the Schedule Rules tab.',
-      bannerWarnings: 'There are pending warnings in the active schedule.',
+      bannerErrors: 'There are active contradictions or errors in the schedule. You can insist, repair manually, or auto-repair.',
+      bannerWarnings: 'There are pending warnings in the active schedule. You can insist, repair manually, or auto-repair.',
+    },
+    manualRepair: {
+      btnManual: 'Repair manually',
+      btnAuto: 'Auto-repair',
+      btnInsist: 'Insist',
+      btnInsisting: 'Insisting',
+      title: 'Manual Error Repair',
+      subtitle: 'Review each error or warning and pick a valid option to fix it.',
+      remainingErrors: 'error(s)',
+      remainingWarnings: 'warning(s)',
+      allResolved: 'All errors and warnings have been resolved. Click "Apply changes" to save.',
+      apply: 'Apply changes',
+      cancel: 'Cancel',
+      leaveBlank: 'Leave blank',
+      setOpen: 'Set to Open',
+      removeEntry: 'Remove entry',
+      chooseOption: 'Choose option...',
+      noOptions: 'No conflict-free options available; leave blank or insist.',
+      errorBadge: 'Error',
+      warningBadge: 'Warning',
+      keepRole: 'Keep current',
+      dateLabel: 'Date',
+      autoFixRemaining: 'Auto-repair remaining',
+      appliedToast: 'Manual repair changes applied.',
+      insistToast: 'Insist mode active: keeping your manual exceptions.',
+      applyAction: 'Apply',
     },
   },
   pl: {
@@ -679,7 +757,7 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       copiedForSheets: 'Skopiowano do Arkuszy',
       downloadExcel: 'Pobierz Excel (.xlsx)',
       csv: 'CSV',
-      print: 'Drukuj',
+      print: 'PDF / Drukuj',
       guestBanner: 'Tryb Gościa: plan zachowuje stały klasyczny układ; tylko edytorzy mogą zmieniać przydziały.',
       readOnlyBanner: 'Dokument tylko do odczytu, aby chronić historię rotacji.',
       overrideBanner: 'Tryb wyjątku aktywny: listy zawierają braci już przypisanych do innej roli lub rozmiaru.',
@@ -802,8 +880,34 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
     rulesAlert: {
       errorsBadge: 'błędy w grafiku',
       warningsBadge: 'ostrzeżenia w grafiku',
-      bannerErrors: 'W grafiku występują błędy lub sprzeczności. Sprawdź je w zakładce Reguły w harmonogramie.',
-      bannerWarnings: 'W aktywnym grafiku są ostrzeżenia.',
+      bannerErrors: 'W grafiku występują błędy lub sprzeczności. Możesz zachować wyjątki, naprawić ręcznie lub automatycznie.',
+      bannerWarnings: 'W aktywnym grafiku są ostrzeżenia. Możesz zachować wyjątki, naprawić ręcznie lub automatycznie.',
+    },
+    manualRepair: {
+      btnManual: 'Napraw ręcznie',
+      btnAuto: 'Napraw automatycznie',
+      btnInsist: 'Zachowaj',
+      btnInsisting: 'Zachowywanie',
+      title: 'Ręczna naprawa błędów',
+      subtitle: 'Sprawdź każdy błąd lub ostrzeżenie i wybierz poprawną opcję.',
+      remainingErrors: 'błąd(y)',
+      remainingWarnings: 'ostrzeżenie(a)',
+      allResolved: 'Wszystkie błędy i ostrzeżenia zostały rozwiązane. Kliknij „Zastosuj zmiany”.',
+      apply: 'Zastosuj zmiany',
+      cancel: 'Anuluj',
+      leaveBlank: 'Zostaw puste',
+      setOpen: 'Ustaw jako Open',
+      removeEntry: 'Usuń wpis',
+      chooseOption: 'Wybierz opcję...',
+      noOptions: 'Brak wolnych opcji bez konfliktu; możesz zostawić puste lub zachować.',
+      errorBadge: 'Błąd',
+      warningBadge: 'Ostrzeżenie',
+      keepRole: 'Zostaw obecne',
+      dateLabel: 'Data',
+      autoFixRemaining: 'Napraw automatycznie resztę',
+      appliedToast: 'Zastosowano ręczne poprawki.',
+      insistToast: 'Tryb zachowania aktywny: wyjątki ręczne pozostają.',
+      applyAction: 'Zastosuj',
     },
   },
   pt: {
@@ -822,7 +926,7 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       copiedForSheets: 'Copiado para Planilhas',
       downloadExcel: 'Baixar Excel (.xlsx)',
       csv: 'CSV',
-      print: 'Imprimir',
+      print: 'PDF / Imprimir',
       guestBanner: 'Modo Convidado: o horário mantém o desenho clássico fixo e apenas editores podem alterá-lo.',
       readOnlyBanner: 'Documento em modo somente leitura para proteger o histórico de análises.',
       overrideBanner: 'Modo exceção ativo: as listas incluem irmãos já escalados em outra função ou tamanho.',
@@ -945,8 +1049,34 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
     rulesAlert: {
       errorsBadge: 'erros na escala',
       warningsBadge: 'avisos na escala',
-      bannerErrors: 'Há contradições ou erros ativos na escala. Revise na aba Regras da escala.',
-      bannerWarnings: 'Há avisos pendentes na escala ativa.',
+      bannerErrors: 'Há contradições ou erros ativos na escala. Você pode insistir, reparar manualmente ou automaticamente.',
+      bannerWarnings: 'Há avisos pendentes na escala ativa. Você pode insistir, reparar manualmente ou automaticamente.',
+    },
+    manualRepair: {
+      btnManual: 'Reparar manualmente',
+      btnAuto: 'Reparar automaticamente',
+      btnInsist: 'Insistir',
+      btnInsisting: 'Insistindo',
+      title: 'Reparo manual de erros',
+      subtitle: 'Revise cada erro ou aviso e escolha uma opção válida para corrigi-lo.',
+      remainingErrors: 'erro(s)',
+      remainingWarnings: 'aviso(s)',
+      allResolved: 'Todos os erros e avisos foram resolvidos. Clique em "Aplicar alterações".',
+      apply: 'Aplicar alterações',
+      cancel: 'Cancelar',
+      leaveBlank: 'Deixar em branco',
+      setOpen: 'Definir como Open',
+      removeEntry: 'Remover entrada',
+      chooseOption: 'Escolher opção...',
+      noOptions: 'Não há opções livres sem conflito; deixe em branco ou insista.',
+      errorBadge: 'Erro',
+      warningBadge: 'Aviso',
+      keepRole: 'Manter atual',
+      dateLabel: 'Data',
+      autoFixRemaining: 'Reparar automaticamente o restante',
+      appliedToast: 'Alterações de reparo manual aplicadas.',
+      insistToast: 'Modo insistir ativo: mantendo suas exceções manuais.',
+      applyAction: 'Aplicar',
     },
   },
   fr: {
@@ -965,7 +1095,7 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
       copiedForSheets: 'Copié pour Sheets',
       downloadExcel: 'Télécharger Excel (.xlsx)',
       csv: 'CSV',
-      print: 'Imprimer',
+      print: 'PDF / Imprimer',
       guestBanner: 'Mode Invité : l’horaire conserve son format classique fixe et seuls les éditeurs peuvent le modifier.',
       readOnlyBanner: 'Document en lecture seule pour préserver l’historique des rotations.',
       overrideBanner: 'Mode dérogation actif : les listes incluent les frères déjà affectés à un autre rôle ou une autre taille.',
@@ -1088,8 +1218,34 @@ export const EXTRA_UI_STRINGS: Record<AppLanguage, ExtraUiStrings> = {
     rulesAlert: {
       errorsBadge: 'erreurs dans le planning',
       warningsBadge: 'avertissements dans le planning',
-      bannerErrors: 'Il y a des contradictions ou des erreurs actives. Vérifiez-les dans l’onglet Règles du planning.',
-      bannerWarnings: 'Il y a des avertissements en attente dans le planning actif.',
+      bannerErrors: 'Il y a des contradictions ou des erreurs actives. Vous pouvez insister, réparer manuellement ou automatiquement.',
+      bannerWarnings: 'Il y a des avertissements en attente. Vous pouvez insister, réparer manuellement ou automatiquement.',
+    },
+    manualRepair: {
+      btnManual: 'Réparer manuellement',
+      btnAuto: 'Réparer automatiquement',
+      btnInsist: 'Insister',
+      btnInsisting: 'Maintenu',
+      title: 'Réparation manuelle des erreurs',
+      subtitle: 'Examinez chaque erreur ou avertissement et choisissez une option valide.',
+      remainingErrors: 'erreur(s)',
+      remainingWarnings: 'avertissement(s)',
+      allResolved: 'Toutes les erreurs et avertissements sont résolus. Cliquez sur « Appliquer ».',
+      apply: 'Appliquer',
+      cancel: 'Annuler',
+      leaveBlank: 'Laisser vide',
+      setOpen: 'Mettre en Open',
+      removeEntry: 'Supprimer',
+      chooseOption: 'Choisir une option...',
+      noOptions: 'Aucune option sans conflit ; laissez vide ou insistez.',
+      errorBadge: 'Erreur',
+      warningBadge: 'Avertissement',
+      keepRole: 'Garder actuel',
+      dateLabel: 'Date',
+      autoFixRemaining: 'Réparer automatiquement le reste',
+      appliedToast: 'Corrections manuelles appliquées.',
+      insistToast: 'Mode maintien actif : vos exceptions manuelles sont conservées.',
+      applyAction: 'Appliquer',
     },
   },
 };

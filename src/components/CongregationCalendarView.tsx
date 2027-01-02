@@ -20,6 +20,11 @@ import {
   LC_CALENDAR_PDF_PATH,
   LcCalendarMonth,
 } from '../data/lcCalendar2027';
+import {
+  CALENDAR_UI_EXTRA,
+  formatCalendarMonthLabel,
+  formatCalendarWeekday,
+} from '../i18n/dynamicDisplayTranslate';
 import { EXTRA_UI_STRINGS } from '../i18n/extraStrings';
 import { useI18n } from '../i18n/I18nContext';
 import { LiturgicalColor } from '../types/liturgy';
@@ -81,6 +86,7 @@ export function CongregationCalendarView({
 }: CongregationCalendarViewProps) {
   const { t, language } = useI18n();
   const calSimple = EXTRA_UI_STRINGS[language].calendarSimple;
+  const calX = CALENDAR_UI_EXTRA[language];
   const months = mergedMonths.length > 0 ? mergedMonths : LC_CALENDAR_MONTHS;
 
   const initialYm = useMemo(() => {
@@ -93,7 +99,8 @@ export function CongregationCalendarView({
   const [selectedYm, setSelectedYm] = useState<string>(initialYm);
   const [filter, setFilter] = useState<DayFilter>('all');
   const [search, setSearch] = useState('');
-  const [mergePanelOpen, setMergePanelOpen] = useState(true);
+  const [mergePanelOpen, setMergePanelOpen] = useState(false);
+  const [showDirectives, setShowDirectives] = useState(false);
   const [showMergeHelp, setShowMergeHelp] = useState(false);
   const [expandedDayIso, setExpandedDayIso] = useState<Record<string, boolean>>({});
   const cal1InputRef = useRef<HTMLInputElement | null>(null);
@@ -109,17 +116,11 @@ export function CongregationCalendarView({
     return formatIsoDate(addDays(mon, 6));
   }, [activeStartDate]);
 
-  const monthDisplayLabel = (m: LcCalendarMonth) => {
-    if (language === 'es' || language === 'pt') return m.monthNameEs;
-    return m.monthNameEn;
-  };
+  const monthDisplayLabel = (m: LcCalendarMonth) =>
+    formatCalendarMonthLabel(m.yearMonth, language, false);
 
-  const monthShortLabel = (m: LcCalendarMonth) => {
-    const name = monthDisplayLabel(m);
-    const parts = name.split(' ');
-    const shortMonth = (parts[0] ?? name).slice(0, 3);
-    return `${shortMonth} ${m.year}`;
-  };
+  const monthShortLabel = (m: LcCalendarMonth) =>
+    formatCalendarMonthLabel(m.yearMonth, language, true);
 
   const filteredDays = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -190,12 +191,7 @@ export function CongregationCalendarView({
 
   const renderBadges = (d: MergedCalendarDay) => {
     const badges: Array<{ label: string; tone: string }> = [];
-    if (d.sources?.includes('primary') && d.sources?.includes('secondary')) {
-      badges.push({
-        label: t.calendar.sourceBoth,
-        tone: 'bg-teal-50 text-teal-800 border-teal-200',
-      });
-    } else if (d.sources?.includes('secondary') && !d.sources?.includes('primary')) {
+    if (d.sources?.includes('secondary') && !d.sources?.includes('primary')) {
       badges.push({
         label: t.calendar.sourceCal2,
         tone: 'bg-sky-50 text-sky-800 border-sky-200',
@@ -209,12 +205,12 @@ export function CongregationCalendarView({
     }
     if (d.isFeastday) {
       badges.push({
-        label: d.feastScope ? `FEASTDAY (${d.feastScope})` : 'FEASTDAY',
+        label: d.feastScope ? `${calX.feastday} (${d.feastScope})` : calX.feastday,
         tone: 'bg-indigo-50 text-indigo-800 border-indigo-200',
       });
     } else if (d.rank === 'lc_solemnity' || d.rank === 'solemnity') {
       badges.push({
-        label: d.rank === 'lc_solemnity' ? 'LC Solemnity' : 'Solemnity',
+        label: d.rank === 'lc_solemnity' ? calX.lcSolemnity : calX.solemnity,
         tone: 'bg-indigo-50 text-indigo-800 border-indigo-200',
       });
     }
@@ -231,35 +227,35 @@ export function CongregationCalendarView({
       });
     }
     if (d.cmLatin) {
-      badges.push({ label: 'CM: In Latin', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
+      badges.push({ label: calX.cmLatin, tone: 'bg-amber-50 text-amber-800 border-amber-200' });
     } else if (d.cmLatinOptional) {
-      badges.push({ label: 'CM: Optional Latin', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
+      badges.push({ label: calX.cmLatinOpt, tone: 'bg-amber-50 text-amber-800 border-amber-200' });
     } else if (d.cmSolemnMass) {
-      badges.push({ label: 'CM: Solemn Mass', tone: 'bg-amber-50 text-amber-800 border-amber-200' });
+      badges.push({ label: calX.cmSolemn, tone: 'bg-amber-50 text-amber-800 border-amber-200' });
     }
     if (d.threeReadingsOrSequence) {
-      badges.push({ label: '3 Readings / Sequence', tone: 'bg-rose-50 text-rose-800 border-rose-200' });
+      badges.push({ label: calX.threeReadings, tone: 'bg-rose-50 text-rose-800 border-rose-200' });
     }
     if (d.devotionalRenewalOfVows) {
-      badges.push({ label: 'Vow Renewal', tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' });
+      badges.push({ label: calX.vowRenewal, tone: 'bg-emerald-50 text-emerald-800 border-emerald-200' });
     }
     if (d.consecrationAndAnthem) {
-      badges.push({ label: 'Consecration & Anthem', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
+      badges.push({ label: calX.consecration, tone: 'bg-slate-100 text-slate-700 border-slate-200' });
     }
     if (d.litanyOfSacredHeart) {
-      badges.push({ label: 'Litanies of Sacred Heart', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
+      badges.push({ label: calX.litanies, tone: 'bg-slate-100 text-slate-700 border-slate-200' });
     }
     if (d.sacredHeartFirstFriday) {
-      badges.push({ label: '1st Friday (CM Sacred Heart)', tone: 'bg-slate-100 text-slate-700 border-slate-200' });
+      badges.push({ label: calX.firstFriday, tone: 'bg-slate-100 text-slate-700 border-slate-200' });
     }
     if (d.fastAndAbstinence) {
-      badges.push({ label: 'Fast & Abstinence', tone: 'bg-purple-50 text-purple-800 border-purple-200' });
+      badges.push({ label: calX.fastAbstinence, tone: 'bg-purple-50 text-purple-800 border-purple-200' });
     }
     if (d.noAbstinence) {
-      badges.push({ label: 'No Mandatory Abstinence', tone: 'bg-slate-50 text-slate-600 border-slate-200' });
+      badges.push({ label: calX.noAbstinence, tone: 'bg-slate-50 text-slate-600 border-slate-200' });
     }
     if (d.plenaryIndulgence) {
-      badges.push({ label: 'Plenary Indulgence', tone: 'bg-slate-50 text-slate-700 border-slate-200' });
+      badges.push({ label: calX.plenaryIndulgence, tone: 'bg-slate-50 text-slate-700 border-slate-200' });
     }
     return badges;
   };
@@ -271,16 +267,12 @@ export function CongregationCalendarView({
     <div className="max-w-6xl mx-auto space-y-5">
       {/* Header */}
       <div className="bg-white border border-slate-200 rounded-lg p-4 sm:p-5 space-y-4">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="space-y-1 min-w-0">
-            <div className="flex items-center gap-2 text-xs font-medium text-indigo-700">
-              <BookOpen className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">{t.calendar.headerEyebrow}</span>
-            </div>
+        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="space-y-0.5 min-w-0">
             <h1 className="font-serif text-xl sm:text-2xl font-bold text-slate-900">
               {t.calendar.headerTitle}
             </h1>
-            <p className="text-xs text-slate-600">{monthObj.liturgicalCycleNote}</p>
+            <p className="text-xs text-slate-500">{monthObj.liturgicalCycleNote}</p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -331,23 +323,21 @@ export function CongregationCalendarView({
         </div>
       </div>
 
-      {/* Dual Calendar Manager & Merge Controls */}
+      {/* Dual Calendar Manager & Merge Controls (collapsed by default for simplicity) */}
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <button
           type="button"
           onClick={() => setMergePanelOpen((v) => !v)}
-          className="w-full px-4 sm:px-5 py-3.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 transition-colors"
+          className="w-full px-4 sm:px-5 py-3 bg-slate-50 flex items-center justify-between gap-3 text-left hover:bg-slate-100/70 transition-colors"
         >
           <div className="flex items-center gap-2 min-w-0">
             <Layers className="w-4 h-4 text-indigo-700 shrink-0" />
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold text-slate-900 truncate">
-                {t.calendar.manageMergeTitle}
-              </h2>
-              <p className="text-[11px] text-slate-500">
-                {calSimple.shortDesc}
-              </p>
-            </div>
+            <span className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+              {t.calendar.manageMergeTitle}
+            </span>
+            <span className="hidden sm:inline text-xs text-slate-500 truncate">
+              · {secondary && secondaryEnabled ? `${primaryName} + ${secondaryName}` : primaryName}
+            </span>
           </div>
           {mergePanelOpen ? (
             <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
@@ -429,7 +419,7 @@ export function CongregationCalendarView({
                     </div>
                     <div className="text-xs font-semibold text-slate-900 truncate mt-0.5">
                       {isLoadingSecondary
-                        ? 'Cargando basic.txt...'
+                        ? calX.loadingBasic
                         : secondaryName ?? t.calendar.cal2Builtin}
                     </div>
                     <div className="text-[11px] text-slate-500 tabular-nums">
@@ -567,24 +557,42 @@ export function CongregationCalendarView({
         )}
       </div>
 
-      {/* Seasonal Directives */}
+      {/* Seasonal Directives (collapsible so the calendar days stay front and center) */}
       {monthObj.directives.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {monthObj.directives.map((block) => (
-            <div
-              key={block.title}
-              className="bg-white border border-slate-200 rounded-lg p-4 space-y-2"
-            >
-              <h2 className="text-xs font-semibold uppercase tracking-wide text-indigo-800">
-                {block.title}
-              </h2>
-              <ul className="space-y-1.5 text-xs text-slate-600 leading-relaxed list-disc pl-4">
-                {block.items.map((item, idx) => (
-                  <li key={idx}>{item}</li>
-                ))}
-              </ul>
+        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowDirectives((v) => !v)}
+            className="w-full px-4 sm:px-5 py-2.5 flex items-center justify-between gap-2 text-xs font-medium text-indigo-800 hover:bg-indigo-50/50 transition-colors"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <BookOpen className="w-3.5 h-3.5 shrink-0" />
+              {showDirectives
+                ? calX.hideDirectives
+                : `${calX.showDirectives} (${monthObj.directives.length})`}
+            </span>
+            {showDirectives ? (
+              <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+            )}
+          </button>
+          {showDirectives && (
+            <div className="px-4 sm:px-5 pb-4 pt-1 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-4">
+              {monthObj.directives.map((block) => (
+                <div key={block.title} className="space-y-1.5">
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-indigo-800">
+                    {block.title}
+                  </h2>
+                  <ul className="space-y-1 text-xs text-slate-600 leading-relaxed list-disc pl-4">
+                    {block.items.map((item, idx) => (
+                      <li key={idx}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
-          ))}
+          )}
         </div>
       )}
 
@@ -667,7 +675,9 @@ export function CongregationCalendarView({
                       <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
                         {dayNum}
                       </span>
-                      <span className="text-xs text-slate-500">{day.dayOfWeekEn}</span>
+                      <span className="text-xs text-slate-500 capitalize">
+                        {formatCalendarWeekday(day.dateIso, language)}
+                      </span>
                     </div>
                     <div className="mt-1 flex items-center gap-1.5">
                       <span
@@ -747,7 +757,7 @@ export function CongregationCalendarView({
                         )}
                         {day.middayHymn && (
                           <div>
-                            <span className="text-slate-500">Midday hymn:</span>{' '}
+                            <span className="text-slate-500">{calX.middayHymn}:</span>{' '}
                             <span className="italic">{day.middayHymn}</span>
                           </div>
                         )}
@@ -803,7 +813,7 @@ export function CongregationCalendarView({
 
                     {day.deceasedLc && day.deceasedLc.length > 0 && (
                       <div className="text-[11px] text-slate-500">
-                        LC Anniversary: {day.deceasedLc.join(' · ')}
+                        {calX.lcAnniversary}: {day.deceasedLc.join(' · ')}
                       </div>
                     )}
                   </div>

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { EXTRA_UI_STRINGS, SHEET_EXPORT_STRINGS } from '../i18n/extraStrings';
+import { translateChapelPlace, translateScheduleNotes } from '../i18n/dynamicDisplayTranslate';
 import { useI18n } from '../i18n/I18nContext';
 import { LANGUAGE_DISPLAY_NAMES } from '../i18n/translations';
 import { AppLanguage } from '../i18n/types';
@@ -298,8 +299,22 @@ export function ScheduleSheet({
     dayIndex: 7,
   });
 
+  const displayNotes = showTranslatedView
+    ? translateScheduleNotes(schedule.notes, activeSheetLang)
+    : schedule.notes;
+  const exportScheduleView: WeeklySchedule = showTranslatedView
+    ? {
+        ...schedule,
+        notes: displayNotes,
+        massSchedule: schedule.massSchedule.map((r) => ({
+          ...r,
+          place: translateChapelPlace(r.place, activeSheetLang),
+        })),
+      }
+    : schedule;
+
   const handleCopyTsv = async () => {
-    const matrix = buildTemplateMatrix(schedule, activeSheetLang);
+    const matrix = buildTemplateMatrix(exportScheduleView, activeSheetLang);
     const tsv = matrixToTsv(matrix);
     await navigator.clipboard.writeText(tsv);
     setCopied(true);
@@ -416,7 +431,7 @@ export function ScheduleSheet({
           </button>
           <button
             type="button"
-            onClick={() => downloadScheduleXlsx(schedule, activeSheetLang)}
+            onClick={() => downloadScheduleXlsx(exportScheduleView, activeSheetLang)}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-white bg-indigo-700 rounded-md hover:bg-indigo-800 transition-colors whitespace-nowrap shrink-0"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -424,7 +439,7 @@ export function ScheduleSheet({
           </button>
           <button
             type="button"
-            onClick={() => downloadScheduleCsv(schedule, activeSheetLang)}
+            onClick={() => downloadScheduleCsv(exportScheduleView, activeSheetLang)}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
@@ -606,7 +621,9 @@ export function ScheduleSheet({
                       return (
                         <tr key={row.slotId} className="align-middle">
                           <td className="py-[3px] pr-2 text-left font-bold whitespace-pre">
-                            {row.place}
+                            {showTranslatedView
+                              ? translateChapelPlace(row.place, activeSheetLang)
+                              : row.place}
                           </td>
                           <td className="py-[3px] px-2 text-center whitespace-nowrap tabular-nums">
                             {row.time.trim()}
@@ -1325,18 +1342,23 @@ export function ScheduleSheet({
             </div>
             <textarea
               aria-label="Notes"
-              rows={Math.max(3, schedule.notes.split('\n').length + 1)}
-              value={schedule.notes}
-              readOnly={readOnly}
-              onChange={(e) => onChangeNotes(e.target.value)}
+              rows={Math.max(3, displayNotes.split('\n').length + 1)}
+              value={showTranslatedView && language !== originalLang ? displayNotes : schedule.notes}
+              readOnly={readOnly || (showTranslatedView && language !== originalLang)}
+              onChange={(e) => {
+                if (showTranslatedView && language !== originalLang) return;
+                onChangeNotes(e.target.value);
+              }}
               className={`print:hidden w-full text-center text-[17px] leading-relaxed ${sheetTextColorCls} bg-transparent border border-transparent focus:outline-none resize-none ${
-                readOnly ? 'cursor-default' : 'hover:border-slate-200 focus:border-slate-400'
+                readOnly || (showTranslatedView && language !== originalLang)
+                  ? 'cursor-default'
+                  : 'hover:border-slate-200 focus:border-slate-400'
               }`}
             />
             <div
               className={`hidden print:block w-full text-center text-[17px] leading-relaxed ${sheetTextColorCls} whitespace-pre-wrap`}
             >
-              {schedule.notes}
+              {displayNotes}
             </div>
             <p className="text-[14px] font-bold pt-2 text-center">
               {sExp.mottoBottom}

@@ -1,5 +1,5 @@
 import { User } from 'firebase/auth';
-import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Layers, Lock, LogOut, Monitor, Palette, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload, AlertTriangle, Wrench, X } from 'lucide-react';
+import { BookOpen, Calendar, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Download, ExternalLink, Layers, Lock, LogOut, Monitor, Palette, PanelLeftClose, PanelLeftOpen, Pencil, Plus, RefreshCw, Save, Trash2, Upload, UserCheck, AlertTriangle, Wrench, X } from 'lucide-react';
 import { ChangeEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ChapelsView } from './components/ChapelsView';
 import { ConflictResolutionModal } from './components/ConflictResolutionModal';
@@ -9,6 +9,7 @@ import { ImportSchedulesModal } from './components/ImportSchedulesModal';
 import { DeviceModeSwitcher, LanguageSelector } from './components/LanguageAndDeviceControls';
 import { LoginScreen } from './components/LoginScreen';
 import { LiturgyGuideView } from './components/LiturgyGuideView';
+import { ManualRepairModal } from './components/ManualRepairModal';
 import { PriestsView } from './components/PriestsView';
 import { ReadersView } from './components/ReadersView';
 import { RosterView } from './components/RosterView';
@@ -23,6 +24,7 @@ import {
   DEFAULT_SPECIAL_FOLDERS,
 } from './data/christmasSpecialData';
 import { LC_CALENDAR_MONTHS, LC_CALENDAR_PDF_PATH } from './data/lcCalendar2027';
+import { translateViolationMessage, translateViolationSection } from './i18n/dynamicDisplayTranslate';
 import { EXTRA_UI_STRINGS, SHEET_EXPORT_STRINGS } from './i18n/extraStrings';
 import { useI18n } from './i18n/I18nContext';
 import {
@@ -1357,6 +1359,7 @@ export default function App() {
 
   const [seedOffset, setSeedOffset] = useState(0);
   const [allowManualOverride, setAllowManualOverride] = useState(false);
+  const [manualRepairOpen, setManualRepairOpen] = useState(false);
   const [pendingWeeklyConflict, setPendingWeeklyConflict] = useState<{
     brotherName: string;
     desiredTarget: AssignmentTarget;
@@ -3825,24 +3828,39 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-indigo-700 text-white hover:bg-indigo-800 transition-colors"
                     >
                       <Wrench className="w-3.5 h-3.5" />
-                      {t.schedule.repairRules}
+                      {EXTRA_UI_STRINGS[language].manualRepair.btnAuto}
                     </button>
-                    {!isReadOnlySchedule && (
-                      <button
-                        type="button"
-                        aria-pressed={allowManualOverride}
-                        onClick={() => setAllowManualOverride((v) => !v)}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
-                          allowManualOverride
-                            ? 'border-amber-400 bg-amber-50 text-amber-900'
-                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                        }`}
-                      >
-                        {allowManualOverride
-                          ? t.schedule.insistingActive
-                          : t.schedule.insistKeepErrors}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setManualRepairOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-900 hover:bg-slate-50 transition-colors"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      {EXTRA_UI_STRINGS[language].manualRepair.btnManual}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={allowManualOverride}
+                      onClick={() => {
+                        if (isReadOnlySchedule) setIsEditUnlocked(true);
+                        setAllowManualOverride((v) => {
+                          const next = !v;
+                          if (next) {
+                            showToast(EXTRA_UI_STRINGS[language].manualRepair.insistToast);
+                          }
+                          return next;
+                        });
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors ${
+                        allowManualOverride
+                          ? 'border-amber-400 bg-amber-50 text-amber-900 font-semibold'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {allowManualOverride
+                        ? EXTRA_UI_STRINGS[language].manualRepair.btnInsisting
+                        : EXTRA_UI_STRINGS[language].manualRepair.btnInsist}
+                    </button>
                   </div>
                 )}
 
@@ -3881,7 +3899,7 @@ export default function App() {
                                 v.severity === 'error' ? 'text-rose-700' : 'text-amber-700'
                               }`}
                             >
-                              {v.section}
+                              {translateViolationSection(v.section, language)}
                             </span>
                             {dupUsages.length > 1 && (
                               <button
@@ -3899,7 +3917,9 @@ export default function App() {
                               </button>
                             )}
                           </div>
-                          <p className="text-slate-600">{v.message}</p>
+                          <p className="text-slate-600">
+                            {translateViolationMessage(v.message, language)}
+                          </p>
                         </li>
                       );
                     })}
@@ -4716,7 +4736,20 @@ export default function App() {
             errorCount={weeklyErrorCount}
             warningCount={weeklyWarningCount}
             isGuestMode={isGuestMode}
+            allowManualOverride={allowManualOverride}
             onRepairSchedule={handleRepairWeeklySchedule}
+            onManualRepair={() => setManualRepairOpen(true)}
+            onToggleInsist={() => {
+              if (isGuestMode) return;
+              if (isReadOnlySchedule) setIsEditUnlocked(true);
+              setAllowManualOverride((v) => {
+                const next = !v;
+                if (next) {
+                  showToast(EXTRA_UI_STRINGS[language].manualRepair.insistToast);
+                }
+                return next;
+              });
+            }}
             onToggleFreeEntry={handleToggleFreeEntry}
             onToggleRule={(id) => {
               const next = rules.map((r) => (r.id === id ? { ...r, enabled: !r.enabled } : r));
@@ -5555,6 +5588,37 @@ export default function App() {
           />
         );
       })()}
+      {manualRepairOpen && !isGuestMode && (
+        <ManualRepairModal
+          schedule={activeSchedule}
+          brothers={effectiveActiveBrothers}
+          chapels={chapels}
+          rules={effectiveActiveRules}
+          priests={priests}
+          onApplySchedule={(nextSchedule) => {
+            if (isReadOnlySchedule) setIsEditUnlocked(true);
+            setAllowManualOverride(false);
+            setSyncError(null);
+            setActiveSchedule({
+              ...nextSchedule,
+              updatedAtIso: new Date().toISOString(),
+            });
+            setManualRepairOpen(false);
+            showToast(EXTRA_UI_STRINGS[language].manualRepair.appliedToast);
+          }}
+          onAutoRepair={() => {
+            setManualRepairOpen(false);
+            handleRepairWeeklySchedule();
+          }}
+          onInsist={() => {
+            if (isReadOnlySchedule) setIsEditUnlocked(true);
+            setAllowManualOverride(true);
+            setManualRepairOpen(false);
+            showToast(EXTRA_UI_STRINGS[language].manualRepair.insistToast);
+          }}
+          onCancel={() => setManualRepairOpen(false)}
+        />
+      )}
       </div>
     </div>
   );
